@@ -273,12 +273,9 @@ class FunAsrBackend:
         part = (result[0].get("text") or "").strip()
         if not part:
             return
-        # FunASR's streaming example concatenates per-chunk text, while some
-        # builds return the whole sentence so far. Support both shapes.
-        if part.startswith(self._text):
-            self._text = part
-        elif not self._text.endswith(part):
-            self._text = f"{self._text}{part}"
+        # Streaming Paraformer returns the text for this chunk. Consecutive
+        # chunks can contain the same words when the speaker repeats them.
+        self._text += part
 
     def close(self) -> None:
         self.reset()

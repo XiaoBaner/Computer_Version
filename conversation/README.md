@@ -1,6 +1,8 @@
 # 对话规则与记忆模块交接
 
-施孔烨维护 `conversation`。陈尧武的 Flask 接收正式输入、生成回合 ID、传入已送达的历史，再把审核结果发给页面和王皓的语音模块。一个回复包含 `intent`、`sentences`、`voice_style`、`memory_draft` 四个字段。其中每条 `sentences[i]` 原样用于同一句字幕和 TTS。角色可以说一至两句，每轮最多问一个澄清问题。
+施孔烨维护 `conversation`。陈尧武的 Flask 接收正式输入、生成回合 ID、传入已送达的历史，再把审核结果发给页面和王皓的语音模块。一个回复包含 `intent`、`sentences`、`voice_style`、`memory_draft` 四个字段。其中每条 `sentences[i]` 原样用于同一句字幕和 TTS。
+
+日常接话用一两句，说明、举例或陪练时可用三句。明确要一句时按一句交付。需要澄清时可以问一个具体的问题。普通回合尊重暂不追问的请求，接到上一问后的简短应声时给对方留下话轮。生成、审核和服务端出口共用当前回合的上限，只参考已经显示或播完的历史。普通模型失败时用无问句的预审短句收尾，安全确认仍走现有安全策略。
 
 ## 从仓库根目录运行
 
@@ -32,6 +34,12 @@ def configure_dialogue(instance_path):
 ```
 
 该配置使用文件库和项目内置回复。接真实模型时，由宿主从服务端配置创建 `conversation.provider.ChatProvider`，在同一次启动配置中传入 `generator=provider.generate, reviewer=provider.review`。适配器读取 `CONVERSATION_ENDPOINT`（完整的兼容 chat/completions 的地址）、`CONVERSATION_MODEL`，以及按实际服务需要配置的 `CONVERSATION_REVIEW_MODEL`、`CONVERSATION_TOKEN`、`CONVERSATION_TIMEOUT`。不要将凭据放进仓库、浏览器或共享日志。
+
+已验证支持 Chat Completions JSON Schema 的端点可设置 `CONVERSATION_RESPONSE_FORMAT=json_schema`。生成与审核分别请求对应的结构，返回文本仍通过原有审核和出口校验。默认 `none` 沿用原请求。端点拒绝请求或未按结构回复时仍走原有兜底。
+
+单次请求默认 5 秒，WebSocket 回复整轮仍为 12 秒。模型响应体分块读入时，每块检查剩余预算。确实无法连接或连接被重置时，本进程对同一配置休息 5 秒，期间按原有规则降级；到期先用一条新请求探测，恢复后再走完整生成和独立审核。格式错误与普通等待超时不触发这段冷却。已运行的同步网络请求取消时可能暂占线程，应用仍会丢弃旧轮结果，语音合成任务使用独立的有界线程池。
+
+取消一轮时，默认 HTTP 适配器会关闭已建立连接，生成、审核和发送仍区分旧轮与新轮。DNS、初始建连和自定义同步传输可能需要等待自身时限。新轮排队约 0.75 秒还未开始时，只有成功取消排队任务才交付固定提示。模型池满时会接收正式输入并交付该提示。已在取消前交付给页面的内容保留。
 
 `service.health()` 可检查规则版本、存储注入情况与危机话术核准标志。未注入 store 时记忆列表与写入返回可重试的 503；测试若需要易失存储，可显式注入 `DictMemoryStore`。文件库跨重开保留数据，线上回复服务、语音服务以及危机话术的实际可用性由对应负责人验证。
 

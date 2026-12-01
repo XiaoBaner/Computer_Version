@@ -11,7 +11,7 @@ import re
 from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
 
-from conversation.deadline import DELIVERY_MARGIN_SECONDS, TURN_SECONDS
+from conversation.deadline import DELIVERY_MARGIN_SECONDS, MODEL_QUEUE_SECONDS, TURN_SECONDS
 from uuid import uuid4
 
 from simple_websocket import ConnectionClosed
@@ -19,12 +19,22 @@ from simple_websocket import ConnectionClosed
 from conversation import service
 from conversation.memory import DomainError
 from tools.replay_contract import validate_message
+from voice.asr import MAX_VOICE_TEXT_CHARS
 
 from .chat_memory import memory_event
 from .media import enqueue_audio, synthesize_reply
 
 
 _MODEL_RESULT_MAX_AGE_S = 1.5
+_SAFETY_ANSWER_SECONDS = 120.0
+_URGENT_ROUTES = {"urgent", "urgent_medical", "urgent_others"}
+
+
+@dataclass(frozen=True)
+class SupportNotice:
+    input_id: str
+    route: str
+    text: str
 
 
 @dataclass
@@ -34,6 +44,7 @@ class Turn:
     pending: dict[str, str] = field(default_factory=dict)
     future: Future | None = None
     deadline: float = 0.0
+    queue_deadline: float = 0.0
     ctx: dict = field(default_factory=dict)
     text: str = ""
     audio: Queue = field(default_factory=lambda: Queue(maxsize=32))
@@ -42,6 +53,7 @@ class Turn:
     audio_deadline: float = 0.0
     audio_delivered: set = field(default_factory=set)
     playing: set = field(default_factory=set)
+    safety_question_id: str | None = None
 
 
 class LogicalSession:
@@ -56,7 +68,9 @@ class LogicalSession:
         self.active = None
         self.inputs = {}
         self.voice = None
-        self.history = deque(maxlen=24)
+        self.history = deque(maxlen=service.SERVICE_HISTORY_LIMIT)
+        self.support_notice: SupportNotice | None = None
+        self.safety_answer_until = 0.0
         self.audio_seq = -1
         self.vision_seq = -1
         self.vision_revoked_ms = -1
@@ -82,6 +96,8 @@ class LogicalSession:
         return {
             "user_id": self.user_id, "session_id": self.id, "turn_id": turn_id,
             "input_id": input_id, "background": {}, "history": list(self.history),
+            "active_safety_route": self.support_notice.route if self.support_notice else None,
+            "safety_answer_open": self.safety_answer_until > now,
             # 分类线索比行为事件更易过时，使用更短的有效期。
             "observations": [dict(item) for item in self.observations
                              if now - item["at"] <= (
@@ -95,8 +111,10 @@ class SessionRegistry:
         self.lock = Lock()
         self.pages = {}
         self.sessions = {}
-        self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="psyche")
+        self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="psyche-model")
         self.slots = BoundedSemaphore(8)
+        self.audio_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="psyche-tts")
+        self.audio_slots = BoundedSemaphore(4)
 
     def bootstrap(self, user_id, page_id):
         with self.lock:
@@ -125,6 +143,7 @@ class SessionRegistry:
                 if session.owner is None and monotonic() - session.last_seen >= 1800:
                     return None
                 session.stop_turn()
+                session.safety_answer_until = 0.0
                 session.vision_at = 0.0
                 session.observations.clear()
                 session.owner = owner
@@ -133,12 +152,46 @@ class SessionRegistry:
     def submit(self, fn, *args):
         if not self.slots.acquire(blocking=False):
             return None
+        turn = Future()
+
+        def run():
+            try:
+                if turn.set_running_or_notify_cancel():
+                    try:
+                        turn.set_result(fn(*args))
+                    except BaseException as exc:
+                        turn.set_exception(exc)
+            finally:
+                # A cancelled task still occupies the executor queue until consumed.
+                self.slots.release()
+
         try:
-            future = self.executor.submit(fn, *args)
+            queued = self.executor.submit(run)
         except RuntimeError:
             self.slots.release()
             raise
-        future.add_done_callback(lambda _: self.slots.release())
+
+        def on_shutdown(job):
+            if job.cancelled():
+                turn.cancel()
+                self.slots.release()
+
+        queued.add_done_callback(on_shutdown)
+        return turn
+
+    def submit_audio(self, fn, *args):
+        return self._submit(self.audio_executor, self.audio_slots, fn, *args)
+
+    @staticmethod
+    def _submit(executor, slots, fn, *args):
+        if not slots.acquire(blocking=False):
+            return None
+        try:
+            future = executor.submit(fn, *args)
+        except RuntimeError:
+            slots.release()
+            raise
+        future.add_done_callback(lambda _: slots.release())
         return future
 
 
@@ -162,6 +215,10 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     asr = None
     asr_failed = False
     asr_events = SimpleQueue()
+    voice_partial = None
+    voice_profile = None
+    retracted_draft = None
+    active_safety_notice = None
     voice_ids = {v["id"] for v in media.voices}
 
     def send(event_type, **fields):
@@ -180,17 +237,19 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             send("turn.cancel", turn_id=turn_id, reason=reason)
             state(turn_id, "interrupted", reason)
 
-    def publish(turn, reply):
-        for sentence in reply["sentences"]:
+    def publish(turn, reply, priority_route=None):
+        for index, sentence in enumerate(reply["sentences"]):
             sentence_id = uuid4().hex
+            if priority_route == "safety_check" and index == len(reply["sentences"]) - 1:
+                turn.safety_question_id = sentence_id
             turn.pending[sentence_id] = sentence
             send("reply.text", turn_id=turn.id, sentence_id=sentence_id,
                  text=sentence, voice_style=reply["voice_style"])
         if audio_output and turn.pending:
             turn.audio_wait.extend(turn.pending)
             turn.audio_deadline = monotonic() + 3
-            rate = service.speech_rate_factor(turn.ctx, turn.text)
-            turn.audio_future = registry.submit(
+            rate = 1.0 if priority_route else service.speech_rate_factor(turn.ctx, turn.text)
+            turn.audio_future = registry.submit_audio(
                 synthesize_reply, media.synthesize, tuple(turn.pending.items()),
                 reply["voice_style"], rate, turn.cancelled.is_set,
                 partial(enqueue_audio, turn.audio, turn.cancelled.is_set),
@@ -230,6 +289,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     def begin():
         if logical.opened:
             state(logical.last_turn_id, "ready", "reconnected")
+            if logical.support_notice:
+                send_support_notice(logical.support_notice)
             return
         turn = Turn()
         logical.opened = True
@@ -237,12 +298,18 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         logical.active = turn
         turn.ctx = logical.context(turn.id)
         state(turn.id, "preparing", "greeting")
-        publish(turn, service.opening(turn.ctx))
+        publish(turn, service.validate_delivery(service.opening(turn.ctx)))
 
-    def accept_text(input_id, text, reason):
+    def accept_text(input_id, text, reason, *, voice_delivery=None):
         text = text.strip()
-        if not text or len(text) > 2000 or not input_id.strip() or len(input_id) > 128:
+        if not text or not input_id.strip() or len(input_id) > 128:
             error("INVALID_EVENT", "文字或输入标识格式无效。")
+            return
+        if reason == "voice_input" and len(text) > MAX_VOICE_TEXT_CHARS:
+            error("INVALID_EVENT", "这段转写超过可提交长度，请分段或改用文字。", retryable=True)
+            return
+        if reason != "voice_input" and len(text) > 2000:
+            error("INVALID_EVENT", "文字输入超过可提交长度，请分段发送。")
             return
         previous = logical.inputs.get(input_id)
         if previous is not None:
@@ -256,33 +323,60 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             cancel(logical.active.id, "barge_in" if reason == "voice_input" else "new_input")
         turn.ctx = logical.context(turn.id, input_id)
         turn.text = text
-        turn.deadline = monotonic() + TURN_SECONDS
-        turn.ctx["provider_deadline"] = turn.deadline - DELIVERY_MARGIN_SECONDS
-        turn.future = registry.submit(service.respond, turn.ctx, text, turn.cancelled.is_set)
-        if turn.future is None:
-            error("MODEL_TIMEOUT", "服务繁忙，请重试。", retryable=True)
-            return
+        priority = service.priority_safety_outcome(turn.ctx, text)
+        if priority is None:
+            dismiss_safety_notice()
+            if voice_delivery:
+                turn.ctx["voice_delivery"] = voice_delivery
+            accepted_at = monotonic()
+            turn.deadline = accepted_at + TURN_SECONDS
+            turn.queue_deadline = accepted_at + MODEL_QUEUE_SECONDS
+            turn.ctx["provider_deadline"] = turn.deadline - DELIVERY_MARGIN_SECONDS
+            turn.future = registry.submit(service.respond, turn.ctx, text, turn.cancelled.is_set)
         logical.active = turn
         logical.last_turn_id = turn.id
+        logical.safety_answer_until = 0.0
         logical.inputs[input_id] = text
         logical.history.append({"role": "user", "text": text})
         send("transcript", input_id=input_id, text=text, is_final=True)
         expression = {"expression": "attentive"} if logical.vision_at > monotonic() - 1.5 else {}
         state(turn.id, "preparing", reason, input_id=input_id, **expression)
+        if priority is not None:
+            route, reply = priority
+            reply = service.validate_delivery(reply)
+            current = logical.support_notice
+            if route == "safety_clarified" and current:
+                logical.support_notice = None
+                send_support_notice(current, active=False)
+            elif (route in _URGENT_ROUTES or
+                  (route == "safety_check" and current is None and service.should_show_safety_notice(text))):
+                if current is None or current.route != "urgent_medical" or route == "urgent_medical":
+                    support_text = (service.early_safety_notice() if route == "safety_check"
+                                    else "".join(reply["sentences"]))
+                    logical.support_notice = SupportNotice(input_id, route, support_text)
+                    send_support_notice(logical.support_notice)
+            dismiss_safety_notice()
+            publish(turn, reply, route)
+        elif turn.future is None:
+            publish(turn, service.validate_delivery(service.model_queue_reply()))
 
     def deliver_result():
         turn = logical.active
         if turn is None or turn.future is None:
             return
-        if monotonic() >= turn.deadline:
+        now = monotonic()
+        if now >= turn.deadline:
             logical.stop_turn()
             state(turn.id, "ready", "reply_failed")
             error("MODEL_TIMEOUT", "回复等待超时，请重新发送。", retryable=True, turn_id=turn.id)
             return
         if not turn.future.done():
+            if now >= turn.queue_deadline and turn.future.cancel():
+                turn.future = None
+                publish(turn, service.validate_delivery(service.model_queue_reply()))
             return
         try:
-            reply = turn.future.result()
+            reply = service.validate_delivery(turn.future.result())
         except Exception:
             logger.exception("文字回复失败")
             logical.stop_turn()
@@ -315,15 +409,45 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             text = turn.pending.pop(sentence_id)
             turn.playing.discard(sentence_id)
             logical.history.append({"role": "assistant", "text": text})
+            if sentence_id == turn.safety_question_id:
+                logical.safety_answer_until = monotonic() + _SAFETY_ANSWER_SECONDS
             if not turn.pending:
                 logical.stop_turn()
                 state(turn.id, "ready", receipt)
 
-    def enqueue_transcript(input_id, text, is_final):
-        asr_events.put(("transcript", (input_id, text, is_final)))
+    def send_support_notice(notice, *, active=True):
+        send("safety.notice", phase="final", input_id=notice.input_id, active=active, text=notice.text)
 
-    def enqueue_asr_error(code, message, retryable):
-        asr_events.put(("error", (code, message, retryable)))
+    def dismiss_safety_notice():
+        nonlocal active_safety_notice
+        if active_safety_notice is not None:
+            send("safety.notice", input_id=active_safety_notice, active=False, text=service.early_safety_notice())
+            active_safety_notice = None
+
+    def discard_voice_draft(input_id=None):
+        nonlocal voice_partial, retracted_draft
+        discard_all = input_id is None
+        if voice_partial is not None and (input_id is None or voice_partial[0] == input_id):
+            retracted_draft = (voice_partial[0], voice_partial[1])
+            send("transcript.cancel", input_id=voice_partial[0])
+            input_id = voice_partial[0]
+            voice_partial = None
+        if discard_all or active_safety_notice == input_id:
+            dismiss_safety_notice()
+
+    def stop_audio_input():
+        nonlocal asr, asr_failed, asr_events, voice_profile, retracted_draft
+        previous_stream = asr
+        asr = None
+        asr_failed = False
+        # The old callbacks keep their original queue even if decoding ends late.
+        asr_events = SimpleQueue()
+        voice_profile = None
+        discard_voice_draft()
+        retracted_draft = None
+        if previous_stream is not None:
+            request_close = getattr(previous_stream, "request_close", previous_stream.close)
+            request_close()
 
     def audio_input(frame):
         nonlocal asr, asr_failed
@@ -337,7 +461,19 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             return
         if asr is None:
             try:
-                asr = media.open_asr(logical.id, enqueue_transcript, on_error=enqueue_asr_error)
+                stream_events = asr_events
+                asr = media.open_asr(
+                    logical.id,
+                    lambda input_id, text, final: stream_events.put(("transcript", (input_id, text, final))),
+                    on_error=lambda code, note, retryable: stream_events.put(("error", (code, note, retryable))),
+                )
+                observe = getattr(asr, "set_turn_observers", None)
+                if observe is not None:
+                    observe(
+                        lambda input_id, text, voiced_ms, _silence_ms, final:
+                            stream_events.put(("progress", (input_id, text, voiced_ms, final))),
+                        service.hold_voice_endpoint,
+                    )
             except Exception:
                 error("ASR_UNAVAILABLE", "语音识别暂不可用，请继续使用文字。")
                 asr_failed = True
@@ -345,30 +481,75 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         asr.feed(b64decode(frame["data"], validate=True), frame["seq"], frame["t_ms"])
 
     def deliver_asr():
+        nonlocal voice_partial, voice_profile, active_safety_notice, retracted_draft
         for _ in range(16):
             try:
                 kind, fields = asr_events.get_nowait()
             except Empty:
                 break
             if kind == "error":
+                voice_profile = None
+                discard_voice_draft()
                 code, message, retryable = fields
                 error(code, message, retryable=retryable)
+                continue
+            if kind == "progress":
+                input_id, text, voiced_ms, final = fields
+                if final:
+                    voice_profile = (input_id, text, voiced_ms)
+                elif not text:
+                    if voice_profile is not None and voice_profile[0] == input_id:
+                        voice_profile = None
+                    discard_voice_draft(input_id)
+                elif (voice_partial and voice_partial[0] == input_id and voice_partial[3] == text
+                        and not voice_partial[2] and voiced_ms > 0 and active_safety_notice != input_id
+                        and service.should_show_safety_notice(text)):
+                    if logical.active is not None:
+                        cancel(logical.active.id, "barge_in")
+                    dismiss_safety_notice()
+                    active_safety_notice = input_id
+                    send("safety.notice", input_id=input_id, active=True, text=service.early_safety_notice())
                 continue
             input_id, text, final = fields
             if not text.strip():
                 continue
             heard = re.sub(r"[\W_]+", "", text).casefold()
             turn = logical.active
+            previous = voice_partial if voice_partial and voice_partial[0] == input_id else None
+            echo_lines = set(previous[2]) if previous else set()
             if turn and turn.playing:
-                targets = (re.sub(r"[\W_]+", "", turn.pending[key]).casefold()
-                           for key in turn.playing)
-                if heard in {"", "嗯", "啊", "哦", "好", "嗯嗯"} or any(heard in line for line in targets):
-                    continue
+                echo_lines.update(re.sub(r"[\W_]+", "", turn.pending[key]).casefold()
+                                  for key in turn.playing)
             if final:
-                accept_text(input_id, text, "voice_input")
+                verified = voice_profile is not None and voice_profile[:2] == (input_id, text)
+                voiced_ms = voice_profile[2] if verified else 0
+                voice_profile = None
+                # A discarded hypothesis cannot return as an unverified final.
+                # A new authoritative final may legitimately transcribe identical words.
+                if retracted_draft == (input_id, heard) and not verified:
+                    continue
+                retracted_draft = None
+                voice_partial = None
+                # A short overlap with the assistant can be the user's own words.
+                if len(heard) >= 6 and heard in echo_lines:
+                    dismiss_safety_notice()
+                    continue
+                # A turn-level pace estimate can suggest a gentler reply. It is
+                # never used for transcript meaning or risk classification.
+                unhurried = len(heard) >= 6 and 640 <= voiced_ms and len(heard) * 1000 >= 7 * voiced_ms
+                accept_text(input_id, text, "voice_input", voice_delivery="unhurried" if unhurried else None)
             else:
+                # Keep matching playback lines until this input closes. Their
+                # audio may end before the ASR silence timer produces a final.
+                echo_prefixes = {line for line in echo_lines if heard and line.startswith(heard)}
+                voice_partial = (input_id, heard, echo_prefixes, text)
+                if active_safety_notice is not None and (
+                        active_safety_notice != input_id or not service.should_show_safety_notice(text)):
+                    dismiss_safety_notice()
                 send("transcript", input_id=input_id, text=text, is_final=False)
-                if turn and len(heard) >= 3:
+                if (turn and not echo_prefixes and previous
+                        and 3 <= len(previous[1]) < len(heard) and len(heard) >= 6
+                        and heard.startswith(previous[1])):
                     cancel(turn.id, "barge_in")
 
     def select_voice(voice_id):
@@ -396,6 +577,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             select_voice(frame.get("voice"))
         elif kind == "input.audio":
             audio_input(frame)
+        elif kind == "input.audio.stop":
+            stop_audio_input()
         elif kind == "vision.event" and vision_enabled and frame["seq"] > logical.vision_seq:
             logical.vision_seq = frame["seq"]
             event, quality = frame["event"], frame["quality"]

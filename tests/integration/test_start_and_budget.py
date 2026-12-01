@@ -55,6 +55,7 @@ def test_late_review_returns_fallback(monkeypatch):
     monkeypatch.setattr(service, "_invalid_candidate", lambda *_: False)
     monkeypatch.setattr(service, "_hard_violation", lambda _: False)
     fallback = service._reply("listen", "neutral", "我在听。")
-    assert service._candidate_result(runtime, {}, fallback, lambda: False, 22.0) == (
+    context = {"history": [], "reply_style": {"max_sentences": 3, "max_questions": 1}}
+    assert service._candidate_result(runtime, context, fallback, lambda: False, 22.0) == (
         fallback, "model_budget")
     assert deadline.provider_deadline.get() is None

@@ -50,8 +50,11 @@ HTTP JSON 使用 UTF-8。记忆接口共享浏览器会话 Cookie，每次按当
 | `session.ready` | 网页 → 服务 | `audio_output` 布尔。连接首包、播放能力或音色改变时上报。可选 `voice` 为音色 id，取值来自 bootstrap 的 `voices`；未知 id 回 `session.error/INVALID_EVENT`，原音色不变 |
 | `input.text` | 网页 → 服务 | `input_id,text` 字符串。一次提交使用一个 ID，去除首尾空白后应非空 |
 | `input.audio` | 网页 → 服务 | `seq,t_ms,sample_rate,codec,data`。采集持续到用户关闭，播放时也继续收音 |
+| `input.audio.stop` | 网页 → 服务 | 无附加字段。关闭麦克风时舍弃待处理的音频和未提交的转写。重新打开后继续递增音频序号 |
 | `vision.event` | 网页 → 服务 | `seq,t_ms,event,confidence,quality`。`event` 为 `mouth_motion/head_turn/model_result/unavailable` 之一；`quality` 为 `good/low/unavailable`，`confidence` 是 0–1 有限数值。分类字段见下文 |
 | `transcript` | 服务 → 网页 | `input_id,text,is_final`。同 ID 的临时转写覆盖显示，final 至多触发一次回应。重复发送已接纳的相同文本输入可用同 ID 的最终转写作接收回执 |
+| `transcript.cancel` | 服务 → 网页 | `input_id`。撤回同一输入编号的临时转写，保留正式转写及其他输入 |
+| `safety.notice` | 服务 → 网页 | `input_id,active,text` 和可选 `phase`。省略 `phase` 时按 `early` 处理。`early` 和 `final` 按各自输入编号更新或撤回。同页自动重连仅恢复仍有效的正式求助指引。提示不触发对话回合、播报或记忆 |
 | `turn.state` | 服务 → 网页 | `turn_id,state,reason`。七态为 `ready/listening/waiting/preparing/speaking/interrupted/closing`。首次发布由用户输入产生的回合带 `input_id`；欢迎回合无此字段。可选 `expression` 见下文 |
 | `reply.text` | 服务 → 网页 | `turn_id,sentence_id,text,voice_style`。发出的是审核通过的完整短句，`voice_style` 为 `neutral/gentle/practice/check_in`。语音模式先缓存，文字模式立即展示 |
 | `reply.audio` | 服务 → 网页 | `turn_id,sentence_id,seq,sample_rate,codec,data,is_last`。按句编号和序号入队，末块的 `is_last=true` |

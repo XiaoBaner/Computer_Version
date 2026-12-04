@@ -3,6 +3,8 @@ import {bindMemories} from "./memories.js";
 const chat = document.querySelector("#chat");
 const text = document.querySelector("#text");
 const status = document.querySelector("#status");
+const safetyNotice = document.querySelector("#safety-notice");
+const support = document.querySelector("#safety-support");
 const messages = document.querySelector("#messages");
 const submit = document.querySelector("#submit");
 const cancel = document.querySelector("#cancel");
@@ -14,15 +16,26 @@ const memory = bindMemories(document.querySelector("#memory-manager"));
 const started = performance.now();
 let pageId = crypto.randomUUID();
 let socket;
+let connecting = false;
 let sessionId;
 let activeTurn;
 let pending;
 let audioModule;
 let player;
 let stopCapture;
+let microphoneRequest = 0;
 let audioOutput = false;
 let audioSeq = 0;
 const audioReplies = new Map();
+const notices = {early: null, final: null};
+
+function displayNotices() {
+  const supportText = notices.final?.text ?? "";
+  const earlyText = supportText ? "" : notices.early?.text ?? "";
+  if (safetyNotice.textContent !== earlyText) safetyNotice.textContent = earlyText;
+  if (support.textContent !== supportText) support.textContent = supportText;
+  support.hidden = !supportText;
+}
 
 function addMessage(label, words) {
   const item = document.createElement("li");
@@ -90,6 +103,8 @@ function interrupt(reason) {
 }
 
 async function connect() {
+  if (connecting || (socket && socket.readyState !== WebSocket.CLOSED)) return;
+  connecting = true;
   reconnect.hidden = true;
   status.textContent = "正在连接";
   try {
@@ -108,15 +123,27 @@ async function connect() {
     }
     const url = new URL(info.ws_path, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    socket = new WebSocket(url);
-    socket.addEventListener("open", () => {
+    const connection = new WebSocket(url);
+    socket = connection;
+    connection.addEventListener("open", () => {
+      if (socket !== connection) return;
       send("session.ready", {audio_output: audioOutput});
       memory.refresh();
     });
-    socket.addEventListener("message", ({data}) => {
+    connection.addEventListener("message", ({data}) => {
+      if (socket !== connection) return;
       const event = JSON.parse(data);
       if (event.session_id !== sessionId) return;
-      if (event.type === "turn.state") {
+      if (event.type === "safety.notice") {
+        const phase = event.phase ?? "early";
+        if (!["early", "final"].includes(phase) || typeof event.input_id !== "string" || !event.input_id.trim()) return;
+        if (event.active === true && typeof event.text === "string" && event.text.trim()) {
+          notices[phase] = {inputId: event.input_id, text: event.text};
+        } else if (event.active === false && notices[phase]?.inputId === event.input_id) {
+          notices[phase] = null;
+        }
+        displayNotices();
+      } else if (event.type === "turn.state") {
         if (event.state === "preparing") setTurn(event.turn_id);
         if (event.state === "ready") {
           setTurn(null);
@@ -168,8 +195,13 @@ async function connect() {
         }
       }
     });
-    socket.addEventListener("close", () => {
+    connection.addEventListener("close", () => {
+      if (socket !== connection) return;
+      socket = undefined;
+      notices.early = notices.final = null;
+      displayNotices();
       clearAudio();
+      microphoneRequest++;
       stopCapture?.();
       stopCapture = undefined;
       microphone.textContent = "开启麦克风";
@@ -181,6 +213,8 @@ async function connect() {
   } catch {
     status.textContent = "连接失败，请重试";
     reconnect.hidden = false;
+  } finally {
+    connecting = false;
   }
 }
 
@@ -197,22 +231,25 @@ chat.addEventListener("submit", (event) => {
 cancel.addEventListener("click", () => interrupt("barge_in"));
 
 microphone.addEventListener("click", async () => {
+  const request = ++microphoneRequest;
   microphone.disabled = true;
   try {
     if (stopCapture) {
-      await stopCapture();
+      const stop = stopCapture;
       stopCapture = undefined;
+      if (socket?.readyState === WebSocket.OPEN) send("input.audio.stop", {});
+      await stop();
     } else {
       const connection = socket;
       const stop = await audioModule.startCapture({
         onAudio(frame) {
-          if (connection === socket && socket.readyState === WebSocket.OPEN) {
+          if (request === microphoneRequest && connection === socket && connection?.readyState === WebSocket.OPEN) {
             const seq = audioSeq++;
             if (socket.bufferedAmount < 90000) send("input.audio", {...frame, seq});
           }
         },
       });
-      if (connection !== socket || socket.readyState !== WebSocket.OPEN) await stop();
+      if (request !== microphoneRequest || connection !== socket || connection?.readyState !== WebSocket.OPEN) await stop();
       else stopCapture = stop;
     }
     microphone.textContent = stopCapture ? "关闭麦克风" : "开启麦克风";

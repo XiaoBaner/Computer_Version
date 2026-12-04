@@ -8,6 +8,8 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
   const voice = document.querySelector("#voice-select");
   const lock = document.querySelector("#scene-lock");
   const status = document.querySelector("#connection-status");
+  const safetyNotice = document.querySelector("#safety-notice");
+  const support = document.querySelector("#safety-support");
   const transcript = document.querySelector("#transcript");
   const trace = document.querySelector("#live-trace");
   const latency = document.querySelector("#timing-output");
@@ -44,6 +46,9 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
 
   return {
     setup(bootstrap) {
+      safetyNotice.textContent = "";
+      support.textContent = "";
+      support.hidden = true;
       tts = Boolean(bootstrap.features.tts);
       speech.checked = lock.checked = false;
       voice.replaceChildren(...(bootstrap.voices ?? []).map(({ id, name }) => new Option(name, id)));
@@ -62,7 +67,13 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
       voice.disabled = !online || !tts;
     },
     view(view, activeTurn) {
-      transcript.textContent = view.transcript ? "你的输入 · " + view.transcript : "";
+      const supportText = view.supportNotice?.text ?? "";
+      const safetyText = supportText ? "" : view.safetyNotice?.text ?? "";
+      if (safetyNotice.textContent !== safetyText) safetyNotice.textContent = safetyText;
+      if (support.textContent !== supportText) support.textContent = supportText;
+      support.hidden = !supportText;
+      const transcriptText = view.transcript ? "你的输入 · " + view.transcript : "";
+      if (transcript.textContent !== transcriptText) transcript.textContent = transcriptText;
       transcript.hidden = !view.transcript;
       stop.disabled = !view.connected || !activeTurn;
     },

@@ -70,19 +70,18 @@ export function bindDevices(bootstrap, session, { startCapture, startVision, onV
   updateStatus();
   microphone.addEventListener("change", async () => {
     const request = ++microphoneRequest;
+    if (!microphone.checked) session.emit("input.audio.stop", {});
     stopCapture?.();
     stopCapture = undefined;
     reason = undefined;
     if (microphone.checked) {
       try {
+        // Send microphone frames and let the server confirm an interruption
+        // from the transcript. A brief sound can be echo or hesitation.
         const stop = await startCapture({
           onAudio: (frame) => {
             if (request === microphoneRequest) session.emit("input.audio", { ...frame, seq: audioSeq++ });
           },
-          onInterrupt: (turn) => {
-            if (request === microphoneRequest) session.interrupt("barge_in", turn);
-          },
-          getActiveTurn: session.getActiveTurn,
         });
         if (request !== microphoneRequest) return stop();
         stopCapture = stop;
@@ -151,6 +150,7 @@ export function bindDevices(bootstrap, session, { startCapture, startVision, onV
       microphoneRequest += 1;
       cameraRequest += 1;
       listeners.abort();
+      if (microphone.checked) session.emit("input.audio.stop", {});
       stopCapture?.();
       stopCamera();
       if (camera.checked) cameraUnavailable(true);

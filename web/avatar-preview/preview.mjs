@@ -254,7 +254,8 @@ function render() {
   stageStatus.textContent = [
     labels.state[pose.state], labels.expression[pose.expression], labels.scene[pose.scene],
   ].join(" · ");
-  caption.textContent = displayed.caption || "等待字幕";
+  const captionText = displayed.caption || "等待字幕";
+  if (caption.textContent !== captionText) caption.textContent = captionText;
   notice.hidden = !displayed.notice;
   notice.textContent = displayed.notice;
   drawAvatar(pose);

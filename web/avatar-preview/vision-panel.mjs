@@ -186,9 +186,7 @@ export function createVisionPanel() {
         affect.valence > 0.15 ? "偏积极" : affect.valence < -0.15 ? "偏消极" : "中性"}`
       : "—");
     set("arousal", affect ? percent(affect.arousal) : "—", affect?.arousal);
-    setCv("labels", current
-      ? current.labels.map((item) => `${LABEL_LABEL[item.label_id] ?? item.label_id} ${percent(item.score)}`).join(" · ")
-      : "—");
+    setCv("labels", current?.name ?? "—");
     setCv("model", current?.version ?? "—");
   }
 

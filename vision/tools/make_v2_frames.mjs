@@ -1,11 +1,9 @@
 /**
- * 生成"契约 v2 帧"样例，用于跨语言验证：这些帧在**当前 v1 服务端**上必须被拒绝。
+ * 生成视觉扩展帧，供 Python 契约回放及 WebSocket 贯通测试使用。
  *
  *   node vision/tools/make_v2_frames.mjs
  *   → vision/tests/fixtures/v2-frames.jsonl
  *
- * 目的：把"客户端已就绪、服务端未启用"这句话变成可执行的证据，
- * 避免文档里出现"服务端会忽略/不会报错"这种与代码不符的说法。
  */
 
 import { writeFileSync, mkdirSync } from "node:fs";
@@ -27,9 +25,7 @@ const state = {
 };
 
 const frames = [
-  // 1) affect_state：v1 契约的 vision_event 枚举里没有它 → validate_message 抛 ValueError
   toAffectStateFrame(state, { sessionId: "S-v2-check", seq: 0 }),
-  // 2) model_result + 空 labels + emission_status=unknown → 触发 "requires model_version and labels"
   {
     v: 1,
     type: "vision.event",

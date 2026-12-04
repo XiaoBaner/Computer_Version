@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { toVisionFrame } from "../runtime/emit.js";
+import { EXTENDED_KEYS, toVisionFrame } from "../runtime/emit.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const contract = JSON.parse(readFileSync(join(here, "..", "..", "contracts", "events.v1.json"), "utf8"));
@@ -45,9 +45,11 @@ const FULL_OBSERVATION = {
   duration_ms: 100,
 };
 
-test("v1 帧的 key 集合与 contracts/events.v1.json 完全一致（不多也不少）", () => {
+test("v1 帧只带旧字段，服务端契约声明全部 v2 过程量", () => {
   const frame = toVisionFrame(FULL_OBSERVATION, { sessionId: "S1", seq: 0 });
-  assert.deepEqual(Object.keys(frame).sort(), CONTRACT_KEYS);
+  const extended = EXTENDED_KEYS;
+  assert.deepEqual(Object.keys(frame).sort(), CONTRACT_KEYS.filter((key) => !extended.includes(key)));
+  for (const key of extended) assert.ok(CONTRACT_KEYS.includes(key), key);
 });
 
 test("v1 帧不会带任何过程量字段（静默漂移回归）", () => {

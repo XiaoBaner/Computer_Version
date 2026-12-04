@@ -156,7 +156,8 @@ def create_app(config=None):
             "scene_id": "default", "voice_style": "neutral",
             "voice": logical.voice or media.default_voice, "voices": list(media.voices),
             "features": {"asr": media.open_asr is not None, "tts": media.synthesize is not None,
-                         "vision": vision_enabled, "memory": True},
+                         "vision": vision_enabled, "memory": True,
+                         "vision_revision": catalog["vision_revision"] if vision_enabled else 1},
         }
 
     @app.get("/api/memories")

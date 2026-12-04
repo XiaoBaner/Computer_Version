@@ -1,4 +1,5 @@
 {
+  "vision_revision": 2,
   "version": 1,
   "common": {
     "v": "version",
@@ -57,7 +58,8 @@
         "mouth_motion",
         "head_turn",
         "unavailable",
-        "model_result"
+        "model_result",
+        "affect_state"
       ]
     },
     "classification_status": {
@@ -126,7 +128,192 @@
       "items": {
         "label_id": "string",
         "score": "score"
+      },
+      "maxItems": 12
+    },
+    "vision_source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "vision_detail": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "signed_score": {
+      "type": "number",
+      "minimum": -1,
+      "maximum": 1
+    },
+    "finite_number": {
+      "type": "number"
+    },
+    "nullable_time": {
+      "type": "number",
+      "minimum": 0,
+      "nullable": true
+    },
+    "nullable_signed_score": {
+      "type": "number",
+      "minimum": -1,
+      "maximum": 1,
+      "nullable": true
+    },
+    "region_stats": {
+      "type": "object",
+      "required": {
+        "mean": "score",
+        "peak": "score"
+      },
+      "optional": {}
+    },
+    "regions": {
+      "type": "object",
+      "required": {},
+      "optional": {
+        "brow": "region_stats",
+        "eye": "region_stats",
+        "mouth": "region_stats",
+        "jaw": "region_stats"
       }
+    },
+    "asym": {
+      "type": "object",
+      "required": {},
+      "optional": {
+        "brow": "score",
+        "mouth": "score",
+        "cheek": "score"
+      }
+    },
+    "region_scores": {
+      "type": "object",
+      "required": {},
+      "optional": {
+        "brow": "score",
+        "eye": "score",
+        "mouth": "score",
+        "jaw": "score"
+      }
+    },
+    "intensity": {
+      "type": "object",
+      "required": {},
+      "optional": {
+        "overall": "score",
+        "perRegion": "region_scores"
+      }
+    },
+    "blink": {
+      "type": "object",
+      "required": {},
+      "optional": {
+        "level": "score",
+        "left": "score",
+        "right": "score",
+        "unilateral": "bool",
+        "rate": "finite_number",
+        "last_ms": "nullable_time"
+      }
+    },
+    "gaze": {
+      "type": "object",
+      "required": {},
+      "optional": {
+        "gazeX": "nullable_signed_score",
+        "gazeY": "nullable_signed_score",
+        "on_screen": "bool",
+        "off_ms": "uint"
+      }
+    },
+    "head": {
+      "type": "object",
+      "required": {},
+      "optional": {
+        "yaw": "finite_number",
+        "pitch": "finite_number",
+        "roll": "finite_number",
+        "eyeSpan": "finite_number",
+        "noseX": "finite_number",
+        "yawCenter": "finite_number"
+      }
+    },
+    "event_phase": {
+      "enum": [
+        "start",
+        "end"
+      ]
+    },
+    "action_event": {
+      "type": "object",
+      "required": {
+        "kind": "vision_source",
+        "state": "event_phase",
+        "start_ms": "vision_ms"
+      },
+      "optional": {
+        "peak_ms": "vision_ms",
+        "peak_value": "finite_number",
+        "end_ms": "nullable_time",
+        "duration_ms": "nullable_time",
+        "truncated": "bool"
+      }
+    },
+    "action_events": {
+      "type": "array",
+      "items": "action_event",
+      "maxItems": 32
+    },
+    "affect_evidence": {
+      "type": "object",
+      "required": {
+        "key": "vision_source",
+        "contribution": "finite_number",
+        "side": "vision_source"
+      },
+      "optional": {}
+    },
+    "affect_evidence_list": {
+      "type": "array",
+      "items": "affect_evidence",
+      "maxItems": 8
+    },
+    "affect_consistency": {
+      "type": "object",
+      "required": {
+        "status": "vision_source"
+      },
+      "optional": {
+        "detail": "vision_detail"
+      }
+    },
+    "affect": {
+      "type": "object",
+      "required": {
+        "valence": "signed_score",
+        "arousal": "score",
+        "confidence": "score",
+        "source": "vision_source"
+      },
+      "optional": {
+        "evidence": "affect_evidence_list",
+        "consistency": "affect_consistency"
+      }
+    },
+    "affect_summary": {
+      "type": "object",
+      "required": {
+        "samples": "uint",
+        "mean_valence": "signed_score",
+        "mean_arousal": "score",
+        "start_ms": "uint",
+        "end_ms": "uint"
+      },
+      "optional": {}
+    },
+    "vision_ms": {
+      "type": "number",
+      "minimum": 0
     }
   },
   "events": {
@@ -176,7 +363,25 @@
       "optional": {
         "labels": "labels",
         "model_version": "string",
-        "classification_status": "classification_status"
+        "classification_status": "classification_status",
+        "regions": "regions",
+        "asym": "asym",
+        "intensity": "intensity",
+        "affect": "affect",
+        "events": "action_events",
+        "blink": "blink",
+        "gaze": "gaze",
+        "head": "head",
+        "emission_status": "classification_status",
+        "label_version": "vision_source",
+        "source": "vision_source",
+        "phase": "event_phase",
+        "start_ms": "vision_ms",
+        "peak_ms": "vision_ms",
+        "peak_value": "finite_number",
+        "end_ms": "nullable_time",
+        "duration_ms": "nullable_time",
+        "baseline_frames": "uint"
       }
     },
     "transcript": {

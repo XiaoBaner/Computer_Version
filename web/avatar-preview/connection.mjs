@@ -39,7 +39,8 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
 
   function send(event) {
     if (socket?.readyState !== WebSocket.OPEN) return false;
-    if (event.type === "input.audio" && socket.bufferedAmount > 90_000) return false;
+    if ((event.type === "input.audio" || event.event === "affect_state")
+        && socket.bufferedAmount > 90_000) return false;
     socket.send(JSON.stringify(event));
     onSend(event);
     return true;

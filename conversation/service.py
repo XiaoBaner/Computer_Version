@@ -343,7 +343,7 @@ def _norm(text):
 def _current_history(ctx, text):
     # Flask supplies only final user turns and ended/shown assistant sentences.
     history = [{"role": h["role"], "text": h["text"]}
-               for h in ctx.get("history", [])[-12:]
+               for h in ctx.get("history", [])[-80:]
                if isinstance(h, dict) and h.get("role") in ("user", "assistant")
                and isinstance(h.get("text"), str) and h["text"].strip()]
     if history and history[-1] == {"role": "user", "text": text}:
@@ -744,12 +744,15 @@ def _observation_context(ctx):
         summary["camera_quality"] = quality
     if hint is not None:
         affect = dict(hint)
-        latest = _affect_from_weights(timeline[-1]) if timeline else None
+        state = ctx.get("affect_state")
+        direct = state["affect"] if state and state["affect"]["confidence"] >= _AFFECT_MIN_SCORE else None
+        latest = ((direct["valence"], direct["arousal"]) if direct else
+                  _affect_from_weights(timeline[-1]) if timeline else None)
         if latest is not None:
             affect["valence"] = round(latest[0], 2)
             affect["arousal"] = round(latest[1], 2)
             # A trend needs at least two reliable frames, never a single one.
-            if len(timeline) >= 2:
+            if direct is None and len(timeline) >= 2:
                 first = _affect_from_weights(timeline[0])
                 delta = latest[0] - (first[0] if first else latest[0])
                 affect["trend"] = "rising" if delta >= 0.15 else "falling" if delta <= -0.15 else "steady"

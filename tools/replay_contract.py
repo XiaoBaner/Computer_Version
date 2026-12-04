@@ -26,6 +26,8 @@ def check_fields(values, required, optional, types):
 
 
 def check_value(value, spec, types):
+    if value is None and spec.get("nullable"):
+        return
     if "const" in spec or "enum" in spec:
         choices = spec.get("enum", [spec.get("const")])
         if not any(type(value) is type(option) and value == option for option in choices):
@@ -35,11 +37,20 @@ def check_value(value, spec, types):
     if kind == "array":
         if not isinstance(value, list):
             raise ValueError("expected an array")
+        if "maxItems" in spec and len(value) > spec["maxItems"]:
+            raise ValueError("too many items")
         for item in value:
-            check_fields(item, spec["items"], {}, types)
+            if isinstance(spec["items"], str):
+                check_value(item, types[spec["items"]], types)
+            else:
+                check_fields(item, spec["items"], {}, types)
+    elif kind == "object":
+        check_fields(value, spec["required"], spec["optional"], types)
     elif kind == "string":
         if not isinstance(value, str) or len(value) < spec.get("minLength", 0):
             raise ValueError("invalid string")
+        if "maxLength" in spec and len(value) > spec["maxLength"]:
+            raise ValueError("string too long")
         if spec.get("contentEncoding") == "base64":
             try:
                 raw = base64.b64decode(value, validate=True)
@@ -74,9 +85,34 @@ def validate_message(source, message, catalog):
         ):
             raise ValueError("unavailable vision must report unavailable quality and zero confidence")
         if message["event"] == "model_result" and not (message.get("model_version") and message.get("labels")):
-            raise ValueError("model_result requires model_version and labels")
+            if not (message.get("model_version") and message.get("labels") == []
+                    and message.get("emission_status") == "unknown"):
+                raise ValueError("model_result requires model_version and labels")
+        if message["event"] == "affect_state" and (
+            "affect" not in message or message["quality"] == "unavailable"
+        ):
+            raise ValueError("affect_state requires affect and available camera quality")
         if "classification_status" in message and message["event"] != "model_result":
             raise ValueError("classification_status belongs to model_result")
+
+
+def declared_value(value, spec, types):
+    """Keep the declared part of an already validated value."""
+    if value is None:
+        return None
+    if spec.get("type") == "object":
+        return declared_fields(value, spec["required"] | spec["optional"], types)
+    if spec.get("type") == "array":
+        items = spec["items"]
+        if isinstance(items, str):
+            return [declared_value(item, types[items], types) for item in value]
+        return [declared_fields(item, items, types) for item in value]
+    return value
+
+
+def declared_fields(values, fields, types):
+    return {name: declared_value(values[name], types[type_name], types)
+            for name, type_name in fields.items() if name in values}
 
 
 def expected_handling(message, cancelled):

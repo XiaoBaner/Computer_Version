@@ -1,8 +1,10 @@
 from contextlib import contextmanager
 from base64 import b64decode, b64encode
 from functools import partial
+from pathlib import Path
 import json
 from threading import Event, Thread
+from urllib.error import URLError
 
 import pytest
 from simple_websocket import Client
@@ -12,7 +14,7 @@ from werkzeug.test import EnvironBuilder
 from app import create_app
 from app.media import Media
 from conversation import service
-from tools.replay_contract import CONTRACTS, validate_message
+from tools.replay_contract import CONTRACTS, check_value, validate_message
 from voice.asr import FixtureBackend, Utterance, open_stream
 
 
@@ -496,3 +498,103 @@ def test_affect_websocket_supersession_expiry_and_reconnect(app, origin, monkeyp
             check_turn(second, {"camera_quality": "unavailable"})
 
     assert client.get("/api/memories").json == {"items": []}
+
+
+
+def test_browser_affect_frame_reaches_dialogue_and_survives_only_in_history(app, origin, monkeypatch):
+    fixture = Path(__file__).resolve().parents[2] / "vision/tests/fixtures/v2-frames.jsonl"
+    state = json.loads(fixture.read_text(encoding="utf-8").splitlines()[0])
+    now = 1000.0
+    monkeypatch.setattr("app.transport.monotonic", lambda: now)
+    seen = []
+    respond = service.respond
+
+    def capture(ctx, text, cancelled):
+        seen.append(ctx)
+        return respond(ctx, text, cancelled)
+
+    monkeypatch.setattr(service, "respond", capture)
+    client = app.test_client()
+    client.get("/")
+    config = client.get("/api/session/bootstrap", headers={"X-Page-ID": "affect-v2"}).json
+    assert config["features"]["vision_revision"] == 2
+    sid = config["session_id"]
+
+    def check_reply(ws, input_id):
+        send(ws, sid, "input.text", input_id=input_id, text="我想继续聊聊今天发生的事。")
+        receive(ws, sid, "transcript")
+        receive(ws, sid, "turn.state")
+        for _ in range(2):
+            shown(ws, sid, receive(ws, sid, "reply.text"))
+        receive(ws, sid, "turn.state")
+
+    with connect(client, origin) as ws:
+        ready(ws, sid)
+        receive(ws, sid, "turn.state")
+        for _ in range(2):
+            shown(ws, sid, receive(ws, sid, "reply.text"))
+        receive(ws, sid, "turn.state")
+        valid = dict(state, session_id=sid, values={"private": 1},
+                     gaze={"gazeX": 0.05, "gazeY": None},
+                     head={"yaw": 1.2, "pitch": 0, "roll": 0},
+                     events=[{"kind": "blink", "state": "start", "start_ms": 999.5, "end_ms": None}])
+        ws.send(json.dumps(valid))
+        labels = [{"label_id": f"class-{i}", "score": 0.8} for i in range(12)]
+        send(ws, sid, "vision.event", seq=1, t_ms=1001, event="model_result",
+             quality="good", confidence=0.8, model_version="expanded", labels=labels)
+        check_reply(ws, "fresh")
+        for key in ("affect", "regions", "asym", "intensity", "blink", "gaze", "head", "events"):
+            assert seen[-1]["affect_state"][key] == valid[key]
+        assert "values" not in seen[-1]["affect_state"]
+        assert seen[-1]["observations"][-1]["labels"] == labels
+        summary = seen[-1]["affect_summary"]
+        check_value(summary, CATALOG["types"]["affect_summary"], CATALOG["types"])
+        assert summary["samples"] == 1
+
+        now += 1.51
+        check_reply(ws, "expired")
+        assert seen[-1]["affect_state"] is None
+        assert len(seen[-1]["affect_history"]) == 1
+        assert seen[-1]["affect_summary"] == summary
+
+        ws.send(json.dumps(dict(valid, seq=2, t_ms=1500)))
+        send(ws, sid, "vision.event", seq=3, t_ms=1600, event="unavailable",
+             quality="unavailable", confidence=0)
+        ws.send(json.dumps(dict(valid, seq=4, t_ms=1599)))
+        check_reply(ws, "camera-off")
+        assert seen[-1]["affect_state"] is None
+        assert len(seen[-1]["affect_history"]) == 2
+
+    with connect(client, origin) as ws:
+        ready(ws, sid)
+        assert receive(ws, sid, "turn.state")["reason"] == "reconnected"
+        check_reply(ws, "reconnected")
+        assert seen[-1]["affect_state"] is None
+        assert seen[-1]["affect_summary"]["samples"] == 2
+    assert client.get("/api/memories").json == {"items": []}
+
+
+@pytest.mark.parametrize("failure", ["no_credentials", "network_unreachable"])
+def test_local_text_reply_without_camera_or_provider(app, origin, failure):
+    reasons = []
+
+    def offline(_context):
+        raise URLError("simulated network failure")
+
+    config = {"generator": offline, "reviewer": lambda *_: True} if failure == "network_unreachable" else {}
+    service.configure(store=app.extensions["psyche_memory"], on_decision=reasons.append, **config)
+    client = app.test_client()
+    assert client.get("/").status_code == 200
+    sid = bootstrap(client)
+    with connect(client, origin) as ws:
+        ready(ws, sid)
+        receive(ws, sid, "turn.state")
+        for _ in range(2):
+            shown(ws, sid, receive(ws, sid, "reply.text"))
+        receive(ws, sid, "turn.state")
+        send(ws, sid, "vision.event", seq=0, t_ms=0, event="unavailable", quality="unavailable", confidence=0)
+        send(ws, sid, "input.text", input_id="offline-text", text="我想说说今天上课的事情。")
+        receive(ws, sid, "transcript")
+        assert "expression" not in receive(ws, sid, "turn.state")
+        assert receive(ws, sid, "reply.text")["text"]
+    assert reasons == ["provider_failure" if failure == "network_unreachable" else "fixture"]

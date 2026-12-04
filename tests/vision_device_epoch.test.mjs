@@ -30,11 +30,11 @@ test("关镜会推进撤回时间，重开后旧回调不进入传输或面板",
   globalThis.deviceTestNow = 10;
   const emitted = [], shown = [], callbacks = [];
   const devices = bindDevices(
-    { features: { asr: false, vision: true } },
+    { features: { asr: false, vision: true, vision_revision: 2 } },
     { emit(type, frame) { emitted.push({ type, ...frame }); return true; } },
     {
-      async startVision(_video, receive, isCurrent) {
-        callbacks.push({ receive, isCurrent });
+      async startVision(_video, receive, isCurrent, receiveState) {
+        callbacks.push({ receive, isCurrent, receiveState });
         return () => {};
       },
       onVisionObservation: (entry) => shown.push(entry),
@@ -60,6 +60,9 @@ test("关镜会推进撤回时间，重开后旧回调不进入传输或面板",
     labels: [{ label_id: "sadness", score: 0.4999 }],
   };
   previous.receive(result);
+  const state = { t_ms: 71, event: "affect_state", quality: "good", confidence: 0.6,
+    affect: { valence: 0.4, arousal: 0.5, confidence: 0.6, source: "blendshape-au-v2" } };
+  previous.receiveState(state);
   assert.equal(emitted.length, 2);
   assert.equal(shown.length, 1);
 
@@ -67,6 +70,9 @@ test("关镜会推进撤回时间，重开后旧回调不进入传输或面板",
   assert.equal(emitted.at(-1).t_ms, 70);
   assert.equal(emitted.at(-1).labels[0].score, 0.4999);
   assert.equal(emitted.at(-1).classification_status, "unknown");
+  assert.equal(shown.length, 2);
+  callbacks[1].receiveState(state);
+  assert.deepEqual(emitted.at(-1), { type: "vision.event", ...state, seq: 3 });
   assert.equal(shown.length, 2);
   devices.dispose();
 });

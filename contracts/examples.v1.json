@@ -460,6 +460,30 @@
         "expect": "handle",
         "message": {
           "v": 1,
+          "type": "vision.event",
+          "session_id": "S3",
+          "seq": 2,
+          "t_ms": 250,
+          "event": "affect_state",
+          "confidence": 0.62,
+          "quality": "good",
+          "affect": {
+            "valence": -0.21,
+            "arousal": 0.48,
+            "confidence": 0.62,
+            "source": "blendshape-au-v2"
+          },
+          "gaze": {
+            "gazeX": 0.04,
+            "gazeY": -0.02
+          }
+        }
+      },
+      {
+        "from": "client",
+        "expect": "handle",
+        "message": {
+          "v": 1,
           "type": "input.text",
           "session_id": "S3",
           "input_id": "I1",

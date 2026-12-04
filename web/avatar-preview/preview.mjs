@@ -334,8 +334,10 @@ export function mount(bootstrap, send, adapters = {}) {
   // 直接用王杰的 startVision：seq 与协议头由 devices/live-session 补。
   // 视觉与 input.audio 必须共用同一个页面时钟；clock.js 只取一次原点，
   // 谁先加载都行，两侧 t_ms 因此可比。取整是契约要求（非负整数）。
-  const startVision = adapters.startVision ?? (async (video, onObservation, isCurrent) => {
+  const startVision = adapters.startVision ?? (async (video, onObservation, isCurrent, onState) => {
     const runtime = await import("/vision/runtime/index.js");
+    const affectRevision = bootstrap.features.vision_revision >= 2;
+    const { V1_FRAME_KEYS, toAffectObservation } = await import("/vision/runtime/emit.js");
     sessionClock ??= import("/wanghao/web/audio/clock.js")
       .then(({ nowMs }) => nowMs)
       .catch(() => () => performance.now());
@@ -344,10 +346,17 @@ export function mount(bootstrap, send, adapters = {}) {
       video,
       (observation) => {
         if (!isCurrent()) return;
-        onObservation(observation);
+        onObservation(affectRevision ? observation : Object.fromEntries(
+          Object.entries(observation).filter(([key]) => V1_FRAME_KEYS.includes(key)),
+        ));
       },
       {
         now,
+        onEmotion: affectRevision ? (state) => {
+          if (isCurrent() && state.quality === "good" && state.affect) {
+            onState(toAffectObservation(state));
+          }
+        } : null,
         onError: (message) => {
           if (!isCurrent()) return;
           console.warn("视觉运行时：", message);

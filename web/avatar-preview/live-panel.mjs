@@ -69,7 +69,8 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
     recoverDraft(texts) {
       if (texts.length) input.value = [...texts, input.value].filter(Boolean).join(" ").slice(0, input.maxLength);
     },
-    event(direction, { type, turn_id, sentence_id, state, scene_id, audio_output, t_ms }, result) {
+    event(direction, { type, event, turn_id, sentence_id, state, scene_id, audio_output, t_ms }, result) {
+      if (type === "vision.event" && event === "affect_state") return;
       if (type === "reply.audio" && result === "handle") return;
       const name = [direction, type, turn_id, state ?? scene_id, result].filter(Boolean).join(" · ");
       append({

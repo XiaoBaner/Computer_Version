@@ -118,7 +118,9 @@ export function bindDevices(bootstrap, session, { startCapture, startVision, onV
         const observation = { ...event, t_ms: Math.round(event.t_ms) };
         onVisionObservation?.(observation);
         observe(observation);
-      }, isCurrent);
+      }, isCurrent, (state) => {
+        if (isCurrent() && bootstrap.features.vision_revision >= 2) observe(state);
+      });
       if (request !== cameraRequest) return stop();
       stopVision = stop;
       announce("on");

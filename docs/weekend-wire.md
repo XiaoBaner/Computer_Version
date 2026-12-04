@@ -50,7 +50,7 @@ HTTP JSON 使用 UTF-8。记忆接口共享浏览器会话 Cookie，每次按当
 | `session.ready` | 网页 → 服务 | `audio_output` 布尔。连接首包、播放能力或音色改变时上报。可选 `voice` 为音色 id，取值来自 bootstrap 的 `voices`；未知 id 回 `session.error/INVALID_EVENT`，原音色不变 |
 | `input.text` | 网页 → 服务 | `input_id,text` 字符串。一次提交使用一个 ID，去除首尾空白后应非空 |
 | `input.audio` | 网页 → 服务 | `seq,t_ms,sample_rate,codec,data`。采集持续到用户关闭，播放时也继续收音 |
-| `vision.event` | 网页 → 服务 | `seq,t_ms,event,confidence,quality`。`event` 为 `mouth_motion/head_turn/model_result/unavailable` 之一；`quality` 为 `good/low/unavailable`，`confidence` 是 0–1 有限数值。分类字段见下文 |
+| `vision.event` | 网页 → 服务 | `seq,t_ms,event,confidence,quality`。`event` 为 `mouth_motion/head_turn/model_result/unavailable/affect_state` 之一；`quality` 为 `good/low/unavailable`，`confidence` 是 0–1 有限数值。视觉扩展见下文 |
 | `transcript` | 服务 → 网页 | `input_id,text,is_final`。同 ID 的临时转写覆盖显示，final 至多触发一次回应。重复发送已接纳的相同文本输入可用同 ID 的最终转写作接收回执 |
 | `turn.state` | 服务 → 网页 | `turn_id,state,reason`。七态为 `ready/listening/waiting/preparing/speaking/interrupted/closing`。首次发布由用户输入产生的回合带 `input_id`；欢迎回合无此字段。可选 `expression` 见下文 |
 | `reply.text` | 服务 → 网页 | `turn_id,sentence_id,text,voice_style`。发出的是审核通过的完整短句，`voice_style` 为 `neutral/gentle/practice/check_in`。语音模式先缓存，文字模式立即展示 |
@@ -64,9 +64,15 @@ HTTP JSON 使用 UTF-8。记忆接口共享浏览器会话 Cookie，每次按当
 
 `t_ms`、`seq`、`sample_rate`、`transition_ms` 为整数，时间使用毫秒；`seq` 和时长非负。`is_final/is_last/retryable` 为 JSON 布尔。`reason` 为短字符串，客户端按状态和类型执行动作。七张角色表情对应 `neutral/attentive/concern/thoughtful/clarify/relief/interrupted`；缺少表情字段时前端按当前状态选择默认脸。
 
-**视觉扩类。** `model_result` 携带非空 `model_version` 与非空 `labels`。`classification_status` 可取 `ok` 或 `unknown`，历史生产者可省略该字段。模型的正式分类默认使用 0.5 阈值。模型弃权但有合格弱候选时，保留其原始分数，例如 `"classification_status":"unknown","labels":[{"label_id":"sadness","score":0.45}]`。分数为 0–1 有限数值，禁止在阈值判定或传输前四舍五入。面板对 `unknown` 和低于 0.5 的结果显示未判定。对话可消费已知、非中性且达到 0.4 的弱候选，仅用于语气与节奏。缺候选时发送 `unknown` 标签及 0 分，立即清除旧弱提示。
+**视觉扩类。** `model_result` 携带非空 `model_version` 和最多 12 条 `labels`。只有显式声明 `emission_status="unknown"` 时允许空标签。`classification_status` 可取 `ok` 或 `unknown`。模型的正式分类默认使用 0.5 阈值。模型弃权但有合格弱候选时保留原始分数，例如 `"classification_status":"unknown","labels":[{"label_id":"sadness","score":0.45}]`。面板把低于 0.5 的结果显示为未判定。对话可消费已知、非中性且达到 0.4 的弱候选，用于语气与节奏。
 
-无可用画面时发 `event="unavailable",quality="unavailable",confidence=0`；实际关镜也要发送当前页面时钟的撤回事件，即使此前已经上报无脸。摄像头回调使用采集时的 `t_ms`，异步完成时不能用完成时间替换。Flask 拒绝采集时间不晚于最近撤回边界的帧，也不重复消费同一时刻及更早的分类。重连在同一页面继续使用原时钟与序号，服务端清掉此前观察缓存。模型接入继续使用现有 `vision.event`，训练素材与权重按独立流程发布。
+浏览器在 `/api/session/bootstrap` 返回 `features.vision_revision >= 2` 时启用过程量上报。WebSocket 帧继续使用 `v: 1`。新版上报 `event="affect_state"`，其中 `affect` 包含 `valence/arousal/confidence/source`，可选的区域、动作、注视和姿态字段见事件契约。原始 52 维数组和视频图像保留在浏览器。若有可用分类提示与足够置信度的当前动作估计，对话使用动作直算的效价与唤醒值。
+
+无可用画面或关镜时发 `event="unavailable",quality="unavailable",confidence=0`。摄像头回调使用采集时的 `t_ms`，Flask 丢弃采集时间不晚于撤回边界的帧。重连延续同一页面的时钟和序号，清空实时观察。
+
+每轮服务端对话上下文提供 `affect_state`、`affect_history` 和 `affect_summary`。当前状态 1.5 秒过期，关闭摄像头或重连时清空。历史在逻辑会话内保留最近 24 条良好状态，摘要保留该会话的样本数、首末时间及效价和唤醒均值。两者只保存在服务端内存，对话上下文同时携带最近 80 条文字消息。
+
+本地 Flask 可达时，缺少摄像头、缺少模型凭据或外部模型网络失败都可以继续键盘对话。没有摄像头时使用文本通道，模型不可用时使用内置回复。浏览器和 Flask 断开时，页面保留待发文本，恢复连接后续传。
 
 ## 4. 标识、音频和超时
 

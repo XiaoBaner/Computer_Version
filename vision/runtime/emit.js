@@ -11,8 +11,7 @@ export const VISION_EVENTS = new Set(["mouth_motion", "head_turn", "model_result
 export const QUALITIES = new Set(["good", "low", "unavailable"]);
 
 /**
- * 契约 v2 的事件集合（提案见 vision/docs/contract-v2-proposal.md）。
- * 默认**不启用**：服务端未升版前发 affect_state 会被丢弃。
+ * 视觉契约第 2 版的事件集合。上行前需要服务端在 bootstrap 声明支持。
  */
 export const VISION_EVENTS_V2 = new Set([...VISION_EVENTS, "affect_state"]);
 
@@ -55,9 +54,7 @@ export function toVisionFrame(observation, context, { contractVersion = 1 } = {}
   if (observation.classification_status !== undefined) frame.classification_status = observation.classification_status;
 
   // 过程量（regions/asym/intensity/affect/events/blink/gaze/head/生命周期…）只在 v2 发。
-  // v1 契约的 vision.event 只声明了 seq/t_ms/event/confidence/quality + labels/model_version/
-  // classification_status；多发字段虽然会被 check_fields 放过，但那是"静默漂移"，
-  // 会让 v1 客户端不再具备 v1 语义，所以这里按版本显式裁剪。
+  // 兼容旧服务端时，保留原来的 v1 字段。
   if (Number(contractVersion) >= 2) {
     for (const key of EXTENDED_KEYS) {
       if (observation[key] !== undefined) frame[key] = observation[key];
@@ -76,7 +73,7 @@ export const V1_FRAME_KEYS = Object.freeze([
 /** 过程量字段名（与服务端契约升版 proposal 保持一致）。 */
 export const EXTENDED_KEYS = [
   "regions", "asym", "intensity", "affect", "events", "blink", "gaze", "head",
-  "emission_status", "label_version", "source",
+  "emission_status", "label_version", "source", "baseline_frames",
   // 事件生命周期（FR1「事件带 start/peak/end」）：契约 v1 服务端忽略，v2 生效
   "phase", "start_ms", "peak_ms", "peak_value", "end_ms", "duration_ms",
 ];
@@ -160,32 +157,31 @@ export function assertVisionFrame(frame, { allowedEvents = VISION_EVENTS } = {})
 
 /**
  * 由 tracker 的过程量构造 `affect_state` 帧（契约 v2）。
- * 默认不启用；服务端升版后由调用方在 contractVersion=2 时使用。
+ * 仅在服务端声明支持视觉契约第 2 版时发送。
  */
 export function toAffectStateFrame(state, context) {
-  const affect = state?.affect;
-  if (!affect) throw new Error("toAffectStateFrame: 需要带 affect 的过程量");
-  const frame = {
+  return assertVisionFrame({
     v: context.v ?? 1,
     type: "vision.event",
     session_id: context.sessionId,
     seq: context.seq,
+    ...toAffectObservation(state),
+  }, { allowedEvents: VISION_EVENTS_V2 });
+}
+
+export function toAffectObservation(state) {
+  const affect = state?.affect;
+  if (!affect) throw new Error("toAffectStateFrame: 需要带 affect 的过程量");
+  const frame = {
     t_ms: Math.round(state.t_ms),
     event: "affect_state",
     quality: state.quality ?? "good",
     confidence: affect.confidence,
-    affect: {
-      valence: affect.valence,
-      arousal: affect.arousal,
-      confidence: affect.confidence,
-      source: affect.source,
-    },
   };
   for (const key of EXTENDED_KEYS) {
     if (state[key] !== undefined) frame[key] = state[key];
   }
-  if (state.baseline_frames !== undefined) frame.baseline_frames = state.baseline_frames;
-  return assertVisionFrame(frame, { allowedEvents: VISION_EVENTS_V2 });
+  return frame;
 }
 
 /** 重连时把 seq 从服务端回执或本地持久化里恢复出来。 */

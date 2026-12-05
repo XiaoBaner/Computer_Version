@@ -218,25 +218,25 @@ export function createOnnxClassifier({
       const input = new ort.Tensor("float32", tensor, [1, 3, PREPROCESS.resize[0], PREPROCESS.resize[1]]);
       const output = session.run({ [inputKey]: input });
 
-      // onnxruntime-web 的 InferenceSession.run() 返回 Promise。
-      // 当前 tracker 是同步的，Promise 会被当作"没有结果"，从而**静默不发标签**——
-      // 这正是接口层最需要避免的"接上了但不生效"。所以这里显式失败。
+      // onnxruntime-web 的 InferenceSession.run() 返回 Promise；
+      // tracker 现在支持异步标签（emotion.js 的 pendingRequest / lateLabels），
+      // 所以这里把 Promise 原样往上抛，由 tracker 在结果回来后的下一帧落库。
       if (output && typeof output.then === "function") {
-        throw new Error(
-          "session.run() 返回了 Promise：onnxruntime-web 的推理是异步的，" +
-          "当前 tracker/帧循环仍是同步路径（真实模型接入需先做异步改造）。" +
-          "本版本只完成结构校验与同步适配器验证，请勿直接注入真实 session。"
-        );
+        return output.then((resolved) => toLabels(resolved));
       }
+      return toLabels(output);
 
-      const raw = output?.[outputKey] ?? output;
-      const scores = Array.from(raw?.data ?? raw);
-      if (scores.length !== labelOrder.length) {
-        throw new Error(`输出维度 ${scores.length} 与 label_order ${labelOrder.length} 不一致`);
+      function toLabels(rawOutput) {
+        const raw = rawOutput?.[outputKey] ?? rawOutput;
+        if (!raw) return null;
+        const scores = Array.from(raw?.data ?? raw);
+        if (scores.length !== labelOrder.length) {
+          throw new Error(`输出维度 ${scores.length} 与 label_order ${labelOrder.length} 不一致`);
+        }
+        return labelOrder
+          .map((label_id, index) => ({ label_id, score: scores[index] }))
+          .sort((a, b) => b.score - a.score);
       }
-      return labelOrder
-        .map((label_id, index) => ({ label_id, score: scores[index] }))
-        .sort((a, b) => b.score - a.score);
     },
   });
 }

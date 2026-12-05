@@ -151,7 +151,7 @@ test("就绪演练（五）：归一化数值与训练规格一致（ImageNet）
   assert.ok(Math.abs(tensor[2] - (128 / 255 - 0.406) / 0.225) < 1e-5);
 });
 
-test("就绪演练（六）：真实 session.run 返回 Promise 时必须显式失败，不能静默不发标签", () => {
+test("就绪演练（六）：真实 session.run 返回 Promise 时，predict 也返回 Promise 并解析出标签", async () => {
   const { ort, asyncSession } = fakeRuntime();
   const classifier = createOnnxClassifier({
     manifest: manifest(),
@@ -160,10 +160,32 @@ test("就绪演练（六）：真实 session.run 返回 Promise 时必须显式�
     session: asyncSession,
     crop: fakeCrop,
   });
-  assert.throws(
-    () => classifier.predict({ source: {}, box: {} }),
-    /Promise|异步/
-  );
+  const pending = classifier.predict({ source: {}, box: {} });
+  assert.equal(typeof pending?.then, "function", "predict 应把 Promise 原样返回给 tracker");
+  const labels = await pending;
+  assert.equal(labels.length, manifest().label_order.length);
+  assert.equal(labels[0].label_id, "happiness");
+  assert.ok(labels[0].score >= labels[1].score, "应按分数降序");
+});
+
+test("就绪演练（六·补）：异步标签经 tracker 后能产出 emit_model_result", async () => {
+  const { createEmotionTracker } = await import("../runtime/emotion.js");
+  const { ort, asyncSession } = fakeRuntime();
+  const classifier = createOnnxClassifier({
+    manifest: manifest(),
+    labels: LABELS,
+    ort,
+    session: asyncSession,
+    crop: fakeCrop,
+  });
+  const tracker = createEmotionTracker({ intervalMs: 0, stateIntervalMs: 0, minScore: 0.1, classifier });
+  const blend = [{ categories: [["mouthSmileLeft", 0.9], ["mouthSmileRight", 0.9]].map(([categoryName, score]) => ({ categoryName, score })) }];
+  tracker.update(blend, 0, "good", { source: {}, box: {} });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const next = tracker.update(blend, 83, "good", { source: {}, box: {} });
+  assert.ok(next, "异步结果回来后应输出过程量");
+  assert.ok(next.labels.length > 0, "应带上异步标签");
+  assert.equal(next.emit_model_result, true, "应触发 model_result");
 });
 
 test("就绪演练（七）：manifest 未声明 io.input/io.output 时直接报错（不写死默认名）", () => {

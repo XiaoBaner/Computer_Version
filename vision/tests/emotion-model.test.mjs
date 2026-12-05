@@ -201,14 +201,23 @@ test("createOnnxClassifier：fixture 包与缺失运行时要明确拒绝，不�
   );
 });
 
-test("tracker：分类器返回 Promise 时显式报错，不能静默不发标签", () => {
-  const fake = createClassifier({
-    modelVersion: "async-fake",
-    predict: () => Promise.resolve([{ label_id: "happiness", score: 0.8 }]),
+test("tracker：分类器返回 Promise 时按异步处理（不再抛错，结果下一帧落库）", async () => {
+  const tracker = createEmotionTracker({
+    intervalMs: 0,
+    stateIntervalMs: 0,
+    minScore: 0.1,
+    classifier: {
+      modelVersion: "async-fake",
+      labelIds: ["happiness", "neutral"],
+      predict: () => Promise.resolve([{ label_id: "happiness", score: 0.8 }]),
+    },
   });
-  const tracker = createEmotionTracker({ classifier: fake, intervalMs: 0 });
-  assert.throws(
-    () => tracker.update([{ categories: [{ categoryName: "jawOpen", score: 0.2 }] }], 1000, "good"),
-    /Promise|异步/
-  );
+  const blendData = [{ categories: [["mouthSmileLeft", 0.9], ["mouthSmileRight", 0.9]].map(([categoryName, score]) => ({ categoryName, score })) }];
+  const first = tracker.update(blendData, 0, "good");
+  assert.ok(first, "第一帧仍应有过程量");
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const second = tracker.update(blendData, 83, "good");
+  assert.ok(second.labels.length > 0, "异步标签应落到后续帧");
+  assert.equal(second.emit_model_result, true);
 });

@@ -99,13 +99,16 @@ const system = createVisionSystem(video, callbacks, {
 });
 ```
 
-> ⚠️ **当前限制（已知，需改造）**：`onnxruntime-web` 的 `session.run()` 返回 **Promise**，
-> 而 tracker 与帧循环目前是**同步**的。为了让"接上了但不生效"变成"接上了立刻报错"：
-> · `createOnnxClassifier` 检测到 Promise 会抛明确错误（不再静默不发标签）；
-> · 注入的任意 classifier 若返回 Promise，`emotion.update()` 也会抛错。
+> ✅ **异步推理已支持（2026-12-05）**：`onnxruntime-web` 的 `session.run()` 返回 **Promise**，
+> 现在这条路径是通的：
+> · `createOnnxClassifier` 的 `predict` 遇到 Promise 会原样返回；
+> · `emotion.update()` 把它记为「在途请求」，帧循环不阻塞，过程量照常 12 Hz；
+> · 结果回来后存进 `lateLabels`，**下一帧**按原有 EMA/节流逻辑落库并发 `model_result`；
+> · 过期的结果（超过 `lateMaxAgeMs`，默认 400 ms）直接丢弃，不给用户贴旧标签；
+> · 慢推理期间不会每帧重复下单（在途请求去重），失败走 `onClassifierError`，不打断帧循环。
 >
-> 即：**本版本只完成结构校验与同步适配器验证**；真实权重接入前需要把 classifier/tracker
-> 改成异步并贯通主线程与 Worker 帧循环。在完成异步改造前，请不要直接注入真实 session。
+> 测试：`vision/tests/emotion-async.test.mjs`（5 项）+ `onnx-dryrun` 第六项（端到端）。
+> **仍然缺的只有真实权重**（郭子毅交付后直接注入即可，不需要再改 tracker）。
 
 ### 2.2 契约插槽（陈尧武）
 
@@ -212,9 +215,9 @@ node vision/tools/model_readiness.mjs --bundle <权重包目录>
 
 结论只有两种：`✅ 结构就绪`（退出码 0）或 `⚠️ 尚不可推理` + **还缺什么**清单。
 
-> 体检里的「推理链路」用的是**同步假运行时**。`onnxruntime-web` 的真实 `run()` 返回 Promise，
-> 当前 tracker 是同步路径：注入真实 session 会**显式报错**，不会静默不发标签。
-> 异步改造完成前，"结构就绪"不等于"可以直接上线"。
+> 体检里的「推理链路」用的是**假运行时**（同步返回）。真实 `onnxruntime-web` 的 `run()` 返回 Promise，
+> tracker 已支持异步路径（见上文），所以体检通过 + 注入真实 session 即可跑；
+> 但体检只证明**结构**（形状/类别顺序/归一化），不等于**数值**与真机延迟已验证。
 
 仓库里有两份夹具可直接对照：
 

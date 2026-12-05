@@ -116,6 +116,10 @@ export function createEmotionTracker({
   restReferenceProvider = null,
   /** 只在标签变化/置信度跳变时发 model_result，避免 4 Hz 稳定刷屏 */
   onlyOnChange = true,
+  /** 异步分类器报错时的回调（默认静默丢弃，不打断帧循环） */
+  onClassifierError = null,
+  /** 异步标签回来得太晚（超过这个毫秒数）就不再用，避免贴旧标签 */
+  lateMaxAgeMs = 400,
 } = {}) {
   const active = classifier ?? {
     modelVersion: EMOTION_MODEL_VERSION,
@@ -140,6 +144,30 @@ export function createEmotionTracker({
   const restHistory = [];
   // 事件在"本帧不发状态"时被算出来不能丢：先排队，等下一次输出带上
   let pendingEvents = [];
+  // 异步推理：请求在途时记下时间戳；回来后先存 lateLabels，下一帧再落库
+  let pendingRequest = null;
+  let lateLabels = null;
+
+
+  /** 把分类器输出（数组或 Promise 的结果）换算成排序后的标签；顺带更新 EMA 平滑 */
+  function scoresToSorted(scores) {
+    if (!Array.isArray(scores) || scores.length === 0) return null;
+    const byId = new Map(scores.map((item) => [item.label_id, item.score]));
+    smoothed = smoothed === null
+      ? Object.fromEntries(byId)
+      : Object.fromEntries(Array.from(byId, ([id, score]) => [
+        id,
+        smooth * (smoothed[id] ?? score) + (1 - smooth) * score,
+      ]));
+    const sorted = labelIds
+      .filter((id) => smoothed[id] !== undefined)
+      .map((label_id) => ({ label_id, score: smoothed[label_id] }))
+      .sort((a, b) => b.score - a.score);
+    if (sorted.length === 0) return null;
+    const top = sorted[0];
+    const weak = top.label_id !== "neutral" && top.score < minScore;
+    return { sorted, weak };
+  }
 
   /** 校准完成后注入基线；只保留在内存里（文档 §0.4 隐私约束） */
   function setBaseline(baseline) {
@@ -157,6 +185,8 @@ export function createEmotionTracker({
     gestures?.reset();
     restHistory.length = 0;
     pendingEvents = [];
+    pendingRequest = null;
+    lateLabels = null;
   }
 
   /**
@@ -184,7 +214,8 @@ export function createEmotionTracker({
     const runGestures = gestures && extras.plan?.gesture !== false;
     const gestured = runGestures ? gestures.update({ head: extras.head ?? null, t_ms }) : [];
 
-    const stateDue = t_ms - lastStateEmit >= stateIntervalMs;
+    // 异步标签已到达时，这一帧必须输出，否则会把结果压到下一个 83 ms 之外
+    const stateDue = lateLabels !== null || t_ms - lastStateEmit >= stateIntervalMs;
     // 标签只在 good 质量下发（低光/偏头时不编情绪）
     const labelDue = quality === "good" && t_ms - lastEmit >= intervalMs;
     if (!stateDue && !labelDue) {
@@ -195,30 +226,37 @@ export function createEmotionTracker({
 
     let sorted = null;
     let weak = true;
-    if (labelDue) {
-      const scores = active.predict({ blendshapes: faceBlendshapes, t_ms, quality, ...extras });
-      // 分类器若返回 Promise（真实 ONNX 就是异步的），不能静默当作"没有结果"
-      if (scores && typeof scores.then === "function") {
-        throw new Error(
-          "表情分类器返回了 Promise：当前 tracker 为同步路径，异步推理尚未接入（真实 ONNX 需先做异步改造）"
-        );
+    if (lateLabels) {
+      // 异步结果回来了：只要不过期就用它（这时不再重复请求）
+      if (t_ms - lateLabels.t_ms <= lateMaxAgeMs) {
+        sorted = lateLabels.sorted;
+        weak = lateLabels.weak;
       }
-      if (Array.isArray(scores) && scores.length > 0) {
-        const byId = new Map(scores.map((item) => [item.label_id, item.score]));
-        smoothed = smoothed === null
-          ? Object.fromEntries(byId)
-          : Object.fromEntries(Array.from(byId, ([id, score]) => [
-            id,
-            smooth * (smoothed[id] ?? score) + (1 - smooth) * score,
-          ]));
-        sorted = labelIds
-          .filter((id) => smoothed[id] !== undefined)
-          .map((label_id) => ({ label_id, score: smoothed[label_id] }))
-          .sort((a, b) => b.score - a.score);
-        if (sorted.length === 0) sorted = null;
-        else {
-          const top = sorted[0];
-          weak = top.label_id !== "neutral" && top.score < minScore;
+      lateLabels = null;
+    } else if (labelDue) {
+      // 已有异步请求在途：不要每帧再发一次（否则慢推理会堆积请求）
+      const scores = pendingRequest ? null : active.predict({ blendshapes: faceBlendshapes, t_ms, quality, ...extras });
+      if (scores && typeof scores.then === "function") {
+        // 真实 ONNX 的 run() 是异步的：记下请求时间，结果回来后存进 lateLabels，
+        // 由下一次 update 落库（帧循环不阻塞，过程量照常 12 Hz 输出）。
+        const requestT = t_ms;
+        pendingRequest = { t_ms: requestT };
+        Promise.resolve(scores)
+          .then((resolved) => {
+            if (!pendingRequest || pendingRequest.t_ms !== requestT) return; // 已被更新的请求取代
+            pendingRequest = null;
+            const computed = scoresToSorted(resolved);
+            if (computed) lateLabels = { t_ms: requestT, ...computed };
+          })
+          .catch((error) => {
+            pendingRequest = null;
+            if (typeof onClassifierError === "function") onClassifierError(error);
+          });
+      } else {
+        const computed = scoresToSorted(scores);
+        if (computed) {
+          sorted = computed.sorted;
+          weak = computed.weak;
         }
       }
       lastEmit = t_ms;

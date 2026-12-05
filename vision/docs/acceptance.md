@@ -58,26 +58,18 @@ python tools/replay_contract.py
 `scheduler / emit-contract / onnx-dryrun / report-privacy / api 重写`之前的旧数字）。
 完整输出（每个用例名与耗时）见 PR #20 描述；CI 的 `vision-node` job 会执行同一套测试。
 
-## 4. 真实 ONNX：明确限制 + 显式失败
+## 4. 真实 ONNX：异步已支持（仅差权重）
 
-- `onnxruntime-web` 的 `InferenceSession.run()` 返回 **Promise**；当前 tracker 与帧循环是**同步**的；
-- 为防止"接上了但不生效"，`createOnnxClassifier` 检测到 Promise **立即抛错**，
-  注入的任意 classifier 返回 Promise 时 `emotion.update()` 也抛错；
-- 输入/输出名不再写死：`inputName/outputName` → `manifest.io.input/output` → 否则报错；
-- 测试：`onnx-dryrun.test.mjs` 第六项（Promise 必失败）、第七项（缺 io 报错且可用参数覆盖）、
-  `emotion-model.test.mjs`（tracker 收到 Promise 必须抛错）。
-
-**异步改造方案（接权重前执行）**：
-
-1. `createClassifier` 的 `predict` 允许返回 `Promise<labels>`；tracker 增加 `pending` 槽位：
-   发起推理时记录 `t_ms`，异步完成后若该帧仍是最新帧则按原节流/EMA 逻辑落库；
-2. 帧循环不再阻塞：`emotion.update()` 返回"本帧尚未产出标签"，过程量照常同步输出；
-   标签以 4 Hz 目标节流，慢一帧不影响体验；
-3. Worker 路径：`postMessage` 的 `state` 里增加 `label_pending` 标记，主线程在标签到达后补发
-   `model_result`；`onStats` 增加 `classifierLatencyMs` 观测；
-4. 端到端测试：用假异步运行时（`run()` 返回 Promise）验证"标签延迟到达但仍会发出且 seq 单调"。
-
-在完成上述改造前，**服务端与页面都不应注入真实 session**（会显式报错，不会静默）。
+- `onnxruntime-web` 的 `InferenceSession.run()` 返回 **Promise**；
+- `createOnnxClassifier` 现在把 Promise 原样返回，`emotion.update()` 接住它：
+  - 在途请求去重（慢推理不会每帧重发）；
+  - 结果回来存 `lateLabels`，**下一帧**按 EMA/节流落库并发 `model_result`；
+  - 超过 `lateMaxAgeMs`（默认 400 ms）的过期结果丢弃；
+  - 失败走 `onClassifierError`，不打断帧循环；
+- 测试：`emotion-async.test.mjs`（5 项：正常返回/等待期过程量/过期丢弃/错误回调/在途去重）、
+  `onnx-dryrun.test.mjs` 第六项（Promise → 标签 → tracker 触发 model_result）；
+- **仍缺**：郭子毅的真实权重（`.onnx` + manifest/labels）。权重到位后直接注入，
+  再做数值一致性（ONNX vs PyTorch）与真机延迟复测；tracker 不需要再改。
 
 ## 5. 10 分钟回放：真机已测（3/4 达标，归零项已移交）
 

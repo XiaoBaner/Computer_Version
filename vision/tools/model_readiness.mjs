@@ -130,9 +130,9 @@ if (process.argv[1] && process.argv[1].endsWith("model_readiness.mjs")) {
   for (const check of report.checks) {
     console.log(`  ${check.ok ? "✅" : "❌"} ${check.name.padEnd(12)} ${check.detail}`);
   }
-  console.log("\n注：推理链路为**同步假运行时**的结构检查（张量形状/类别顺序/归一化），"
-    + "不代表浏览器 ORT 可运行；真实 ONNX 为异步，需先做异步改造。");
-  console.log(`\n结论：${report.ready ? "✅ 结构就绪（真实 ONNX 需异步改造；同步路径注入会显式报错）" : "⚠️ 尚不可推理"}`);
+  console.log("\n注：推理链路为**假运行时**的结构检查（张量形状/类别顺序/归一化），"
+    + "不代表浏览器 ORT 可运行；异步路径已支持，但数值与真机延迟仍需权重到位后验证。");
+  console.log(`\n结论：${report.ready ? "✅ 结构就绪（异步已支持；注入真实 session 即可，数值需另行验证）" : "⚠️ 尚不可推理"}`);
   if (!report.ready && report.missing.length) {
     console.log("还缺：");
     for (const item of report.missing) console.log(`  · ${item}`);

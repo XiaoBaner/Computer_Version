@@ -1,8 +1,8 @@
 // 与 input.audio、startVision 共用同一个页面时钟，unavailable 的 t_ms 才能和
 // 其它事件直接相减（clock.js 只在模块加载时取一次原点）。
-import { nowMs } from "/wanghao/web/audio/clock.js";
-
-export function bindDevices(bootstrap, session, { startCapture, startVision, onVisionObservation }) {
+export function bindDevices(bootstrap, session, {
+  startCapture, startVision, onVisionObservation, onCameraState, nowMs = () => 0,
+}) {
   const microphone = document.querySelector("#microphone");
   const camera = document.querySelector("#camera");
   const status = document.querySelector("#device-status");
@@ -44,6 +44,7 @@ export function bindDevices(bootstrap, session, { startCapture, startVision, onV
 
   function announce(state, message = "") {
     video.dispatchEvent(new CustomEvent("camera-state", { detail: { state, message } }));
+    onCameraState?.(state, message);
   }
 
   // 权限/硬件问题与模型、CDN 问题要分开说，否则离线演示时会被误导去重装驱动。

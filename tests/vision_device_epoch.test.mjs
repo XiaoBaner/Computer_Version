@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { bindDevices } from "../web/avatar-preview/devices.mjs";
 
 test("关镜会推进撤回时间，重开后旧回调不进入传输或面板", async () => {
-  // Browser HTML serves the shared clock at an absolute HTTP path. Give the
-  // module a deterministic page clock in this Node test.
-  const source = await readFile(new URL("../web/avatar-preview/devices.mjs", import.meta.url), "utf8");
-  const instrumented = source.replace(
-    'import { nowMs } from "/wanghao/web/audio/clock.js";',
-    "const nowMs = () => globalThis.deviceTestNow;",
-  );
-  const { bindDevices } = await import("data:text/javascript," + encodeURIComponent(instrumented));
   const elements = new Map();
   globalThis.document = {
     querySelector(id) {
@@ -27,7 +19,7 @@ test("关镜会推进撤回时间，重开后旧回调不进入传输或面板",
   const track = { stop() {}, addEventListener() {} };
   const getUserMedia = async () => ({ getTracks: () => [track], getVideoTracks: () => [track] });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices: { getUserMedia } } });
-  globalThis.deviceTestNow = 10;
+  let now = 10;
   const emitted = [], shown = [], callbacks = [];
   const devices = bindDevices(
     { features: { asr: false, vision: true } },
@@ -38,6 +30,7 @@ test("关镜会推进撤回时间，重开后旧回调不进入传输或面板",
         return () => {};
       },
       onVisionObservation: (entry) => shown.push(entry),
+      nowMs: () => now,
     },
   );
   const camera = elements.get("#camera");
@@ -47,7 +40,7 @@ test("关镜会推进撤回时间，重开后旧回调不进入传输或面板",
   const previous = callbacks[0];
   previous.receive({ t_ms: 30, event: "unavailable", quality: "unavailable", confidence: 0 });
 
-  globalThis.deviceTestNow = 50;
+  now = 50;
   camera.checked = false;
   await camera.change();
   assert.equal(emitted.at(-1).t_ms, 50, "关闭必须覆盖之前的无脸时间");

@@ -5,21 +5,29 @@
   },
   "room": "listening-room-v1/room.png",
   "window": "listening-room-v1/window.png",
+  "rainAmbience": {
+    "ambient": "listening-room-v1/ambience/rain.wav",
+    "ambientLabel": "窗外细雨",
+    "gain": 0.11
+  },
   "presets": {
     "default": {
       "lighting": "listening-room-v1/lighting/default.png",
       "ambient": "listening-room-v1/ambience/default.wav",
-      "gain": 0.14
+      "ambientLabel": "柔和室内声",
+      "gain": 0.10
     },
     "quiet": {
       "lighting": "listening-room-v1/lighting/quiet.png",
       "ambient": "listening-room-v1/ambience/quiet.wav",
-      "gain": 0.045
+      "ambientLabel": "安静底声",
+      "gain": 0.075
     },
     "practice": {
       "lighting": "listening-room-v1/lighting/practice.png",
       "ambient": "listening-room-v1/ambience/practice.wav",
-      "gain": 0.11
+      "ambientLabel": "练习室底声",
+      "gain": 0.10
     }
   }
 }

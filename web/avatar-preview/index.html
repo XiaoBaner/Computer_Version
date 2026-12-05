@@ -6,43 +6,72 @@
   <title>2D 数字人本地预览</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/web/avatar-preview/preview.css">
+  <link rel="stylesheet" href="/web/avatar-preview/theme/tokens.css">
   <script type="module" src="/web/avatar-preview/preview.mjs"></script>
 </head>
-<body data-mode="preview">
+<body data-mode="preview" data-teacher="off" data-motion="system">
   <header class="page-header">
     <div>
       <p class="project">普绪喀的回信</p>
       <h1>2D 数字人本地预览</h1>
     </div>
-    <output id="assets-status" aria-live="polite">正在读取素材清单…</output>
+    <div class="header-actions">
+      <label class="mode-toggle"><input id="teacher-toggle" type="checkbox"> 讲解模式</label>
+      <output id="assets-status" class="teacher-only" aria-live="polite">正在读取素材清单…</output>
+    </div>
   </header>
   <main>
     <section class="stage-panel" aria-label="预览画面">
-      <div id="stage" data-scene="default">
-        <div class="stage-room"></div>
-        <canvas id="avatar" role="img" aria-label="角色和锚点预览"></canvas>
-        <div id="stage-status" class="stage-status"></div>
+      <div class="stage-toolbar">
+        <p class="project">预览画面</p>
+        <div class="stage-tools">
+          <label for="weather-preset">天气
+            <select id="weather-preset" aria-label="选择场景天气">
+              <option value="clear">晴</option><option value="cloudy">阴</option><option value="rain">雨</option>
+            </select>
+          </label>
+          <button id="panel-toggle" type="button" aria-controls="side-panel" aria-expanded="true" hidden>收起对话</button>
+        </div>
       </div>
-      <div class="captions">
-        <span class="project">字幕</span>
-        <p id="caption" aria-live="polite">等待预览</p>
+      <div id="stage" data-scene="default" data-weather="clear">
+        <div class="stage-room"></div>
+        <div class="stage-aura" aria-hidden="true"></div>
+        <canvas id="avatar" role="img" aria-label="角色和锚点预览"></canvas>
+        <div id="stage-status" class="stage-status" role="status" aria-live="polite"></div>
+        <div class="captions">
+          <span class="project">字幕</span>
+          <p id="caption" aria-live="polite">等待预览</p>
+        </div>
       </div>
       <p id="notice" role="status" hidden></p>
     </section>
-    <section class="controls" aria-label="预览控制">
-      <section id="vision-panel" aria-labelledby="vision-title" hidden>
-        <h2 id="vision-title">微表情识别</h2>
-        <div id="camera-frame" data-camera="off">
-          <video id="observation-video" muted playsinline></video>
-          <p id="camera-placeholder">摄像头未开启</p>
+    <section id="side-panel" class="controls" aria-label="对话与设置">
+      <section class="character-card" aria-labelledby="character-name">
+        <div class="character-heading">
+          <div><p class="project">当前角色</p><h2 id="character-name">普绪喀</h2></div>
+          <div class="preset-row">
+            <label class="theme-picker" for="theme-preset">氛围
+              <select id="theme-preset" aria-label="选择界面氛围">
+                <option value="morning">清晨</option><option value="afternoon">午后</option><option value="night">夜谈</option>
+              </select>
+            </label>
+            <label class="theme-picker" for="motion-preset">动效
+              <select id="motion-preset" aria-label="选择动效档位">
+                <option value="system">跟随系统</option><option value="reduce">减弱</option><option value="off">关闭</option>
+              </select>
+            </label>
+          </div>
         </div>
-        <p id="vision-summary" class="hint">摄像头未开启</p>
-        <p class="hint">识别结果只作为下一轮对话的弱参考，不替代你自己的表达。表情标签由 MediaPipe 动作单元规则映射到八类（blendshape-au-v1），不是训练权重；训练模型接入后会沿用同一输出。</p>
-        <dl id="vision-metrics" class="metric-grid" aria-label="视觉指标"></dl>
+        <p id="character-description" class="hint">温和、尊重边界、不评判；允许停顿。</p>
+        <p id="character-opening" class="character-opening">今天想从什么开始聊？</p>
         <details class="session-details">
-          <summary>CV 参数</summary>
-          <dl id="vision-cv" class="metric-grid" aria-label="CV 参数"></dl>
-          <ol id="vision-events" aria-label="视觉事件记录"></ol>
+          <summary>角色设定</summary>
+          <dl class="metric-grid">
+            <dt>外观</dt><dd id="character-appearance"></dd>
+            <dt>声音</dt><dd id="character-voice"></dd>
+            <dt>回应方式</dt><dd id="character-strategy"></dd>
+            <dt>主题</dt><dd id="character-themes">清晨、午后、夜谈</dd>
+          </dl>
         </details>
       </section>
       <div id="live-controls" hidden>
@@ -51,20 +80,19 @@
           <label for="conversation-input">给普绪喀发消息</label>
           <div class="conversation-row">
             <input id="conversation-input" maxlength="500" autocomplete="off" required>
-            <button id="send-text" type="submit" disabled>发送</button>
           </div>
         </form>
-        <div class="buttons">
+        <div class="control-bar" role="group" aria-label="对话操作">
+          <button id="send-text" type="submit" form="conversation-form" disabled>发送</button>
           <button id="interrupt" type="button" disabled>打断</button>
-          <button id="reconnect" type="button" hidden>重新连接</button>
+          <button id="reconnect" type="button" hidden>重连</button>
+          <button id="memory-toggle" type="button" aria-controls="memory-manager" aria-expanded="false" hidden>记忆</button>
         </div>
         <div class="checks">
           <label><input id="speech-output" type="checkbox" disabled> 对白声音</label>
-          <label id="voice-option" hidden>音色
-            <select id="voice-select"></select>
-          </label>
+          <label id="voice-option" hidden>音色 <select id="voice-select"></select></label>
           <label id="microphone-option" hidden><input id="microphone" type="checkbox"> 麦克风</label>
-          <label id="camera-option" hidden><input id="camera" type="checkbox"> 摄像头</label>
+          <label id="camera-option" hidden><input id="camera" type="checkbox" aria-controls="vision-panel" aria-describedby="vision-summary"> 摄像头</label>
           <label><input id="scene-lock" type="checkbox"> 锁定场景</label>
         </div>
         <p id="device-status" class="hint" role="status"></p>
@@ -80,10 +108,56 @@
           </form>
         </section>
         <p id="transcript" class="hint" aria-live="polite" hidden></p>
-        <details class="session-details">
-          <summary>联调时间轴</summary>
+        <details id="conversation-history" class="session-details" hidden>
+          <summary>完整回复</summary>
+          <ol id="conversation-replies" tabindex="0" aria-label="本次对话的完整回复"></ol>
+        </details>
+        <section id="vision-panel" aria-labelledby="vision-title" hidden>
+          <h2 id="vision-title">视觉状态</h2>
+          <div id="camera-frame" data-camera="off" aria-busy="false">
+            <video id="observation-video" muted playsinline aria-hidden="true"></video>
+            <p id="camera-placeholder" aria-hidden="true">摄像头未开启</p>
+          </div>
+          <p id="vision-summary" class="hint" role="status">摄像头未开启</p>
+          <details id="teacher-vision-details" class="session-details teacher-only">
+            <summary>教师视觉证据</summary>
+            <dl id="vision-metrics" class="metric-grid" aria-label="视觉指标"></dl>
+            <details class="session-details">
+              <summary>识别调试数据</summary>
+              <dl id="vision-cv" class="metric-grid" aria-label="识别调试数据"></dl>
+              <ol id="vision-events" aria-label="视觉事件记录"></ol>
+            </details>
+            <details id="affect-trend" class="session-details">
+              <summary>12 秒状态变化趋势</summary>
+              <p id="affect-trend-empty" class="hint">等待新的视觉状态样本</p>
+              <svg id="affect-chart" viewBox="0 0 240 56" role="img" aria-label="最近 12 秒状态变化趋势" hidden>
+                <path class="trend-midline" d="M0 28H240"></path>
+                <path id="affect-line" class="trend-line" d=""></path>
+              </svg>
+              <p id="affect-trend-caption" class="hint"></p>
+            </details>
+            <details id="affect-full-details" class="session-details">
+              <summary>整段状态变化趋势</summary>
+              <p id="affect-full-empty" class="hint">等待新的视觉状态样本</p>
+              <svg id="affect-full-chart" viewBox="0 0 240 56" role="img" aria-label="整段状态变化趋势" hidden>
+                <path class="trend-midline" d="M0 28H240"></path>
+                <path id="affect-full-line" class="trend-line" d=""></path>
+              </svg>
+              <p id="affect-full-caption" class="hint"></p>
+            </details>
+          </details>
+        </section>
+        <details id="teacher-evidence" class="session-details teacher-only">
+          <summary>逐轮决策证据</summary>
+          <p id="turn-evidence-empty" class="hint">等待第一轮对话</p>
+          <ol id="turn-evidence" aria-label="按对话顺序排列的决策证据"></ol>
+        </details>
+        <details id="teacher-panel" class="session-details teacher-only">
+          <summary>教师调试时间轴</summary>
+          <p id="live-trace-empty" class="hint">还没有调试记录</p>
           <output id="timing-output" aria-live="polite"></output>
-          <ol id="live-trace"></ol>
+          <output id="reflex-output" aria-live="polite"></output>
+          <ol id="live-trace" aria-label="会话调试记录，按记录时间排列" tabindex="0" hidden></ol>
         </details>
       </div>
       <div id="offline-mode">
@@ -102,11 +176,24 @@
       <div class="checks">
         <label><input id="anchors" type="checkbox" checked> 显示锚点</label>
         <label id="reference-option"><input id="reference" type="checkbox"> 显示表情参考图</label>
-        <label><input id="ambient" type="checkbox" disabled> 环境声</label>
       </div>
       <dl id="anchor-coordinates" aria-label="锚点坐标"></dl>
       <a id="expression-sheet" hidden target="_blank" rel="noopener">查看表情对照板</a>
-      <p id="ambient-status" class="hint" role="status" hidden></p>
+      <fieldset class="ambient-controls">
+        <legend>背景声音</legend>
+        <label><input id="ambient" type="checkbox" disabled> 环境声</label>
+        <div class="ambient-options">
+          <label for="ambient-preset">声音
+            <select id="ambient-preset" aria-label="选择环境声" disabled>
+              <option value="auto">跟随场景和天气</option>
+            </select>
+          </label>
+          <label for="ambient-volume">音量
+            <input id="ambient-volume" aria-label="环境声音量" type="range" min="0" max="100" value="60" disabled>
+          </label>
+        </div>
+        <p id="ambient-status" class="hint" role="status" hidden></p>
+      </fieldset>
       <div id="replay-controls" hidden>
         <p class="hint">离线样例 · 模拟播放时钟</p>
         <div class="buttons">

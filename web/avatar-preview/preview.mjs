@@ -3,12 +3,14 @@ import { mountScene } from "./scene.mjs";
 import { createConnection } from "./connection.mjs";
 import { bindDevices } from "./devices.mjs";
 import { createLivePanel } from "./live-panel.mjs";
-import { mount as mountSession } from "./live-session.mjs";
 import { createVisionPanel } from "./vision-panel.mjs";
+import { mount as mountSession } from "./live-session.mjs";
 import { createMouthRenderer } from "./mouth-renderer.mjs";
+import { createReflex, audienceStatus } from "./reflex.mjs";
 
 const manifestUrl = new URL("/assets/avatar/manifest.json", location.href);
 const sceneUrl = new URL("/assets/scene/manifest.json", location.href);
+const characterUrl = new URL("/web/avatar-preview/characters/psyche-v1.json", location.href);
 const labels = {
   state: {
     ready: "准备开聊", listening: "倾听", waiting: "留白", preparing: "准备回应",
@@ -51,6 +53,17 @@ const trace = document.querySelector("#trace");
 const stage = document.querySelector("#stage");
 const stageStatus = document.querySelector("#stage-status");
 const assetsStatus = document.querySelector("#assets-status");
+const themePreset = document.querySelector("#theme-preset");
+const motionPreset = document.querySelector("#motion-preset");
+const weatherPreset = document.querySelector("#weather-preset");
+const teacherToggle = document.querySelector("#teacher-toggle");
+const panelToggle = document.querySelector("#panel-toggle");
+const characterThemes = document.querySelector("#character-themes");
+const characterDescription = document.querySelector("#character-description");
+const characterOpening = document.querySelector("#character-opening");
+const characterAppearance = document.querySelector("#character-appearance");
+const characterVoice = document.querySelector("#character-voice");
+const characterStrategy = document.querySelector("#character-strategy");
 const canvas = document.querySelector("#avatar");
 const context = canvas.getContext("2d");
 const images = new Map();
@@ -65,18 +78,150 @@ let timer = null;
 let liveMode = document.body.dataset.mode === "live" || new URLSearchParams(location.search).get("live") === "1";
 let liveView = { ...createReplay(), mouth: "closed" };
 let livePanel;
+let visionPanel;
 let liveSession;
 let connection;
 let devices;
 let lastDrawing;
 let lastFaceDrawing;
 let mouthRenderer;
-let visionPanel;
-let sessionClock;
-let blink = false;
-let blinkTimer = null;
-let blinkInner = null;
-let disposed = false;
+let ambientEnabled = false;
+let blinkTimer;
+let reflexTimer;
+let nodAnimation;
+let affectTimer;
+let motionLevel = "full";
+let reflex;
+let frameMeter;
+let availableThemes = ["morning", "afternoon", "night"];
+
+const THEME_NAMES = { morning: "清晨", afternoon: "午后", night: "夜谈" };
+const MOTION_NAMES = { system: "跟随系统", reduce: "减弱", off: "关闭" };
+const WEATHER_NAMES = { clear: "晴", cloudy: "阴", rain: "雨" };
+const motionQuery = typeof matchMedia === "function"
+  ? matchMedia("(prefers-reduced-motion: reduce)")
+  : { matches: false, addEventListener() {} };
+
+function syncSystemMotion() {
+  document.body.dataset.systemMotion = motionQuery.matches ? "reduce" : "full";
+  const preference = document.body.dataset.motion;
+  motionLevel = preference === "system" ? document.body.dataset.systemMotion : preference;
+  nodAnimation?.cancel();
+  reflex?.reset();
+  clearTimeout(reflexTimer);
+  scheduleBlink();
+  if (manifest && reflex) render();
+}
+function setMotion(value) {
+  const selected = Object.hasOwn(MOTION_NAMES, value) ? value : "system";
+  document.body.dataset.motion = selected;
+  syncSystemMotion();
+  if (motionPreset.value !== selected) motionPreset.value = selected;
+  try { localStorage.setItem("psyche-avatar-motion", selected); } catch {}
+}
+function setTheme(theme) {
+  const selected = availableThemes.includes(theme) ? theme : availableThemes[0];
+  document.body.dataset.theme = selected;
+  if (themePreset.value !== selected) themePreset.value = selected;
+  try { localStorage.setItem("psyche-avatar-theme", selected); } catch {}
+}
+function setWeather(value) {
+  const selected = Object.hasOwn(WEATHER_NAMES, value) ? value : "clear";
+  stage.dataset.weather = selected;
+  if (weatherPreset.value !== selected) weatherPreset.value = selected;
+  sceneView?.setWeather(selected);
+  livePanel?.timeline.config("scene.weather", "天气 · " + WEATHER_NAMES[selected]);
+}
+
+function scheduleBlink() {
+  clearTimeout(blinkTimer);
+  if (!reflex || motionLevel !== "full") return;
+  blinkTimer = setTimeout(() => {
+    if (!document.hidden && !reflex.hasRecentBlink()) {
+      reflex.blink();
+      render();
+      scheduleReflexExpiry();
+    }
+    scheduleBlink();
+  }, 2600 + Math.random() * 3000);
+}
+
+function scheduleReflexExpiry() {
+  clearTimeout(reflexTimer);
+  const now = performance.now();
+  const next = reflex?.nextChange(now);
+  if (!Number.isFinite(next)) return;
+  reflexTimer = setTimeout(() => {
+    render();
+    scheduleReflexExpiry();
+  }, Math.ceil(next - now));
+}
+
+function applyReflex(mark, sourceNow, receivedAt) {
+  if (!mark || motionLevel === "off" || document.hidden) return;
+  if (mark.actions.includes("nod") && typeof canvas.animate === "function") {
+    const angle = motionLevel === "reduce" ? 0.45 : 1.4;
+    nodAnimation?.cancel();
+    nodAnimation = canvas.animate([
+      { rotate: "0deg" }, { rotate: angle + "deg" }, { rotate: "0deg" },
+    ], { duration: 320, easing: "ease-out" });
+  }
+  render();
+  scheduleReflexExpiry();
+  const current = reflex;
+  const captureAge = sourceNow - mark.mark;
+  if (captureAge < 0 || captureAge > 1500) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (current === reflex && motionLevel !== "off" && !document.hidden) {
+      current.recordPaint(receivedAt - captureAge);
+    }
+  }));
+}
+
+function avatarPose(view) {
+  const local = motionLevel !== "off" ? reflex?.pose() : null;
+  const listening = ["ready", "listening", "waiting"].includes(view.state);
+  return {
+    ...view,
+    expression: (listening && local?.expression) || view.expression,
+    eyelid: local?.eyelid ?? "open",
+    gazeX: local?.gazeX ?? 0,
+    gazeY: local?.gazeY ?? 0,
+  };
+}
+
+function startFrameMeter() {
+  if (frameMeter || typeof requestAnimationFrame !== "function") return;
+  let frames = 0;
+  let started = performance.now();
+  const tick = (time) => {
+    frames += 1;
+    if (time - started >= 2000) {
+      livePanel?.timeline.frameRate(frames * 1000 / (time - started));
+      frames = 0;
+      started = time;
+    }
+    frameMeter = requestAnimationFrame(tick);
+  };
+  frameMeter = requestAnimationFrame(tick);
+}
+
+function stopFrameMeter() {
+  if (frameMeter && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameMeter);
+  frameMeter = undefined;
+}
+
+function setStageAffect(value) {
+  if (!Number.isFinite(value?.valence)) {
+    delete stage.dataset.affect;
+    clearTimeout(affectTimer);
+    return;
+  }
+  const tone = value.valence > 0.16 ? "warm" : value.valence < -0.16 ? "cool" : "steady";
+  if (stage.dataset.affect !== tone) stage.dataset.affect = tone;
+  clearTimeout(affectTimer);
+  affectTimer = setTimeout(() => { delete stage.dataset.affect; }, 1500);
+}
 
 async function readJson(url) {
   const response = await fetch(url);
@@ -172,31 +317,15 @@ function drawPlaceholder(pose) {
   ellipse(x, y, halfWidth * mouthShape[0], mouthShape[1] * unit, "#784a47");
 }
 
-function drawMouthLayer(layer, pose) {
-  if (!layer) return;
-  const level = liveMode && Number.isFinite(pose.mouthLevel) ? Math.max(0, Math.min(1, pose.mouthLevel)) : null;
-  if (level === null || pose.mouth === "closed") {
-    context.drawImage(layer, 0, 0);
-    return;
-  }
-  const { left_mouth_corner: left, right_mouth_corner: right } = manifest.anchors;
-  const x = (left.x + right.x) / 2;
-  const y = (left.y + right.y) / 2;
-  const scale = 0.92 + Math.min(level, 0.6) * 0.8;
-  context.save();
-  context.translate(x, y);
-  context.scale(1, scale);
-  context.drawImage(layer, -x, -y);
-  context.restore();
-}
-
 function drawAvatar(pose) {
   const expression = manifest.expressions[pose.expression];
   const layers = { ...manifest.base_layers, ...expression.layers };
   const animated = Boolean(liveMode && mouthRenderer && !anchors.checked && !reference.checked && images.has(layers.head));
+  const unit = canvas.width / 480;
   const opening = pose.mouthLevel ?? 0;
-  const faceDrawing = [pose.expression, pose.eyelid, anchors.checked, reference.checked, images.size].join("/");
-  const drawing = [faceDrawing, pose.mouth, opening].join("/");
+  const gazeKey = [Math.round((pose.gazeX ?? 0) * 8), Math.round((pose.gazeY ?? 0) * 8)].join(",");
+  const faceDrawing = [pose.expression, pose.eyelid, gazeKey, anchors.checked, reference.checked, images.size].join("/");
+  const drawing = [faceDrawing, pose.mouth, animated ? opening : ""].join("/");
   stage.dataset.mouth = pose.mouth;
   stage.dataset.mouthOpening = String(opening);
   if (drawing === lastDrawing) return;
@@ -212,19 +341,30 @@ function drawAvatar(pose) {
       if (!images.has(layers.head)) drawPlaceholder(pose);
       if (pose.eyelid !== "open") delete layers.pupils;
       const eyelid = expression.eyelids?.[pose.eyelid] ?? manifest.eyelids[pose.eyelid];
-      for (const path of [...Object.values(layers), eyelid]) {
+      const gazeX = pose.gazeX ?? 0;
+      const gazeY = pose.gazeY ?? 0;
+      for (const [name, path] of [...Object.entries(layers), ["eyelid", eyelid]]) {
         const layer = images.get(path);
-        if (layer) context.drawImage(layer, 0, 0);
+        if (!layer) continue;
+        if (name === "pupils" && (gazeX !== 0 || gazeY !== 0)) {
+          // 瞳孔层按视觉状态做小幅镜像位移；这是反射环唯一直接改变人物像素的地方。
+          context.drawImage(layer, Math.round(gazeX * 10 * unit), Math.round(gazeY * 5 * unit));
+        } else {
+          context.drawImage(layer, 0, 0);
+        }
       }
-      if (animated) mouthRenderer.rememberFace();
-      else drawMouthLayer(mouthImage(pose.mouth), pose);
+      if (animated) {
+        mouthRenderer.rememberFace();
+      } else {
+        const mouth = mouthImage(pose.mouth);
+        if (mouth) context.drawImage(mouth, 0, 0);
+      }
     }
     lastFaceDrawing = animated ? faceDrawing : undefined;
   }
   if (animated) mouthRenderer.draw(opening, mouthImage("closed"), mouthImage("wide"), mouthImage(pose.mouth));
 
   if (!anchors.checked) return;
-  const unit = canvas.width / 480;
   for (const { x, y } of Object.values(manifest.anchors)) {
     ellipse(x, y, 4 * unit, 4 * unit, "#fff5d8");
     ellipse(x, y, 2 * unit, 2 * unit, "#276351");
@@ -234,10 +374,11 @@ function drawAvatar(pose) {
 function render() {
   const example = !liveMode && cases.get(scenario.value);
   const displayed = liveMode ? liveView : view;
-  const pose = liveMode || example
+  const pose = liveMode ? avatarPose(liveView) : example
     ? {
-        ...displayed, eyelid: liveMode && blink ? "half" : "open",
-        mouth: liveMode ? liveView.mouth : displayed.playback ? "slightly_open" : "closed",
+        ...displayed,
+        eyelid: "open",
+        mouth: displayed.playback ? "slightly_open" : "closed",
       }
     : Object.fromEntries(Object.entries(controls).map(([key, control]) => [key, control.value]));
 
@@ -251,17 +392,19 @@ function render() {
   stage.style.transitionDuration = `${sceneDuration}ms`;
   stage.style.setProperty("--scene-transition", `${sceneDuration}ms`);
   sceneView?.update(pose.scene, sceneDuration);
-  stageStatus.textContent = [
-    labels.state[pose.state], labels.expression[pose.expression], labels.scene[pose.scene],
-  ].join(" · ");
-  caption.textContent = displayed.caption || "等待字幕";
+  const statusText = liveMode
+    ? audienceStatus(pose)
+    : [labels.state[pose.state], labels.expression[pose.expression], labels.scene[pose.scene]].join(" · ");
+  if (stageStatus.textContent !== statusText) stageStatus.textContent = statusText;
+  const subtitle = displayed.caption || "等待字幕";
+  if (caption.textContent !== subtitle) caption.textContent = subtitle;
   notice.hidden = !displayed.notice;
-  notice.textContent = displayed.notice;
+  if (notice.textContent !== displayed.notice) notice.textContent = displayed.notice;
   drawAvatar(pose);
   if (liveMode && pose.state === "interrupted" && pose.mouth === "closed"
     && previousMouth && previousMouth !== "closed") {
     requestAnimationFrame((frameStartMs) => {
-      requestAnimationFrame((tMs) => livePanel.timing({ type: "mouth-closed", turnId: pose.turn, frameStartMs, tMs }));
+      requestAnimationFrame((tMs) => livePanel.timeline.timing({ type: "mouth-closed", turnId: pose.turn, frameStartMs, tMs }));
     });
   }
 
@@ -275,19 +418,20 @@ function render() {
   }
 }
 
-function setupLivePanel(bootstrap) {
-  visionPanel ??= createVisionPanel();
-  // 后端关掉视觉、或浏览器拿不到摄像头（非安全上下文）时不显示面板，
-  // 免得出一个没有开关、永远打不开的“摄像头未开启”死面板。
-  if (bootstrap) {
-    visionPanel.show(Boolean(bootstrap.features?.vision) && Boolean(navigator.mediaDevices));
-  }
+function setupLivePanel() {
   if (livePanel) return;
   document.querySelector("#live-controls").hidden = false;
   document.querySelector("#offline-mode").hidden = true;
   document.querySelector("#reference-option").hidden = true;
+  document.querySelector("#anchors").closest("label").hidden = true;
+  sheet.classList.add("teacher-only");
+  document.querySelector("#avatar").setAttribute("aria-label", "数字人普绪喀");
+  document.body.dataset.view = "live";
+  panelToggle.hidden = false;
   anchors.checked = reference.checked = false;
+  visionPanel = createVisionPanel({ onAffect: setStageAffect });
   livePanel = createLivePanel({
+    labels,
     submit(value) {
       if (connection) return connection.submit(value);
       const text = value.trim();
@@ -308,16 +452,25 @@ export function mount(bootstrap, send, adapters = {}) {
   liveSession?.dispose();
   pause();
   liveMode = true;
-  disposed = false;
-  setupLivePanel(bootstrap);
-  livePanel.setup(bootstrap);
+  let now = adapters.now ?? (() => 0);
+  clearTimeout(reflexTimer);
+  nodAnimation?.cancel();
+  reflex = createReflex({
+    onLatency: (mark) => livePanel?.timeline.reflex(mark),
+  });
+  scheduleBlink();
+  setupLivePanel();
+  if (teacherToggle.checked) startFrameMeter();
+  livePanel.setup(bootstrap, ambientEnabled);
+  visionPanel.resetHistory();
+  visionPanel.show(Boolean(bootstrap.features.vision && navigator.mediaDevices));
   liveView = { ...createReplay(), scene: bootstrap.scene_id, mouth: "closed" };
   liveSession = mountSession(bootstrap, send, {
     createPlayer: adapters.createPlayer,
     onView(next, change) {
       liveView = next;
       if (change === "mouth") {
-        drawAvatar({ ...next, eyelid: blink ? "half" : "open" });
+        drawAvatar(avatarPose(next));
         return;
       }
       if (!connection) livePanel.connection(next.connected ? "online" : "offline");
@@ -326,43 +479,87 @@ export function mount(bootstrap, send, adapters = {}) {
       render();
     },
     onEvent(event, result) {
-      livePanel.event("收", event, result);
+      livePanel.timeline.event("收", event, result);
+      if (result === "handle" && event.type === "reply.text") livePanel.reply(event.text);
       adapters.onEvent?.(event, result);
     },
-    onTiming: (mark) => livePanel.timing(mark),
+    onTiming: (mark) => livePanel.timeline.timing(mark),
   });
-  // 直接用王杰的 startVision：seq 与协议头由 devices/live-session 补。
-  // 视觉与 input.audio 必须共用同一个页面时钟；clock.js 只取一次原点，
-  // 谁先加载都行，两侧 t_ms 因此可比。取整是契约要求（非负整数）。
-  const startVision = adapters.startVision ?? (async (video, onObservation, isCurrent) => {
-    const runtime = await import("/vision/runtime/index.js");
-    sessionClock ??= import("/wanghao/web/audio/clock.js")
-      .then(({ nowMs }) => nowMs)
-      .catch(() => () => performance.now());
-    const now = await sessionClock;
-    return runtime.startVision(
-      video,
-      (observation) => {
+  function applyVisionState(entry) {
+    const receivedAt = performance.now();
+    if (entry.quality === "unavailable" || entry.event === "unavailable") {
+      reflex.reset();
+      clearTimeout(reflexTimer);
+      nodAnimation?.cancel();
+      render();
+    } else {
+      applyReflex(reflex.observe(entry, receivedAt), now(), receivedAt);
+    }
+    livePanel.timeline.observation(entry);
+  }
+  const startVision = adapters.startVision ?? (async (video, observe, isCurrent) => {
+    const [runtime, clock] = await Promise.all([
+      import("/vision/runtime/index.js"), import("/wanghao/web/audio/clock.js"),
+    ]);
+    now = clock.nowMs;
+    const settings = {
+      now,
+      onError(message) {
+        if (isCurrent()) visionPanel.setError(message);
+      },
+      onDebug(snapshot) {
         if (!isCurrent()) return;
-        onObservation(observation);
+        const receivedAt = performance.now();
+        const mark = reflex.debug(snapshot, receivedAt);
+        applyReflex(mark, now(), receivedAt);
+        if (mark?.actions.includes("mouth_pause")) {
+          livePanel.timeline.observation({ quality: "good", event: "mouth_pause" });
+        }
+        visionPanel.updateDebug(snapshot);
+        livePanel.timeline.visionQuality(snapshot?.quality);
       },
-      {
-        now,
-        onError: (message) => {
-          if (!isCurrent()) return;
-          console.warn("视觉运行时：", message);
-          visionPanel?.setError(message);
-        },
-        onDebug: (snapshot) => { if (isCurrent()) visionPanel?.updateDebug(snapshot); },
-        onCalibration: (result) => { if (isCurrent()) visionPanel?.updateCalibration(result); },
-        onStats: (stats) => { if (isCurrent()) visionPanel?.updateStats(stats); },
+      onEmotion(state) {
+        if (!isCurrent()) return;
+        visionPanel.updateAffect(state);
+        applyVisionState(state);
       },
-    );
+      onCalibration(result) { if (isCurrent()) visionPanel.updateCalibration(result); },
+      onStats(stats) { if (isCurrent()) visionPanel.updateStats(stats); },
+    };
+    const models = "/vision/runtime/models";
+    const moduleUrl = models + "/vendor/vision_bundle.mjs";
+    const local = await fetch(moduleUrl, { method: "HEAD" }).then((response) => response.ok, () => false);
+    if (local) {
+      try {
+        return await runtime.startVision(video, observe, {
+          ...settings,
+          moduleUrl,
+          umdUrlLocal: models + "/vendor/vision_bundle.js",
+          wasmRoot: models + "/wasm",
+          modelUrl: models + "/face_landmarker.task",
+        });
+      } catch (error) { if (!isCurrent()) throw error; }
+    }
+    return runtime.startVision(video, observe, settings);
   });
   devices = bindDevices(bootstrap, liveSession, {
     ...adapters,
     startVision,
-    onVisionObservation: (observation) => visionPanel?.updateObservation(observation),
+    nowMs: () => now(),
+    onCameraState(state, message) {
+      livePanel.timeline.camera(state, message || (state === "on" ? "摄像头已开启"
+        : state === "starting" ? "正在打开摄像头" : "摄像头已关闭"));
+      if (state === "off" || state === "error") {
+        reflex.reset();
+        clearTimeout(reflexTimer);
+        nodAnimation?.cancel();
+        render();
+      }
+    },
+    onVisionObservation(entry) {
+      applyVisionState(entry);
+      visionPanel.updateObservation(entry);
+    },
   });
   render();
   return liveSession;
@@ -373,12 +570,14 @@ export function applyEvent(event) {
 }
 
 export function dispose() {
-  disposed = true;
-  clearTimeout(blinkTimer);
-  clearTimeout(blinkInner);
-  blink = false;
   connection?.dispose();
   connection = undefined;
+  clearTimeout(blinkTimer);
+  clearTimeout(reflexTimer);
+  nodAnimation?.cancel();
+  reflex = undefined;
+  setStageAffect(null);
+  stopFrameMeter();
   devices?.dispose();
   liveSession?.dispose();
   const ambient = document.querySelector("#ambient");
@@ -389,28 +588,6 @@ export function dispose() {
 function pause() {
   clearInterval(timer);
   timer = null;
-}
-
-// 说话以外的时间里偶尔眨一下眼，避免角色看起来像一张静止贴图。
-function scheduleBlink() {
-  clearTimeout(blinkTimer);
-  blinkTimer = setTimeout(() => {
-    if (disposed || !liveMode || document.hidden) {
-      if (!disposed) scheduleBlink();
-      return;
-    }
-    blink = true;
-    lastDrawing = null;
-    render();
-    blinkInner = setTimeout(() => {
-      blinkInner = null;
-      if (disposed) return;
-      blink = false;
-      lastDrawing = null;
-      render();
-      scheduleBlink();
-    }, 110);
-  }, 2600 + Math.random() * 3600);
 }
 
 function restart() {
@@ -444,21 +621,66 @@ function stepFrame() {
 }
 
 async function initialize() {
-  const [catalog, examples, assets, scenes] = await Promise.all([
+  const [catalog, examples, assets, scenes, character] = await Promise.all([
     readJson("/contracts/events.v1.json"),
     readJson("/contracts/examples.v1.json"),
     readJson(manifestUrl),
     readJson(sceneUrl),
+    readJson(characterUrl),
   ]);
   if (liveMode) setupLivePanel();
   manifest = assets;
+  document.querySelector("#character-name").textContent = character.name;
+  characterDescription.textContent = character.personality;
+  characterOpening.textContent = character.opening;
+  characterAppearance.textContent = character.appearance;
+  characterVoice.textContent = character.voice;
+  characterStrategy.textContent = character.strategy;
+  document.body.dataset.characterVoice = character.voice_id ?? "";
+
+  // 角色卡真正决定可选主题；不再在代码里写死三选一。
+  const requestedThemes = Array.isArray(character.themes) && character.themes.length
+    ? character.themes.filter((name) => Object.hasOwn(THEME_NAMES, name))
+    : Object.keys(THEME_NAMES);
+  availableThemes = requestedThemes.length ? requestedThemes : Object.keys(THEME_NAMES);
+  themePreset.replaceChildren(...availableThemes.map((name) => new Option(THEME_NAMES[name], name)));
+  characterThemes.textContent = availableThemes.map((name) => THEME_NAMES[name]).join("、");
+
+  syncSystemMotion();
+  if (typeof motionQuery.addEventListener === "function") motionQuery.addEventListener("change", syncSystemMotion);
+  else motionQuery.addListener?.(syncSystemMotion);
+  try { setTheme(localStorage.getItem("psyche-avatar-theme") || availableThemes[0]); } catch { setTheme(availableThemes[0]); }
+  try { setMotion(localStorage.getItem("psyche-avatar-motion") || "system"); } catch { setMotion("system"); }
+  setWeather("clear");
+  themePreset.addEventListener("change", () => setTheme(themePreset.value));
+  motionPreset.addEventListener("change", () => setMotion(motionPreset.value));
+  weatherPreset.addEventListener("change", () => setWeather(weatherPreset.value));
+  teacherToggle.addEventListener("change", () => {
+    const enabled = teacherToggle.checked;
+    document.body.dataset.teacher = enabled ? "on" : "off";
+    if (enabled && liveSession) startFrameMeter();
+    else stopFrameMeter();
+    livePanel?.timeline.config("view.teacher", enabled ? "讲解模式已开启" : "讲解模式已关闭");
+  });
+  panelToggle.addEventListener("click", () => {
+    const collapsed = document.body.dataset.panel !== "collapsed";
+    document.body.dataset.panel = collapsed ? "collapsed" : "open";
+    panelToggle.textContent = collapsed ? "展开对话" : "收起对话";
+    panelToggle.setAttribute("aria-expanded", String(!collapsed));
+  });
   cases = new Map(examples.map((example) => [example.id, example]));
   sceneView = mountScene({
     room: stage.querySelector(".stage-room"),
     toggle: document.querySelector("#ambient"),
+    ambientPreset: document.querySelector("#ambient-preset"),
+    ambientVolume: document.querySelector("#ambient-volume"),
     status: document.querySelector("#ambient-status"),
     config: scenes,
     manifestUrl: sceneUrl,
+    onAmbientChange(enabled, message) {
+      ambientEnabled = enabled;
+      livePanel?.timeline.config("scene.ambient", message);
+    },
   });
   if (manifest.expression_sheet) {
     sheet.href = new URL(manifest.expression_sheet, manifestUrl).href;
@@ -534,11 +756,10 @@ async function initialize() {
         });
       },
       onStatus: (state, message) => livePanel.connection(state, message),
-      onSend: (event) => livePanel.event("发", event),
+      onSend: (event) => livePanel.timeline.event("发", event),
       onUnconfirmed: (texts) => livePanel.recoverDraft(texts),
     });
     connection.open();
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) scheduleBlink();
     window.addEventListener("pagehide", dispose, { once: true });
   }
 }
@@ -547,5 +768,7 @@ try {
   await initialize();
 } catch (error) {
   assetsStatus.textContent = `预览加载失败 · ${error.message}`;
+  notice.textContent = "页面暂时无法加载，请刷新重试。";
+  notice.hidden = false;
   console.error(error);
 }

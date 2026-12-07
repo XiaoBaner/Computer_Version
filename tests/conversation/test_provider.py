@@ -26,7 +26,7 @@ def test_provider_uses_distinct_requests_and_review_model():
                      reviewer_model="reviewer", transport=fake)
     ctx = {"text": "想练开场", "history": [], "memories": []}
     assert p.generate(ctx) == reply
-    assert p.review(ctx, reply)
+    assert p.review(ctx, reply) == {"allow": True}
     assert [r["model"] for r in requests] == ["generator", "reviewer"]
     assert json.loads(requests[1]["messages"][1]["content"])["candidate"] == reply
 
@@ -35,7 +35,9 @@ def test_provider_uses_distinct_requests_and_review_model():
 def test_review_requires_an_unambiguous_boolean(result):
     p = ChatProvider("https://example.test/v1/chat/completions", "fixture",
                      transport=lambda *a, **kw: envelope(result))
-    assert not p.review({}, {})
+    decision = p.review({}, {})
+    assert decision["allow"] is False
+    assert decision["reason"]
 
 
 @pytest.mark.parametrize("decision", ['{"allow":false,"allow":true}', '{"allow":true,"allow":false}'])

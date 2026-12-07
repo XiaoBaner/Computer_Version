@@ -1,0 +1,20 @@
+[Unit]
+Description=Psyche lab IndexTTS-2.5
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wh
+WorkingDirectory=/home/wh/psyche/index-tts
+EnvironmentFile=/home/wh/psyche/index-tts/.env
+Environment=CUDA_VISIBLE_DEVICES=1
+ExecStart=/home/wh/psyche/index-tts/.venv/bin/python lab_tts_server_queue.py --port 8440 --warmup
+Restart=on-failure
+RestartSec=10
+# 模型加载 + warmup 需要几分钟，不要在此期间反复重启。
+TimeoutStartSec=600
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

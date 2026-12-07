@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>2D 数字人本地预览</title>
+  <title>普绪喀 · 答辩演示</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/web/avatar-preview/preview.css">
   <link rel="stylesheet" href="/web/avatar-preview/theme/tokens.css">
@@ -11,11 +11,12 @@
 </head>
 <body data-mode="preview" data-teacher="off" data-motion="system">
   <header class="page-header">
-    <div>
+    <div class="brand">
       <p class="project">普绪喀的回信</p>
-      <h1>2D 数字人本地预览</h1>
+      <h1>普绪喀 · 答辩演示</h1>
     </div>
     <div class="header-actions">
+      <a id="interface-switch" class="interface-switch" href="/demo">答辩版</a>
       <label class="mode-toggle"><input id="teacher-toggle" type="checkbox"> 讲解模式</label>
       <output id="assets-status" class="teacher-only" aria-live="polite">正在读取素材清单…</output>
     </div>
@@ -48,7 +49,10 @@
     <section id="side-panel" class="controls" aria-label="对话与设置">
       <section class="character-card" aria-labelledby="character-name">
         <div class="character-heading">
-          <div><p class="project">当前角色</p><h2 id="character-name">普绪喀</h2></div>
+          <div class="character-identity">
+            <span class="presence-dot" aria-hidden="true"></span>
+            <div><p class="project">当前角色</p><h2 id="character-name">普绪喀</h2></div>
+          </div>
           <div class="preset-row">
             <label class="theme-picker" for="theme-preset">氛围
               <select id="theme-preset" aria-label="选择界面氛围">
@@ -61,7 +65,13 @@
               </select>
             </label>
           </div>
+          <div class="user-panel-actions">
+            <button id="scene-toggle" type="button" aria-controls="scene-menu" aria-expanded="false" hidden>情境</button>
+            <button id="history-toggle" type="button" aria-controls="user-history" aria-expanded="false" hidden>历史</button>
+            <button id="end-session" type="button" hidden>结束</button>
+          </div>
         </div>
+        <p id="presence-line" class="presence-line">在线 · 慢慢说，不着急</p>
         <p id="character-description" class="hint">温和、尊重边界、不评判；允许停顿。</p>
         <p id="character-opening" class="character-opening">今天想从什么开始聊？</p>
         <details class="session-details">
@@ -74,16 +84,55 @@
           </dl>
         </details>
       </section>
+      <section id="scene-menu" hidden aria-label="场景与氛围">
+        <div class="scene-menu-head">
+          <div><p class="project">房间</p><h2>换一种气氛</h2></div>
+          <button id="scene-close" type="button">收起</button>
+        </div>
+        <fieldset>
+          <legend>场景</legend>
+          <div class="scene-choices" id="scene-choices" role="group" aria-label="选择场景">
+            <button type="button" data-scene="auto" aria-pressed="true">跟随对话</button>
+            <button type="button" data-scene="default" aria-pressed="false">默认</button>
+            <button type="button" data-scene="quiet" aria-pressed="false">安静</button>
+            <button type="button" data-scene="practice" aria-pressed="false">练习</button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>天气</legend>
+          <div class="scene-choices" id="weather-choices" role="group" aria-label="选择天气">
+            <button type="button" data-weather="clear" aria-pressed="true">晴</button>
+            <button type="button" data-weather="cloudy" aria-pressed="false">阴</button>
+            <button type="button" data-weather="rain" aria-pressed="false">雨</button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>氛围</legend>
+          <div class="scene-choices" id="theme-choices" role="group" aria-label="选择氛围">
+            <button type="button" data-theme="morning" aria-pressed="true">清晨</button>
+            <button type="button" data-theme="afternoon" aria-pressed="false">午后</button>
+            <button type="button" data-theme="night" aria-pressed="false">夜谈</button>
+          </div>
+        </fieldset>
+        <p class="hint">场景会跟着对话变；选定后停在这里，直到你改回“跟随对话”。</p>
+      </section>
+      <section id="user-chat" hidden aria-label="对话记录">
+        <ol id="user-messages" aria-live="polite"></ol>
+      </section>
+      <div id="review-banner" hidden>
+        <p>正在查看一次历史会话</p>
+        <button id="review-back" type="button">返回当前对话</button>
+      </div>
       <div id="live-controls" hidden>
         <p id="connection-status" class="hint" role="status">等待会话连接</p>
         <form id="conversation-form">
           <label for="conversation-input">给普绪喀发消息</label>
           <div class="conversation-row">
-            <input id="conversation-input" maxlength="500" autocomplete="off" required>
+            <input id="conversation-input" maxlength="500" autocomplete="off" placeholder="说点什么……" required>
+            <button id="send-text" type="submit" form="conversation-form" disabled>发送</button>
           </div>
         </form>
         <div class="control-bar" role="group" aria-label="对话操作">
-          <button id="send-text" type="submit" form="conversation-form" disabled>发送</button>
           <button id="interrupt" type="button" disabled>打断</button>
           <button id="reconnect" type="button" hidden>重连</button>
           <button id="memory-toggle" type="button" aria-controls="memory-manager" aria-expanded="false" hidden>记忆</button>
@@ -93,7 +142,7 @@
           <label id="voice-option" hidden>音色 <select id="voice-select"></select></label>
           <label id="microphone-option" hidden><input id="microphone" type="checkbox"> 麦克风</label>
           <label id="camera-option" hidden><input id="camera" type="checkbox" aria-controls="vision-panel" aria-describedby="vision-summary"> 摄像头</label>
-          <label><input id="scene-lock" type="checkbox"> 锁定场景</label>
+          <label id="scene-lock-option"><input id="scene-lock" type="checkbox"> 锁定场景</label>
         </div>
         <p id="device-status" class="hint" role="status"></p>
         <section id="memory-manager" aria-labelledby="memory-title" hidden>
@@ -113,15 +162,31 @@
           <ol id="conversation-replies" tabindex="0" aria-label="本次对话的完整回复"></ol>
         </details>
         <section id="vision-panel" aria-labelledby="vision-title" hidden>
-          <h2 id="vision-title">视觉状态</h2>
+          <h2 id="vision-title">摄像头参数</h2>
           <div id="camera-frame" data-camera="off" aria-busy="false">
             <video id="observation-video" muted playsinline aria-hidden="true"></video>
             <p id="camera-placeholder" aria-hidden="true">摄像头未开启</p>
           </div>
           <p id="vision-summary" class="hint" role="status">摄像头未开启</p>
+          <dl id="vision-metrics" class="metric-grid" aria-label="摄像头参数"></dl>
+          <figure id="affect-map-card">
+            <figcaption>
+              <span>效价 × 唤醒</span>
+              <output id="affect-note">等待摄像头</output>
+            </figcaption>
+            <svg id="affect-map" viewBox="0 0 240 150" role="img" aria-label="效价与唤醒的二维位置">
+              <rect class="affect-plane" x="20" y="15" width="200" height="120" rx="12"></rect>
+              <path class="affect-cross" d="M120 15V135M20 75H220"></path>
+              <path id="affect-trail" class="affect-trail" d=""></path>
+              <circle id="affect-dot" class="affect-dot" cx="120" cy="75" r="4" hidden></circle>
+              <text class="affect-axis" x="220" y="145">积极</text>
+              <text class="affect-axis" x="20" y="145">消极</text>
+              <text class="affect-axis" x="226" y="20">激动</text>
+              <text class="affect-axis" x="226" y="132">平静</text>
+            </svg>
+          </figure>
           <details id="teacher-vision-details" class="session-details teacher-only">
-            <summary>教师视觉证据</summary>
-            <dl id="vision-metrics" class="metric-grid" aria-label="视觉指标"></dl>
+            <summary>教师视觉证据（调试）</summary>
             <details class="session-details">
               <summary>识别调试数据</summary>
               <dl id="vision-cv" class="metric-grid" aria-label="识别调试数据"></dl>
@@ -147,6 +212,50 @@
             </details>
           </details>
         </section>
+        <section id="tech-panel" aria-labelledby="tech-title">
+          <div class="tech-head">
+            <div><p class="project">技术解读</p><h2 id="tech-title">从看见到回应</h2></div>
+            <span id="tech-mode" class="tech-badge">本机视觉</span>
+          </div>
+          <ol class="tech-flow" aria-label="处理链">
+            <li><b>摄像头</b><span id="tech-camera">未开启</span></li>
+            <li><b>52 维动作</b><span id="tech-features">等待画面</span></li>
+            <li><b>融合判断</b><span id="tech-fusion">表情为主 · 动作辅助</span></li>
+            <li><b>回应</b><span id="tech-reply">文字 / 语音</span></li>
+          </ol>
+          <dl id="tech-now" class="metric-grid">
+            <dt>看到</dt><dd id="tech-seen">—</dd>
+            <dt>听到</dt><dd id="tech-heard">—</dd>
+            <dt>这一轮</dt><dd id="tech-turn">等待第一轮</dd>
+            <dt>回应方式</dt><dd id="tech-style">—</dd>
+          </dl>
+          <table class="tech-map">
+            <caption>观测怎样变成回应</caption>
+            <thead><tr><th>观测</th><th>用途</th><th>不做什么</th></tr></thead>
+            <tbody>
+              <tr><td>表情 / 52 维动作</td><td>决定语气与节奏；强效价时放缓</td><td>不贴诊断标签</td></tr>
+              <tr><td>点头 / 摇头 / 视线</td><td>节奏与场景的弱线索</td><td>不单独改变话题</td></tr>
+              <tr><td>语音转写 / 文字</td><td>决定回复内容</td><td>不猜测没说的话</td></tr>
+            </tbody>
+          </table>
+          <dl id="tech-stack" class="metric-grid">
+            <dt>视觉</dt><dd>MediaPipe FaceLandmarker · 52 维 blendshape · 本机</dd>
+            <dt>语音识别</dt><dd>FunASR Paraformer 流式 · 16 kHz · 本机</dd>
+            <dt>对话</dt><dd>qwen-plus / qwen-flash · 失败回退本地策略</dd>
+            <dt>语音合成</dt><dd>IndexTTS-2.5 · 22050 Hz · 实验室</dd>
+          </dl>
+          <details class="session-details tech-details">
+            <summary>指标口径与边界</summary>
+            <dl class="metric-grid">
+              <dt>效价</dt><dd>−1…+1；负值不悦、正值愉悦。由 52 维动作相对个人基线直算，不从八类标签反推。</dd>
+              <dt>唤醒</dt><dd>0…1；张口、睁眼、嘴角拉伸等激活动作。</dd>
+              <dt>置信度</dt><dd>证据强度；低于 20% 只展示，低于 40% 不进入回应。</dd>
+              <dt>用途</dt><dd>表情与动作决定语气、节奏；语音转写与文字决定回复内容。</dd>
+              <dt>尚未实现</dt><dd>逐轮决策链未回传；视觉摘要只作为模型上下文的弱线索。</dd>
+            </dl>
+          </details>
+          <p id="tech-note" class="hint">画面只在本机推理；证据不足时显示“未判定”，不硬猜。</p>
+        </section>
         <details id="teacher-evidence" class="session-details teacher-only">
           <summary>逐轮决策证据</summary>
           <p id="turn-evidence-empty" class="hint">等待第一轮对话</p>
@@ -160,6 +269,28 @@
           <ol id="live-trace" aria-label="会话调试记录，按记录时间排列" tabindex="0" hidden></ol>
         </details>
       </div>
+      <div id="ended-card" hidden>
+        <p class="project">本次对话已收好</p>
+        <h2>这次就聊到这里</h2>
+        <p>你可以在历史里回看它，也可以随时重新坐下。</p>
+        <div class="ended-actions">
+          <button id="restart-session" type="button">再聊聊</button>
+          <button id="ended-history" type="button">看看历史</button>
+        </div>
+      </div>
+      <section id="user-history" hidden aria-label="历史会话">
+        <div class="user-history-head">
+          <div>
+            <p class="project">留在房间里的信</p>
+            <h2>历史会话</h2>
+          </div>
+          <div class="user-panel-actions">
+            <button id="new-session" type="button">新对话</button>
+            <button id="history-close" type="button">收起</button>
+          </div>
+        </div>
+        <ol id="session-list"></ol>
+      </section>
       <div id="offline-mode">
         <label for="scenario">预览模式</label>
         <select id="scenario" disabled>

@@ -1,0 +1,23 @@
+services:
+  psyche-demo:
+    build:
+      context: ../..
+      dockerfile: deploy/demo/Dockerfile
+    image: psyche-demo:local
+    ports:
+      - "8421:8421"
+    environment:
+      # 实验室 TTS 在宿主机隧道/内网时用这个地址；连不上会自动退字幕。
+      PSYCHE_TTS_BACKEND: ${PSYCHE_TTS_BACKEND:-auto}
+      PSYCHE_TTS_URL: ${PSYCHE_TTS_URL:-http://host.docker.internal:8430}
+      PSYCHE_TTS_TOKEN: ${PSYCHE_TTS_TOKEN:-}
+      VOICE_ASR_BACKEND: ${VOICE_ASR_BACKEND:-off}
+      PSYCHE_TIMING_LOG: /app/instance/timing.jsonl
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - psyche-instance:/app/instance
+    restart: unless-stopped
+
+volumes:
+  psyche-instance:

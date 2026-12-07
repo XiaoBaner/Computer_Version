@@ -61,6 +61,36 @@ test("estimateAffect：微笑→正效价，皱眉+内眉抬→负效价，张�
   assert.ok(quiet.confidence < 0.3, `静息置信度应偏低，实际 ${quiet.confidence}`);
 });
 
+test("estimateAffect：个人基线把天生的嘴角上扬归零，真笑仍然为正", () => {
+  const resting = { mouthSmileLeft: 0.18, mouthSmileRight: 0.18, cheekSquintLeft: 0.08 };
+  const baseline = { mouthSmileLeft: 0.18, mouthSmileRight: 0.18, cheekSquintLeft: 0.08 };
+
+  const raw = estimateAffect(resting);
+  const corrected = estimateAffect(resting, { baseline });
+  assert.ok(raw.valence > 0.25, `未去基线时应偏高，实际 ${raw.valence}`);
+  assert.ok(Math.abs(corrected.valence) < 0.08, `静息应接近 0，实际 ${corrected.valence}`);
+
+  const smile = estimateAffect(
+    { mouthSmileLeft: 0.72, mouthSmileRight: 0.72, cheekSquintLeft: 0.3 },
+    { baseline },
+  );
+  assert.ok(smile.valence > 0.25, `基线之后真笑仍应为正，实际 ${smile.valence}`);
+});
+
+test("tracker：注入 52 维基线后，同样的静息脸不再被读成正效价", () => {
+  const tracker = createEmotionTracker({ intervalMs: 0, minScore: 0.4 });
+  tracker.setBaseline({
+    values: { mouthSmileLeft: 0.18, mouthSmileRight: 0.18, cheekSquintLeft: 0.08 },
+  });
+  const result = tracker.update(
+    blend([["mouthSmileLeft", 0.18], ["mouthSmileRight", 0.18], ["cheekSquintLeft", 0.08]]),
+    1000,
+    "good",
+  );
+  assert.ok(result?.affect, "缺 affect");
+  assert.ok(Math.abs(result.affect.valence) < 0.08, JSON.stringify(result.affect));
+});
+
 test("checkConsistency：只报告方向是否一致", () => {
   const positive = { valence: 0.5 };
   const negative = { valence: -0.5 };

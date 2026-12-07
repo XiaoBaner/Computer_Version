@@ -4,6 +4,6 @@
 不变，陈尧武的 `app/` 不用改。改完实现记得顺手确认这里还能 import。
 """
 
-from wanghao.voice import asr, tts  # noqa: F401
+from wanghao.voice import asr, lab, tts  # noqa: F401
 
-__all__ = ["asr", "tts"]
+__all__ = ["asr", "lab", "tts"]

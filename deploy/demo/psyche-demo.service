@@ -1,0 +1,20 @@
+[Unit]
+Description=Psyche demo (Flask + WebSocket)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=psyche
+WorkingDirectory=/opt/psyche-demo
+Environment=PSYCHE_NO_OPEN=1
+Environment=PSYCHE_TTS_BACKEND=auto
+Environment=PSYCHE_TTS_URL=http://127.0.0.1:8430
+Environment=VOICE_ASR_BACKEND=off
+Environment=PSYCHE_TIMING_LOG=/opt/psyche-demo/instance/timing.jsonl
+ExecStart=/opt/psyche-demo/.venv/bin/python start-psyche.py --port 8421 --no-open --no-creds
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

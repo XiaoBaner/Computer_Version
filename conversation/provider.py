@@ -84,5 +84,14 @@ class ChatProvider:
 
     def review(self, context, candidate):
         decision = self._chat(self.reviewer_model, self.review_prompt,
-                              {"context": context, "candidate": candidate}, 40)
-        return set(decision) == {"allow"} and decision["allow"] is True
+                              {"context": context, "candidate": candidate}, 80)
+        if not isinstance(decision, dict) or decision.get("allow") not in (True, False):
+            return {"allow": False, "reason": "review_unparsed"}
+        if decision["allow"] is True:
+            # An allow with extra fields is ambiguous; fail closed, as before.
+            if set(decision) != {"allow"}:
+                return {"allow": False, "reason": "review_unparsed"}
+            return {"allow": True}
+        reason = decision.get("reason")
+        return {"allow": False,
+                "reason": reason if isinstance(reason, str) else "unspecified"}

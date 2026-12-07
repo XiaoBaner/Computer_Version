@@ -6,21 +6,27 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import partial
+from hashlib import sha256
 import json
 from queue import Empty, Queue, SimpleQueue
 import re
 from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
 
-from conversation.deadline import DELIVERY_MARGIN_SECONDS, TURN_SECONDS
+from conversation.deadline import (
+    AUDIO_CHUNK_TIMEOUT_SECONDS, AUDIO_FIRST_TIMEOUT_SECONDS,
+    DELIVERY_MARGIN_SECONDS, TURN_SECONDS,
+)
 from uuid import uuid4
 
 from simple_websocket import ConnectionClosed
 
 from conversation import service
 from conversation.memory import DomainError
+from conversation.speech_text import spoken_text
 from tools.replay_contract import declared_fields, validate_message
 
+from . import timing
 from .chat_memory import memory_event
 from .media import enqueue_audio, synthesize_reply
 
@@ -40,9 +46,17 @@ class Turn:
     audio: Queue = field(default_factory=lambda: Queue(maxsize=32))
     audio_future: Future | None = None
     audio_wait: deque = field(default_factory=deque)
+    audio_cancelled: set = field(default_factory=set)
     audio_deadline: float = 0.0
     audio_delivered: set = field(default_factory=set)
     playing: set = field(default_factory=set)
+    spoken: dict[str, str] = field(default_factory=dict)
+    text_hashes: dict[str, str] = field(default_factory=dict)
+    voice_style: str = "neutral"
+    started_at: float = 0.0
+    published_at: float = 0.0
+    first_audio_at: float = 0.0
+    decision: str | None = None
 
 
 class LogicalSession:
@@ -56,6 +70,9 @@ class LogicalSession:
         self.last_turn_id = None
         self.active = None
         self.inputs = {}
+        self.input_turns = {}
+        self.published_inputs = set()
+        self.completed_inputs = set()
         self.voice = None
         self.history = deque(maxlen=80)
         self.audio_seq = -1
@@ -101,6 +118,13 @@ class LogicalSession:
                 self.active.future.cancel()
             if self.active.audio_future is not None:
                 self.active.audio_future.cancel()
+            # 取消后队列里已经排好的旧 PCM 不能再被下一轮误投递。
+            while True:
+                try:
+                    self.active.audio.get_nowait()
+                except Empty:
+                    break
+            self.active.audio_wait.clear()
             self.active = None
 
     def context(self, turn_id, input_id=None):
@@ -127,8 +151,10 @@ class SessionRegistry:
         self.lock = Lock()
         self.pages = {}
         self.sessions = {}
-        self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="psyche")
-        self.slots = BoundedSemaphore(8)
+        # 模型与 TTS 分池：慢生成/取消中的模型请求不能把下一句合成堵在队尾。
+        self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="psyche-model")
+        self.tts_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="psyche-tts")
+        self.slots = BoundedSemaphore(10)
 
     def bootstrap(self, user_id, page_id):
         with self.lock:
@@ -161,11 +187,30 @@ class SessionRegistry:
                 session.owner = owner
             return session
 
-    def submit(self, fn, *args):
+    def submit(self, fn, *args, stage="model", **kwargs):
         if not self.slots.acquire(blocking=False):
             return None
+        turn_id = kwargs.get("turn_id")
+        if not turn_id and args and isinstance(args[0], dict):
+            turn_id = args[0].get("turn_id")
+        executor = self.tts_executor if stage == "tts" else self.executor
+        submitted_at = monotonic()
+
+        def run():
+            started = monotonic()
+            timing.record("executor_start", stage=stage, turn_id=turn_id,
+                          queue_ms=round((started - submitted_at) * 1000))
+            try:
+                return fn(*args, **kwargs)
+            except BaseException:
+                timing.record("executor_error", stage=stage, turn_id=turn_id)
+                raise
+            finally:
+                timing.record("executor_done", stage=stage, turn_id=turn_id,
+                              run_ms=round((monotonic() - started) * 1000))
+
         try:
-            future = self.executor.submit(fn, *args)
+            future = executor.submit(run)
         except RuntimeError:
             self.slots.release()
             raise
@@ -211,25 +256,62 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             send("turn.cancel", turn_id=turn_id, reason=reason)
             state(turn_id, "interrupted", reason)
 
+    def schedule_audio(turn, items=None):
+        """Start (or resume) synthesis for sentences that still have text."""
+        if not audio_output or media.synthesize is None:
+            return
+        if items is None:
+            items = [(sid, text) for sid, text in turn.pending.items()
+                     if turn.spoken.get(sid) and sid not in turn.audio_cancelled]
+        items = [(sid, text) for sid, text in items
+                 if sid not in turn.audio_cancelled and turn.spoken.get(sid)]
+        if not items or turn.audio_future is not None:
+            return
+        turn.audio_wait = deque(sid for sid, _ in items)
+        turn.audio_deadline = monotonic() + AUDIO_FIRST_TIMEOUT_SECONDS
+        rate = service.speech_rate_factor(turn.ctx, turn.text)
+        turn.audio_future = registry.submit(
+            synthesize_reply, media.synthesize, tuple(items),
+            turn.voice_style, rate, turn.cancelled.is_set,
+            partial(enqueue_audio, turn.audio, turn.cancelled.is_set),
+            media.cloud_voice(logical.voice), turn_id=turn.id,
+            cancelled_sentences=turn.audio_cancelled, stage="tts",
+        )
+        if turn.audio_future is None:
+            while turn.audio_wait:
+                audio_error(turn.id, turn.audio_wait.popleft())
+        timing.record("audio_scheduled", turn_id=turn.id, sentences=len(items))
+
     def publish(turn, reply):
+        turn.published_at = monotonic()
+        turn.voice_style = reply["voice_style"]
+        input_id = turn.ctx.get("input_id")
         for sentence in reply["sentences"]:
             sentence_id = uuid4().hex
+            said = spoken_text(sentence)
+            request_id = f"{turn.id}:{sentence_id}"
+            text_hash = sha256(said.encode("utf-8")).hexdigest()[:16]
             turn.pending[sentence_id] = sentence
-            send("reply.text", turn_id=turn.id, sentence_id=sentence_id,
-                 text=sentence, voice_style=reply["voice_style"])
-        if audio_output and turn.pending:
-            turn.audio_wait.extend(turn.pending)
-            turn.audio_deadline = monotonic() + 3
-            rate = service.speech_rate_factor(turn.ctx, turn.text)
-            turn.audio_future = registry.submit(
-                synthesize_reply, media.synthesize, tuple(turn.pending.items()),
-                reply["voice_style"], rate, turn.cancelled.is_set,
-                partial(enqueue_audio, turn.audio, turn.cancelled.is_set),
-                media.cloud_voice(logical.voice),
-            )
-            if turn.audio_future is None:
-                while turn.audio_wait:
-                    audio_error(turn.id, turn.audio_wait.popleft())
+            turn.spoken[sentence_id] = said
+            turn.text_hashes[sentence_id] = text_hash
+            fields = {"turn_id": turn.id, "sentence_id": sentence_id,
+                      "text": sentence, "voice_style": reply["voice_style"],
+                      "request_id": request_id, "text_sha256": text_hash,
+                      "speechable": bool(said)}
+            # 可选字段不能以 null 出现：契约只接受非空字符串。
+            if input_id:
+                fields["input_id"] = input_id
+            if said:
+                fields["spoken_text"] = said
+            send("reply.text", **fields)
+            timing.record("reply_text", turn_id=turn.id, sentence_id=sentence_id,
+                          request_id=request_id, text_sha256=text_hash,
+                          voice_style=reply["voice_style"])
+        # published 与 completed 分开：已发过文字的重连不能再生成一遍，
+        # 但只有真正 shown/ended 过的才算完整交付、供历史与计数使用。
+        if input_id:
+            logical.published_inputs.add(input_id)
+        schedule_audio(turn)
 
     def audio_error(turn_id, sentence_id):
         error("TTS_UNAVAILABLE", "语音暂不可用，已切换到字幕。", retryable=True,
@@ -246,17 +328,48 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 break
             sentence = fields["sentence_id"]
             if sentence not in turn.audio_wait:
+                # 超时/取消后才到的旧音频不再假装是本轮；留日志便于取证。
+                if kind == "reply.audio":
+                    logger.info("TTS stale audio dropped turn=%s sentence=%s", turn.id, sentence)
                 continue
             if sentence in turn.pending:
+                if kind == "reply.audio" and not turn.first_audio_at:
+                    turn.first_audio_at = monotonic()
+                    logger.info(
+                        "TTS first audio turn=%s sentence=%s after_publish_ms=%d",
+                        turn.id, sentence,
+                        round((turn.first_audio_at - turn.published_at) * 1000),
+                    )
+                    timing.record(
+                        "transport_first_audio", turn_id=turn.id,
+                        sentence_id=sentence,
+                        request_id=f"{turn.id}:{sentence}",
+                        after_publish_ms=round(
+                            (turn.first_audio_at - turn.published_at) * 1000),
+                    )
                 send(kind, turn_id=turn.id, **fields)
             if kind == "session.error" or fields.get("is_last"):
                 if fields.get("is_last"):
                     turn.audio_delivered.add(sentence)
                 turn.audio_wait.remove(sentence)
-            turn.audio_deadline = monotonic() + 3
+                # 下一句在串行合成里马上开始；给它完整的首包窗口。
+                turn.audio_deadline = monotonic() + AUDIO_FIRST_TIMEOUT_SECONDS
+            else:
+                # 已收到首块，块间等待按实验室的 30 s 预算，避免 3 s 误杀。
+                turn.audio_deadline = monotonic() + AUDIO_CHUNK_TIMEOUT_SECONDS
         if turn.audio_wait and monotonic() >= turn.audio_deadline:
-            audio_error(turn.id, turn.audio_wait.popleft())
-            turn.audio_deadline = monotonic() + 3
+            failed = turn.audio_wait.popleft()
+            # 让这一段 lab 流立刻收尾；否则它会继续合成并把 PCM 塞进队列。
+            turn.audio_cancelled.add(failed)
+            logger.info("TTS first audio timeout turn=%s sentence=%s", turn.id, failed)
+            timing.record("audio_timeout", turn_id=turn.id, sentence_id=failed,
+                          request_id=f"{turn.id}:{failed}")
+            audio_error(turn.id, failed)
+            if turn.audio_wait:
+                turn.audio_deadline = monotonic() + AUDIO_FIRST_TIMEOUT_SECONDS
+        if (turn.audio_future is not None and turn.audio_future.done()
+                and not turn.audio_wait):
+            turn.audio_future = None
 
     def begin():
         if logical.opened:
@@ -270,23 +383,63 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         state(turn.id, "preparing", "greeting")
         publish(turn, service.opening(turn.ctx))
 
+    def capabilities(reason):
+        """本轮真正可核验的设备状态；不拿“适配器存在”冒充“这轮听见了”。"""
+        latest = logical.observations[-1] if logical.observations else None
+        fresh = logical.vision_at > monotonic() - 1.5
+        quality = latest.get("quality") if latest and fresh else "unavailable"
+        return {
+            "input_source": "voice_input" if reason == "voice_input" else "text_input",
+            "asr": {
+                "available": media.open_asr is not None and not asr_failed,
+                "failed": bool(asr_failed),
+                "used_this_turn": reason == "voice_input",
+            },
+            "speech": {
+                "tts_available": media.synthesize is not None,
+                "audio_output": bool(audio_output),
+            },
+            "vision": {
+                "enabled": bool(vision_enabled),
+                "camera_active": fresh,
+                "quality": quality,
+                "fresh": fresh,
+            },
+        }
+
     def accept_text(input_id, text, reason):
         text = text.strip()
         if not text or len(text) > 2000 or not input_id.strip() or len(input_id) > 128:
             error("INVALID_EVENT", "文字或输入标识格式无效。")
             return
         previous = logical.inputs.get(input_id)
+        retry = False
         if previous is not None:
-            if previous == text:
-                send("transcript", input_id=input_id, text=text, is_final=True)
-            else:
+            if previous != text:
                 error("CONFLICT", "同一个 input_id 已用于其他文字。")
-            return
+                return
+            # 已完整交付的同一 input_id 只回执一次；失败/断线后重发则重新生成。
+            if input_id in logical.completed_inputs or input_id in logical.published_inputs:
+                send("transcript", input_id=input_id, text=text, is_final=True,
+                     turn_id=logical.input_turns.get(input_id))
+                return
+            # 同一输入还在生成/播放时重发，只是网络重连，不是新一轮。
+            if (logical.active is not None
+                    and logical.active.ctx.get("input_id") == input_id):
+                send("transcript", input_id=input_id, text=text, is_final=True,
+                     turn_id=logical.active.id)
+                return
+            retry = True
         turn = Turn()
         if logical.active is not None:
             cancel(logical.active.id, "barge_in" if reason == "voice_input" else "new_input")
         turn.ctx = logical.context(turn.id, input_id)
+        turn.ctx["input_source"] = "voice_input" if reason == "voice_input" else "text_input"
+        turn.ctx["capabilities"] = capabilities(reason)
         turn.text = text
+        turn.started_at = monotonic()
+        timing.record("turn_start", turn_id=turn.id, input_id=input_id,
+                      source=reason, chars=len(text), retry=retry)
         turn.deadline = monotonic() + TURN_SECONDS
         turn.ctx["provider_deadline"] = turn.deadline - DELIVERY_MARGIN_SECONDS
         turn.future = registry.submit(service.respond, turn.ctx, text, turn.cancelled.is_set)
@@ -296,8 +449,19 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         logical.active = turn
         logical.last_turn_id = turn.id
         logical.inputs[input_id] = text
-        logical.history.append({"role": "user", "text": text})
-        send("transcript", input_id=input_id, text=text, is_final=True)
+        logical.input_turns[input_id] = turn.id
+        if not retry:
+            logical.history.append({"role": "user", "text": text,
+                                    "session_id": logical.id,
+                                    "input_id": input_id, "turn_id": turn.id})
+        else:
+            # 重试沿用同一条用户历史，但把 turn_id 指向真正生成这一轮的回合，
+            # 否则历史里的用户句和助手句属于两个不同的 turn。
+            for item in reversed(logical.history):
+                if item.get("role") == "user" and item.get("input_id") == input_id:
+                    item["turn_id"] = turn.id
+                    break
+        send("transcript", input_id=input_id, text=text, is_final=True, turn_id=turn.id)
         expression = {"expression": "attentive"} if logical.vision_at > monotonic() - 1.5 else {}
         state(turn.id, "preparing", reason, input_id=input_id, **expression)
 
@@ -321,6 +485,20 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             error("MODEL_TIMEOUT", "暂时无法回复，请重新提交。", retryable=True, turn_id=turn.id)
         else:
             turn.future = None
+            decision = turn.ctx.pop("_decision", None)
+            turn.decision = decision
+            if service.is_failure_reason(decision):
+                # 失败必须可见、可重试；不要把“我在听”伪装成正常回答。
+                error("REPLY_FALLBACK", "本轮回复没有通过检查，已保留你的输入，可以直接重发。",
+                      retryable=True, turn_id=turn.id, reason=decision)
+                failed_input = turn.ctx.get("input_id")
+                logical.inputs.pop(failed_input, None)
+                logical.input_turns.pop(failed_input, None)
+            logger.info(
+                "turn reply decision=%s turn=%s model_ms=%d",
+                decision, turn.id,
+                round((monotonic() - turn.started_at) * 1000) if turn.started_at else -1,
+            )
             try:
                 result = memory_event(turn.ctx, turn.text, reply.get("memory_draft"))
             except DomainError as exc:
@@ -339,14 +517,36 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if turn is None or turn.id != frame["turn_id"] or sentence_id not in turn.pending:
             return
         receipt = frame["state"]
+        timing.record(
+            "playback", turn_id=turn.id, sentence_id=sentence_id, state=receipt,
+            request_id=frame.get("request_id") or f"{turn.id}:{sentence_id}",
+            t_ms=frame.get("t_ms"), queue_ms=frame.get("queue_ms"),
+            first_sound_ms=frame.get("first_sound_ms"),
+            stopped_ms=frame.get("stopped_ms"), measured=frame.get("measured"),
+        )
         if receipt == "started" and sentence_id not in turn.playing:
             turn.playing.add(sentence_id)
             state(turn.id, "speaking", "playback_started")
         if receipt == "shown" or (receipt == "ended" and sentence_id in turn.audio_delivered):
             text = turn.pending.pop(sentence_id)
             turn.playing.discard(sentence_id)
-            logical.history.append({"role": "assistant", "text": text})
+            input_id = turn.ctx.get("input_id")
+            # 历史与字幕/音频共用同一组标识，事后能一句一句回查。
+            entry = {
+                "role": "assistant", "text": text,
+                "session_id": logical.id,
+                "turn_id": turn.id, "sentence_id": sentence_id,
+                "request_id": f"{turn.id}:{sentence_id}",
+                "voice_style": turn.voice_style,
+                "spoken_text": turn.spoken.get(sentence_id, ""),
+                "text_sha256": turn.text_hashes.get(sentence_id, ""),
+            }
+            if input_id:
+                entry["input_id"] = input_id
+            logical.history.append(entry)
             if not turn.pending:
+                if input_id:
+                    logical.completed_inputs.add(input_id)
                 logical.stop_turn()
                 state(turn.id, "ready", receipt)
 
@@ -423,8 +623,16 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         elif kind == "reply.playback":
             playback(frame)
         elif kind == "session.ready":
+            was_audio = audio_output
             audio_output = frame["audio_output"] and media.synthesize is not None
             select_voice(frame.get("voice"))
+            # 先发文字、后点“声音”：当前回合里还没送出的句子要补合成。
+            turn = logical.active
+            if (not was_audio and audio_output and turn is not None
+                    and turn.pending and (turn.audio_future is None
+                                          or turn.audio_future.done())):
+                turn.audio_future = None
+                schedule_audio(turn)
         elif kind == "input.audio":
             audio_input(frame)
         elif kind == "vision.event" and vision_enabled and frame["seq"] > logical.vision_seq:

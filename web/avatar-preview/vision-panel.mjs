@@ -23,29 +23,20 @@ export const visionEventName = (event) => EVENT_LABEL[event] ?? event;
 export const visionQualityName = (quality) => QUALITY_LABEL[quality] ?? quality;
 const CLASSIFICATION_MIN_SCORE = 0.5;
 const CLASSIFICATION_TTL_MS = 1500;
-// 与 conversation/service.py 的权重同一套：面板上的效价/唤醒度与服务端弱线索一致。
-const VALENCE_WEIGHT = {
-  happiness: 1.0, surprise: 0.2, neutral: 0.0, contempt: -0.6,
-  sadness: -0.8, anger: -0.8, fear: -0.8, disgust: -0.9,
-};
-const AROUSAL_WEIGHT = {
-  happiness: 0.6, surprise: 0.8, neutral: 0.05, contempt: 0.4,
-  sadness: 0.2, anger: 0.9, fear: 0.9, disgust: 0.6,
-};
-
-function affectOf(labels) {
-  const total = labels.reduce((sum, item) => sum + item.score, 0);
-  if (!labels.length || total <= 0) return null;
-  const weighted = (weights) => labels.reduce(
-    (sum, item) => sum + (weights[item.label_id] ?? 0) * item.score, 0) / total;
-  return {
-    valence: Math.max(-1, Math.min(1, weighted(VALENCE_WEIGHT))),
-    arousal: Math.max(0, Math.min(1, weighted(AROUSAL_WEIGHT))),
-  };
-}
+// 低证据时不给结论：动作直算的效价需要置信度撑腰（见 vision/runtime/emotion/affect.js）。
+const AFFECT_MIN_CONFIDENCE = 0.2;
+const AFFECT_TRAIL_MAX = 120;
 const CAMERA_LABEL = {
   off: "摄像头未开启", starting: "正在打开摄像头…", on: "摄像头已开启",
 };
+// affect.js 的证据是 blendshape 名；面板给中文，答辩时不用再解释英文。
+const EVIDENCE_LABEL = {
+  mouthSmile: "嘴角上扬", mouthDimple: "酒窝", cheekSquint: "脸颊收紧",
+  browInnerUp: "内眉抬起", mouthFrown: "嘴角下垂", noseSneer: "鼻翼皱起",
+  mouthPress: "抿唇", jawOpen: "张口", eyeWide: "睁眼",
+  browOuterUp: "外眉抬起", mouthStretch: "嘴角拉伸",
+};
+const evidenceName = (key) => EVIDENCE_LABEL[key.replace(/(Left|Right)$/, "")] ?? key;
 
 const percent = (value) => `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
 const fixed = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : "—");
@@ -82,6 +73,9 @@ export function createVisionPanel({ onAffect = () => {} } = {}) {
   const cv = document.querySelector("#vision-cv");
   const eventList = document.querySelector("#vision-events");
   const video = document.querySelector("#observation-video");
+  const affectNote = document.querySelector("#affect-note");
+  const affectTrail = document.querySelector("#affect-trail");
+  const affectDot = document.querySelector("#affect-dot");
   const trend = createAffectTrend();
 
   let camera = "off";
@@ -99,6 +93,7 @@ export function createVisionPanel({ onAffect = () => {} } = {}) {
   let directAffect;
   let affectTimer;
   let lastAffectMs = -1;
+  const trailPoints = [];
 
   const cells = new Map();
   const cvCells = new Map();
@@ -114,6 +109,8 @@ export function createVisionPanel({ onAffect = () => {} } = {}) {
       const bar = document.createElement("span");
       bar.className = "meter";
       fill = document.createElement("span");
+      // 摄像头未开时 render 可能还没跑过；先给 0 宽度，别让空轨道看起来像满格。
+      fill.style.width = "0%";
       bar.append(fill);
       text = document.createElement("b");
       dd.replaceChildren(bar, text);
@@ -128,9 +125,10 @@ export function createVisionPanel({ onAffect = () => {} } = {}) {
     ["人脸", "face"], ["画面占比", "ratio"], ["嘴部开合", "mouth"],
     ["头部偏转", "yaw"], ["视线", "gaze"], ["亮度", "brightness"],
     ["表情分类", "emotion"], ["情绪效价", "valence"], ["唤醒度", "arousal"],
-    ["检测帧率", "fps"],
+    ["效价置信度", "affectConfidence"], ["效价来源", "affectSource"],
+    ["主要动作", "affectEvidence"], ["检测帧率", "fps"],
   ]) {
-    row(metrics, label, key, { meter: ["confidence", "mouth", "ratio", "arousal"].includes(key) });
+    row(metrics, label, key, { meter: ["confidence", "mouth", "ratio", "arousal", "affectConfidence"].includes(key) });
   }
   for (const [label, key] of [
     ["原始嘴部值", "raw"], ["平滑嘴部值", "smoothed"], ["嘴上阈值", "above"],
@@ -192,17 +190,53 @@ export function createVisionPanel({ onAffect = () => {} } = {}) {
     const current = camera === "on" && modelResult && performance.now() < modelResult.expiresAt
       ? modelResult : null;
     set("emotion", current ? `${current.name} · ${percent(current.score)}` : camera === "on" ? "未判定" : "—");
-    const affect = directAffect?.value ?? (current ? affectOf(current.labels) : null);
-    set("valence", affect
+    // 效价只认动作直算（affect.js）。标签反推是循环论证，面板上不再用它兜底。
+    const affect = directAffect?.value ?? null;
+    const weak = Boolean(affect) && affect.confidence < AFFECT_MIN_CONFIDENCE;
+    set("valence", affect && !weak
       ? `${affect.valence > 0 ? "+" : ""}${fixed(affect.valence, 2)} · ${
         affect.valence > 0.15 ? "偏积极" : affect.valence < -0.15 ? "偏消极" : "中性"}`
-      : "—");
+      : affect ? "证据不足" : "—");
     set("arousal", affect ? percent(affect.arousal) : "—", affect?.arousal);
+    set("affectConfidence", affect ? percent(affect.confidence) : "—", affect?.confidence ?? 0);
+    set("affectSource", affect?.source ?? "—");
+    set("affectEvidence", affect?.evidence?.length
+      ? affect.evidence.map((item) => `${evidenceName(item.key)} ${fixed(item.contribution, 2)}`).join(" · ")
+      : "—");
+    renderAffectMap(affect);
     setCv("labels", current?.name ?? "—");
     setCv("distribution", current
       ? current.labels.map((item) => `${LABEL_LABEL[item.label_id] ?? item.label_id} ${percent(item.score)}`).join(" · ")
       : "—");
     setCv("model", current?.version ?? "—");
+  }
+
+  function renderAffectMap(affect) {
+    if (!affect) {
+      trailPoints.length = 0;
+      affectTrail.setAttribute("d", "");
+      affectDot.hidden = true;
+      affectNote.textContent = camera === "on" ? "等待面部动作" : "等待摄像头";
+      return;
+    }
+    const x = 120 + affect.valence * 100;
+    const y = 75 - affect.arousal * 60;
+    const last = trailPoints.at(-1);
+    if (!last || Math.hypot(last[0] - x, last[1] - y) > 0.6) {
+      trailPoints.push([x, y]);
+      if (trailPoints.length > AFFECT_TRAIL_MAX) trailPoints.shift();
+    }
+    affectTrail.setAttribute("d", trailPoints
+      .map(([px, py], index) => `${index === 0 ? "M" : "L"}${px.toFixed(1)} ${py.toFixed(1)}`)
+      .join(" "));
+    affectDot.hidden = false;
+    affectDot.setAttribute("cx", x.toFixed(1));
+    affectDot.setAttribute("cy", y.toFixed(1));
+    affectDot.dataset.weak = String(affect.confidence < AFFECT_MIN_CONFIDENCE);
+    affectNote.textContent = affect.confidence < AFFECT_MIN_CONFIDENCE
+      ? "证据不足 · 面部动作不明显"
+      : `${affect.valence > 0 ? "+" : ""}${fixed(affect.valence, 2)} 效价 · ${
+        percent(affect.arousal)} 唤醒 · 置信 ${percent(affect.confidence)}`;
   }
 
   function render() {
@@ -324,12 +358,14 @@ export function createVisionPanel({ onAffect = () => {} } = {}) {
       if (camera !== "on" || !Number.isFinite(entry.t_ms) || entry.t_ms <= lastAffectMs) return;
       lastAffectMs = entry.t_ms;
       const value = entry.affect;
-      if (entry.quality !== "good" || !Number.isFinite(value?.valence) || !Number.isFinite(value.arousal)) {
+      if (entry.quality !== "good" || !Number.isFinite(value?.valence) ||
+          !Number.isFinite(value.arousal) || !Number.isFinite(value.confidence)) {
         resetAffect();
       } else {
         directAffect = { value };
         trend.add(value.valence);
-        onAffect(value);
+        // 低证据不驱动角色反应；面板仍显示“证据不足”和原始位置。
+        onAffect(value.confidence >= AFFECT_MIN_CONFIDENCE ? value : null);
         clearTimeout(affectTimer);
         affectTimer = setTimeout(() => { resetAffect(); schedule(); }, CLASSIFICATION_TTL_MS);
       }

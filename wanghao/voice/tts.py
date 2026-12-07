@@ -113,6 +113,7 @@ def synthesize(
     speech_rate: float = 1.0,
     timeout_s: float = 20.0,
     first_packet_timeout_s: float = 3.0,
+    request_id: str | None = None,
 ) -> Iterator[tuple[bytes, int]]:
     """把一句台词流式合成出来。
 

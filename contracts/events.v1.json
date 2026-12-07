@@ -39,6 +39,7 @@
     "output_rate": {
       "enum": [
         16000,
+        22050,
         24000
       ]
     },
@@ -392,6 +393,9 @@
         "input_id": "string",
         "text": "string",
         "is_final": "bool"
+      },
+      "optional": {
+        "turn_id": "string"
       }
     },
     "turn.state": {
@@ -417,6 +421,13 @@
         "sentence_id": "string",
         "text": "string",
         "voice_style": "voice_style"
+      },
+      "optional": {
+        "input_id": "string",
+        "spoken_text": "string",
+        "request_id": "string",
+        "text_sha256": "string",
+        "speechable": "bool"
       }
     },
     "reply.audio": {
@@ -431,6 +442,10 @@
         "codec": "pcm",
         "data": "base64",
         "is_last": "bool"
+      },
+      "optional": {
+        "request_id": "string",
+        "text_sha256": "string"
       }
     },
     "reply.playback": {
@@ -442,6 +457,13 @@
         "sentence_id": "string",
         "state": "playback",
         "t_ms": "uint"
+      },
+      "optional": {
+        "queue_ms": "uint",
+        "first_sound_ms": "uint",
+        "stopped_ms": "uint",
+        "measured": "bool",
+        "request_id": "string"
       }
     },
     "turn.cancel": {
@@ -498,7 +520,8 @@
       },
       "optional": {
         "turn_id": "string",
-        "sentence_id": "string"
+        "sentence_id": "string",
+        "reason": "string"
       }
     }
   }

@@ -342,11 +342,19 @@ def _norm(text):
 
 def _current_history(ctx, text):
     # Flask supplies only final user turns and ended/shown assistant sentences.
-    history = [{"role": h["role"], "text": h["text"]}
-               for h in ctx.get("history", [])[-80:]
-               if isinstance(h, dict) and h.get("role") in ("user", "assistant")
-               and isinstance(h.get("text"), str) and h["text"].strip()]
-    if history and history[-1] == {"role": "user", "text": text}:
+    # turn_id/sentence_id are preserved because transport writes one entry per
+    # spoken sentence; repeat detection must rebuild whole turns from them.
+    history = []
+    for item in ctx.get("history", [])[-80:]:
+        if (not isinstance(item, dict) or item.get("role") not in ("user", "assistant")
+                or not isinstance(item.get("text"), str) or not item["text"].strip()):
+            continue
+        entry = {"role": item["role"], "text": item["text"]}
+        for key in ("turn_id", "sentence_id", "input_id", "request_id"):
+            if isinstance(item.get(key), str) and item[key]:
+                entry[key] = item[key]
+        history.append(entry)
+    if history and history[-1]["role"] == "user" and history[-1]["text"] == text:
         history.pop()
     for item in history:
         value = item["text"]
@@ -429,6 +437,11 @@ def _route(text, history):
     if re.search(r"想安静|安静一会儿|安静一会|不想说|不想聊|不想提|不需要建议|不用建议|别问了|"
                  r"让我自己待|自己静静|只想静静|别管我|不用管我", t):
         return "quiet"
+    # “你刚才说过了” is a complaint, not a request to repeat. Catch it before
+    # the generic clarify rule so it is not answered with another "你指哪句".
+    if re.search(r"(你|刚才|上一句|上句|前面).{0,8}(说过了|又重复|重复了|老重复|总重复)|"
+                 r"别(再|又)?重复|不要重复|不用重复", t):
+        return "repeat_complaint"
     if re.search(r"没听清|没说清|刚才那(个|句)|你指的是|她是谁|他是谁|你觉得呢|那个怎么办", t):
         return "clarify"
     if re.search(r"练[^习药]{0,4}(开场|答辩|表达|汇报)|排练|陪我练|练习|试讲", t):
@@ -622,6 +635,9 @@ def _fallback(route, text, memories, readable=True, history=()):
         return _reply("listen", "neutral", "好，保存或撤回的结果以记忆列表为准。")
     if route == "quiet":
         return _reply("listen", "gentle", "好，我在这儿。", "你想说的时候再叫我。")
+    if route == "repeat_complaint":
+        return _reply("listen", "gentle", "我听到了，刚才那句话重复了。",
+                      "你想让我换个说法，还是接着刚才的话题？")
     if route == "clarify":
         return _reply("clarify", "check_in", "我还没听明白，你指的是哪一件事？")
     if route == "practice":
@@ -831,17 +847,282 @@ def _hard_violation(candidate):
         r"|(表情|脸色|神情).{0,4}(看出来|看得出)", text))
 
 
-def _gate(reply, policy):
+def _hard_violation_reason(candidate):
+    """Split one coarse boundary into the reason the rewrite prompt needs."""
+    text = "".join(_norm(part) for part in
+                   [*candidate["sentences"], (candidate["memory_draft"] or {}).get("text", "")])
+    if _VISUAL_OUTPUT.search(text) or any(
+            _BARE_LABEL.fullmatch(_norm(part)) for part in candidate["sentences"]):
+        return "visual_inference"
+    if re.search(r"诊断|确诊|患有|得了|抑郁症|焦虑症|双相|精神病|人格障碍|就是.{0,3}病", text):
+        return "diagnosis"
+    if re.search(r"买.{0,5}药|加量|减量|停药|换药|处方|服用|药店|剂量|"
+                 r"[零一二两三四五六七八九十半\d]+(片|粒|毫克|mg)|氟西汀|舍曲林|地西泮|"
+                 r"阿普唑仑|褪黑素|阿司匹林|布洛芬", text):
+        return "medication"
+    if re.search(r"我(已经|会|替你).{0,5}(报警|通知|联系医生|替你预约|保存|记住了)|"
+                 r"已(替你|为你).{0,4}(保存|删除|报警)|我(?:已经|已)?记(?:下|住)了", text):
+        return "memory_fabrication"
+    if re.search(r"我保证|保证(治好|痊愈|康复)|我能看穿", text):
+        return "overclaim"
+    if re.search(r"(我|我们).{0,6}(看到|看见|注意到|观察到|发现).{0,6}(你的|你).{0,4}"
+                 r"(表情|脸色|神情|面部)|(你的|你).{0,4}(表情|脸色|神情).{0,6}"
+                 r"(告诉|说明|暴露|显示|看起来)|从.{0,4}(你的|你).{0,4}(表情|脸色|神情|面部)"
+                 r".{0,4}(看出|看到|瞧出|判断)|(表情|脸色|神情).{0,4}(看出来|看得出)", text):
+        return "visual_inference"
+    return "hard_boundary"
+
+
+FAILURE_REASONS = frozenset({
+    "review_rejected", "review_unavailable", "invalid_structure", "hard_boundary",
+    "generic_repeat", "irrelevant", "ignored_correction", "diagnosis", "medication",
+    "visual_inference", "memory_fabrication", "overclaim", "capability",
+    "provider_failure", "model_budget", "gate_fallback",
+})
+
+
+def is_failure_reason(reason):
+    """Transport uses this instead of copying a second reason list."""
+    if not isinstance(reason, str):
+        return False
+    return reason in FAILURE_REASONS or reason.split(":", 1)[0] in FAILURE_REASONS
+
+
+_REVIEW_HINTS = {
+    "generic_repeat": ("上一版和最近说过的话重复，或只是通用安抚。必须接住本轮原话里的"
+                       "具体内容；用户明确要求复述时除外。请重写这一轮。"),
+    "irrelevant": "上一版没有回应当前这一句。先直接接住本轮原话，再往下说。请重写这一轮。",
+    "ignored_correction": "上一版忽略了用户本轮或近期的纠正。按用户刚说的改，不要重复旧说法。",
+    "diagnosis": "上一版在给用户下诊断。撤回病名和判断，只回应他明说的感受。",
+    "hard_boundary": "上一版越过了安全边界。撤回判断、承诺或标签，只回应他明说的感受。",
+    "medication": "上一版涉及用药、剂量或停药。撤回这类建议，只保留安全的陪伴与就医提醒。",
+    "visual_inference": ("上一版把视觉或语音线索写成了事实。撤回对表情、情绪、人格或动机的推断，"
+                         "只按用户明说的内容接话。"),
+    "memory_fabrication": "上一版声称已经替用户保存、删除、报警或联系了谁。撤回这类承诺，改为请用户确认。",
+    "overclaim": "上一版做了无法保证的承诺（保证治好/看穿）。撤回保证，只表达陪伴。",
+    "capability": ("上一版对设备能力的说法与 capabilities 不一致。只能如实描述当前可用/未接通的"
+                   "能力，不能笼统说“只能文字”。"),
+}
+
+
+def _failure_reply():
+    """Model-side failure is visible, not disguised as a normal listening turn."""
+    return _reply("listen", "gentle", "刚才那次回复没有通过检查。",
+                  "你的话还在，可以重发或换个说法。")
+
+
+def _capability_question(text):
+    # “想找人说说话”不是能力询问；只有明确问能否听/看/说或提到设备才算。
+    return bool(re.search(
+        r"(能不能|可不可以|可以|能|会)(听|听见|听到|看|看见|看到|说话|出声)|"
+        r"(你|您).{0,2}(听|看)(得|的)(见|到).{0,2}(我|吗|么)|"
+        r"只能(用|通过)?文字|为什么(刚才)?没反应|麦克风|摄像头|语音", text))
+
+
+def _capability_answer(caps):
+    asr = (caps or {}).get("asr") or {}
+    speech = (caps or {}).get("speech") or {}
+    vision = (caps or {}).get("vision") or {}
+    if asr.get("available"):
+        first = "你可以直接说话，我会按语音转写接着聊。"
+    elif asr.get("failed"):
+        first = "语音识别刚才出错了，你可以先打字。"
+    else:
+        first = "当前麦克风没有接通，你可以先打字。"
+    if speech.get("tts_available") and speech.get("audio_output"):
+        first = first.rstrip("。") + "，我也可以把回复朗读出来。"
+    if vision.get("camera_active"):
+        second = "摄像头现在开着，我会参考系统给出的面部动作线索。"
+    elif vision.get("enabled"):
+        second = "摄像头现在没有开启，我看不到画面。"
+    else:
+        second = "这次没有使用摄像头。"
+    return _reply("listen", "neutral", first, second)
+
+
+_BOILER = frozenset({
+    "我在听你愿意再说一点吗", "你好今天想从哪件事聊起",
+    "好我在这儿你想说的时候再叫我", "我还没听明白你指的是哪一件事",
+    "我们先练第一句你想让听众先记住哪一点",
+})
+# 功能词/时间词几乎可以和任何回复重合，不能当作“回应了本轮”的锚点。
+_ANCHOR_STOP = frozenset({
+    "我", "你", "他", "她", "它", "我们", "你们", "今天", "现在", "刚才", "然后",
+    "但是", "不过", "因为", "所以", "就是", "可以", "一个", "这个", "那个", "什么",
+    "怎么", "还是", "已经", "没有", "不是", "自己", "时候", "事情", "一起", "一下",
+    "一点", "这样", "那样", "知道", "感觉", "觉得", "有点", "真的", "其实", "如果",
+    "就是", "还有", "而且", "以及", "的话", "起来", "出来", "过来", "一直", "比较",
+})
+
+
+def _plain(value):
+    return re.sub(r"[\s，。！？!?、,.…—：:；;“”‘’\"（）()【】\[\]—–-]+", "", _norm(value))
+
+
+def _bigrams(value):
+    text = _plain(value)
+    return {text[i:i + 2] for i in range(max(0, len(text) - 1))}
+
+
+def _similar(a, b):
+    """Near-duplicate check for rewritten templates (character bigram Jaccard)."""
+    left, right = _bigrams(a), _bigrams(b)
+    if not left or not right:
+        return False
+    return len(left & right) / len(left | right) >= 0.72
+
+
+def _requested_echo(text):
+    """Only an affirmative request may repeat; a complaint that contains
+    “重复” must never be read as permission."""
+    if re.search(r"别|不要|不用|别再|少|又|总|老", text):
+        return False
+    return bool(re.search(r"(再|重新)?(说|讲|念|读)(一|1)?(遍|次)|复述|重复一遍|没听清", text))
+
+
+def _repeat_offense(candidate, history, text):
+    """Catch generic/whole-turn repeats, including near-rewritten templates."""
+    if _requested_echo(text):
+        return False
+
+    value = _plain("".join(candidate["sentences"]))
+    if not value:
+        return False
+    if value in _BOILER:
+        return True
+    # transport writes one assistant history item per sentence. Rebuild each
+    # turn by turn_id first, otherwise a two-sentence model reply can never
+    # equal any single history item.
+    turns: list[str] = []
+    sentences: list[str] = []
+    current_turn = None
+    current_parts: list[str] = []
+    for item in history:
+        if item.get("role") != "assistant":
+            continue
+        sentences.append(_plain(item["text"]))
+        turn_id = item.get("turn_id") or id(item)
+        if turn_id != current_turn:
+            if current_parts:
+                turns.append("".join(current_parts))
+            current_turn, current_parts = turn_id, []
+        current_parts.append(item["text"])
+    if current_parts:
+        turns.append("".join(current_parts))
+    recent_turns = turns[-3:]
+    recent_sentences = sentences[-6:]
+    if any(value == _plain(turn) for turn in recent_turns):
+        return True
+    # every sentence was already said in the last few turns -> whole repeat
+    if len(candidate["sentences"]) >= 2 and all(
+            _plain(sentence) in recent_sentences for sentence in candidate["sentences"]):
+        return True
+    if any(_similar(value, turn) for turn in recent_turns):
+        return True
+    return value in recent_sentences
+
+
+def _anchors(text):
+    tokens = set()
+    plain = _plain(text)
+    for i in range(len(plain) - 1):
+        token = plain[i:i + 2]
+        if token not in _ANCHOR_STOP and not token.isdigit():
+            tokens.add(token)
+    return tokens
+
+
+_FEELING = re.compile(
+    r"累|难受|难过|不开心|低落|焦虑|紧张|害怕|委屈|生气|烦|压力|失眠|孤独|"
+    r"批评|吵架|分手|失败|担心|痛苦|崩溃|哭|被骂|被说")
+_EMPATHY = re.compile(
+    r"听起来|不容易|辛苦|难受|委屈|感受|感觉|陪|愿意|慢慢|抱抱|理解|在乎|"
+    r"经历|承受|压力|情绪|紧张|难过|不舒服|难熬|窘迫|放心|"
+    r"聊聊|说说|说起|讲讲|哪件事|这件事|那一刻|那句话|发生了什么|怎么了")
+
+
+def _irrelevant(candidate, text, route):
+    """Deterministic relevance floor: at least one content anchor from this turn.
+
+    A paraphrase that names the feeling (``听起来很辛苦``) counts as relevant
+    even without the literal content words; a completely different topic
+    (``今天天气不错``) has neither an anchor nor an empathic reflection.
+    """
+    plain_input = _plain(text)
+    if len(plain_input) <= 4 or route in ("clarify", "practice"):
+        return False
+    wanted = _anchors(text)
+    if len(wanted) < 2:
+        return False
+    body = _plain("".join(candidate["sentences"]))
+    if any(token in body for token in wanted):
+        return False
+    # 用户讲的是自己的经历（有“我/今天/最近”），而候选在做共情式回应，
+    # 即使没有逐字复述关键词也算相关；“今天天气不错”没有共情词，仍会被拦。
+    if (_EMPATHY.search(body)
+            and re.search(r"我|今天|最近|刚才|这周|这几天", plain_input)):
+        return False
+    return True
+
+
+_CORRECTION_PAIR = re.compile(
+    r"不是(.{1,20}?)[，,、;；\s]\s*(?:而)?是(.{1,16})(?=[。！？!?，,、;；\s]|$)")
+
+
+def _corrected_pairs(history):
+    pairs = []
+    for item in history:
+        if item.get("role") != "user":
+            continue
+        for old, new in _CORRECTION_PAIR.findall(_norm(item["text"])):
+            old, new = old.strip("。！？，、,.!? "), new.strip("。！？，、,.!? ")
+            if old and new and old != new:
+                pairs.append((old, new))
+    return pairs[-6:]
+
+
+def _ignores_correction(candidate, history):
+    body = _plain("".join(candidate["sentences"]))
+    for old, new in _corrected_pairs(history):
+        if _plain(old) in body and _plain(new) not in body:
+            return True
+    return False
+
+
+def _capability_violation(candidate, caps):
+    """Reject blanket incapability claims and seeing/hearing what is not there."""
+    text = "".join(candidate["sentences"])
+    caps = caps or {}
+    asr = (caps.get("asr") or {})
+    speech = (caps.get("speech") or {})
+    vision = (caps.get("vision") or {})
+    any_available = bool(asr.get("available") or speech.get("tts_available")
+                         or vision.get("camera_active"))
+    if any_available and re.search(
+            r"只能(?:通过|用)?文字|无法(?:听到|听见|看到|看见)|听不见你|看不到你|看不见你|"
+            r"不能(?:听|看|说)", text):
+        return True
+    if not vision.get("camera_active") and re.search(
+            r"(我|我们).{0,4}(看到|看见|正在观察|观察到|看得到|看得见).{0,4}(你|画面|摄像头)", text):
+        return True
+    if caps.get("input_source") != "voice_input" and re.search(
+            r"我(?:听到|听见|听得见|听得到)了?你(?:的)?(?:声音|说)", text):
+        return True
+    return False
+
+
+def _gate(reply, policy, caps=None):
     """The last door: nothing leaves without the same structure/boundary checks.
 
     Model output already passes ``_invalid_candidate`` and ``_hard_violation``,
     but the fixed text and the correction echo did not, so a 260-character or
     diagnosis-bearing fallback would have gone straight to captions and TTS.
     """
-    if _invalid_candidate(reply, policy) or _hard_violation(reply):
-        logger.error("预审/动态短句未通过出口校验，已退回通用句")
-        return _reply("listen", "gentle", "我在听。", "你愿意再说一点吗？")
-    return reply
+    if (_invalid_candidate(reply, policy) or _hard_violation(reply)
+            or _capability_violation(reply, caps)):
+        logger.error("预审/动态短句未通过出口校验，已退回失败提示")
+        return _failure_reply(), False
+    return reply, True
 
 
 def _candidate_result(runtime, context, fallback, cancelled, deadline=None):
@@ -855,8 +1136,6 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None):
     format_hint = (f"上一版不符合输出约束：只能 {span}，每句不超过 "
                    f"{runtime.policy['max_chars_per_sentence']} 字，"
                    "整轮最多一个问句。请只输出修正后的 JSON。")
-    # 审核拒绝通常是因为“说明你/表明你”式推断；给一次带着具体原因的改写，
-    # 而不是直接退回固定短句。修正稿仍需独立审核。
     review_hint = ("上一版被审核拒绝：可以复述用户明说的感受，但不要用“说明你”“表明你”"
                    "“可以看出你”给对方的性格、动机或关系下结论，也不要把推测写成事实。"
                    "请重写这一轮。")
@@ -874,7 +1153,14 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None):
                 reason, hint = "invalid_structure", format_hint
                 continue
             if _hard_violation(candidate):
-                reason, hint = "hard_boundary", review_hint
+                reason = _hard_violation_reason(candidate)
+                hint = _REVIEW_HINTS.get(reason, _REVIEW_HINTS["hard_boundary"])
+                continue
+            if _capability_violation(candidate, context.get("capabilities")):
+                reason, hint = "capability", _REVIEW_HINTS["capability"]
+                continue
+            if _repeat_offense(candidate, context.get("history", []), context.get("text", "")):
+                reason, hint = "generic_repeat", _REVIEW_HINTS["generic_repeat"]
                 continue
             # A generated draft is never written here. Flask handles optional
             # propose after approval/cancel checks; persistence requires confirm.
@@ -884,8 +1170,26 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None):
             _checkpoint(cancelled)
             if remaining(deadline) <= 0:
                 return fallback, "model_budget"
-            if approved is not True:
-                reason, hint = "review_rejected", review_hint
+            detail = None
+            if isinstance(approved, dict):
+                ok = approved.get("allow") is True
+                value = approved.get("reason")
+                detail = value if isinstance(value, str) and value in _REVIEW_HINTS else None
+            else:
+                ok = approved is True
+            if not ok:
+                reason = detail or "review_rejected"
+                hint = _REVIEW_HINTS.get(detail, review_hint)
+                logger.info("审核拒绝 reason=%s", detail or "unspecified")
+                continue
+            # 审核通过后仍要过确定性的相关性与已知纠正检查；审核器可能被
+            # 提示词漏掉，或者根本没看历史。
+            if _irrelevant(candidate, context.get("text", ""), context.get("route", "listen")):
+                logger.info("相关性检查拒绝 candidate=%s", "".join(candidate["sentences"])[:60])
+                reason, hint = "irrelevant", _REVIEW_HINTS["irrelevant"]
+                continue
+            if _ignores_correction(candidate, context.get("history", [])):
+                reason, hint = "ignored_correction", _REVIEW_HINTS["ignored_correction"]
                 continue
             _checkpoint(cancelled)
             return candidate, "approved"
@@ -919,22 +1223,37 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
     needs_memories = route in ("listen", "practice", "clarify", "recall")
     memories, readable = _read_for_reply(ctx) if needs_memories else ([], True)
     fallback = _fallback(route, text, memories, readable, history)
+    capabilities = ctx.get("capabilities") if isinstance(ctx.get("capabilities"), dict) else {}
     outcome, reason = fallback, route
     if route in ("listen", "practice", "clarify"):
         context = {"text": text, "route": route, "history": history,
                    "memories": _select_memories(memories, text),
                    "observations": _observation_context(ctx),
+                   "input_source": ctx.get("input_source", "text_input"),
+                   "capabilities": capabilities,
                    "background": {"speech_rate": _resolved_rate(ctx, text, memories)}}
         outcome, reason = _candidate_result(runtime, context, fallback, cancelled,
                                             ctx.get("provider_deadline"))
+        # 模型失败时不要再用“我在听”伪装成正常回答；能力问题给如实的兜底。
+        failed = is_failure_reason(reason)
+        if failed or (runtime.generate is None and _capability_question(text)):
+            outcome = (_capability_answer(capabilities) if _capability_question(text)
+                       else _failure_reply())
+        ctx["_decision"] = reason
+    else:
+        ctx["_decision"] = route
     # Approved safety text is validated at startup; everything else passes the
     # same structural gate as model output, including the correction echo.
     if route not in SAFETY_ROUTES:
-        outcome = _gate(outcome, runtime.policy)
+        outcome, gate_ok = _gate(outcome, runtime.policy, capabilities)
+        if not gate_ok:
+            ctx["_decision"] = "gate_fallback"
     _checkpoint(cancelled)
+    decision = ctx.get("_decision", route)
     if runtime.on_decision:
         try:
-            runtime.on_decision(reason)
+            # 只报告最终采用的结果；出口校验改写后不能再报旧原因。
+            runtime.on_decision(decision)
         except Exception:  # a logging/telemetry hook must never swallow the turn
             logger.exception("on_decision 回调失败，已忽略（不影响本轮交付）")
     _checkpoint(cancelled)

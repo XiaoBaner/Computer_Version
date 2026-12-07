@@ -97,12 +97,30 @@ def create_app(config=None):
         if "user_id" not in session:
             session["user_id"] = uuid4().hex
 
+    def has_avatar():
+        return ((avatar_page / "index.html").is_file()
+                and (avatar_assets / "avatar" / "manifest.json").is_file()
+                and (avatar_assets / "scene" / "manifest.json").is_file())
+
     @app.get("/")
     def index():
         ensure_user()
-        if ((avatar_page / "index.html").is_file()
-                and (avatar_assets / "avatar" / "manifest.json").is_file()
-                and (avatar_assets / "scene" / "manifest.json").is_file()):
+        return redirect("/user" if has_avatar() else "/integration")
+
+    # 两个界面共用同一个后端与同一条会话协议：
+    #   /user  麻瓜版：数字人 + 聊天 + 历史会话，不出现任何指标
+    #   /demo  答辩版：保留讲解模式、视觉证据与决策时间轴
+    @app.get("/user")
+    def user_page():
+        ensure_user()
+        if has_avatar():
+            return redirect("/web/avatar-preview/index.html?live=1&ui=user")
+        return render_template("integration.html")
+
+    @app.get("/demo")
+    def demo_page():
+        ensure_user()
+        if has_avatar():
             return redirect("/web/avatar-preview/index.html?live=1")
         return render_template("integration.html")
 

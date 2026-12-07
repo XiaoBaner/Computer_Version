@@ -107,7 +107,8 @@ def test_reviewer_approval_cannot_publish_visual_scores(store, text):
     service.configure(store=store, generator=lambda _: reply(text), reviewer=lambda *_: True,
                       on_decision=reasons.append)
     approved = turn(1, "今天想聊聊上课的事情。", [], [model(("sadness", 0.85))])
-    assert reasons == ["hard_boundary"]
+    # 细分原因要能指明是视觉推断，重写提示才不会再套“设备能力”。
+    assert reasons == ["visual_inference"]
     assert text not in "".join(approved["sentences"])
     assert approved["memory_draft"] is None
 

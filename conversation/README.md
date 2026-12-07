@@ -42,15 +42,15 @@ def configure_dialogue(instance_path):
 1. **首次就绪。** Flask 按已绑定身份和逻辑会话为第一次 `session.ready` 分配欢迎回合。构造 `ctx`（`user_id, session_id, turn_id="R0", input_id=None, background, history`）后调用 `service.opening(ctx)`。同会话重连或播放能力改变，沿用原会话并去重。
 2. **受理输入。** 键盘使用 `input.text`，语音使用 ASR 的 `on_transcript(input_id, text, is_final)`。临时转写可以显示。每个正式输入使用新 ID，同一逻辑会话重连重发原输入时沿用原 ID。Flask 将一个正式输入绑定到一个回复回合，并以原话登记 `service.record_source(ctx, text)`。数据库按 `user_id + session_id + input_id` 去重。欢迎轮、摄像头观察和模型输出都没有用户输入来源。
 3. **生成回复。** 后台执行 `service.respond(ctx, text, cancelled)`。`cancelled` 是可反复调用的无参回调，只读取取消标志并返回布尔值。收到 `TurnCancelled` 时结束该回合并丢弃迟到结果。生成器和审核器可分别注入。未通过审核、失败或不确定时由服务选择相应的预审回复。
-4. **逐句交付。** Flask 为每句分配 `sentence_id`，先发 `reply.text`。有声模式把同一句文字原样交给 `voice.tts.synthesize(sentence, reply["voice_style"], cancelled, speech_rate=service.speech_rate_factor(ctx, text))`，将返回的 PCM 和采样率封装成该句的 `reply.audio`。欢迎轮省略倍率函数的 `text` 参数。`voice_style` 表示语调；`speech_rate(ctx, text)` 给出慢、正常、快三档名称，数值函数提供 0.85、1.0、1.15。向 TTS 的 `speech_rate` 参数传数值。
-5. **回执与恢复。** `ctx.history` 的每项为 `{"role": "user" 或 "assistant", "text": "原话"}`。Flask 保存正式用户输入，再按 `turn_id + sentence_id` 把实际整句播完的 `reply.playback.state=ended` 或文字模式实际呈现的 `shown` 计入历史一次。只收到 `started`、`cancelled` 或断线不代表整句送达。断线后取消旧回合，丢弃迟到音频；新会话重新读取同一用户已授权且有效的记忆。旧会话未经确认的草稿、过期观察及半句播放均不得当成既有事实。
+4. **逐句交付。** Flask 为每句分配 `sentence_id`，先发 `reply.text`（带 `input_id` 与 `spoken_text`；屏幕仍用审核通过的原文）。有声模式把 `spoken_text(sentence)` 交给 TTS，请求标识为 `request_id = turn_id:sentence_id`；`reply.audio` 回传同一 `request_id` 与该句发音文本的 `text_sha256`。`voice_style` 表示语调；`speech_rate(ctx, text)` 给出慢、正常、快三档名称，数值函数提供 0.85、1.0、1.15。向 TTS 的 `speech_rate` 参数传数值。首包容错 12 秒、块间 35 秒，只用于判定“这一句没有声音”，不是首声性能目标。
+5. **回执与恢复。** `ctx.history` 的每项至少含 `{"role", "text"}`；Flask 写入时额外带 `input_id`、`turn_id`、`sentence_id`，助手句还带 `request_id`，用于与字幕/音频逐句回查。Flask 保存正式用户输入，再按 `turn_id + sentence_id` 把实际整句播完的 `reply.playback.state=ended` 或文字模式实际呈现的 `shown` 计入历史一次。只收到 `started`、`cancelled` 或断线不代表整句送达。断线后取消旧回合，丢弃迟到音频；新会话重新读取同一用户已授权且有效的记忆。旧会话未经确认的草稿、过期观察及半句播放均不得当成既有事实。
 
 ## 语音接线条件
 
 | 交接方 | 交付时验证 |
 | --- | --- |
 | ASR → Flask | 陈尧武为每次有效连接分配内部代号，重连先使旧代失效。仅接纳当前身份、会话和连接代号的最终转写。王皓核实正在识别时断线能释放后端。向旧连接补投最终转写，新连接产生零条回复、零次记忆写入。 |
-| TTS → Flask | 王皓区分成功、失败和取消。陈尧武在提交文本前、转发各块前检查取消。仅在确认整句合成成功时发 `is_last=true`。首包等满 3 秒、流中出错或无法确认完整时，活跃句发送带回合与句子 ID 的 `TTS_UNAVAILABLE`，改用已审核字幕。取消的回合丢弃迟到块与错误。 |
+| TTS → Flask | 王皓区分成功、失败和取消。陈尧武在提交文本前、转发各块前检查取消。仅在确认整句合成成功时发 `is_last=true`。首包等满 12 秒、流中出错或无法确认完整时，活跃句发送带回合与句子 ID 的 `TTS_UNAVAILABLE`，改用已审核字幕。取消时先 shutdown 底层 HTTP 连接再关闭响应，立即释放实验室队列。取消的回合丢弃迟到块与错误。 |
 | Flask → 页面 | 陈跃权在音频入队前按 `turn_id + sentence_id + seq` 去重。取消或断线时立即停声并记住该回合，即使首包尚未到达也丢弃迟到块。活跃句缺块或首包后连续 3 秒无新块，停止该句，实际展示全文后回执 `shown`。整句实际播完才发 `ended`。 |
 
 陈尧武为一轮接话设总时限，覆盖生成、审核和等待首声。`CONVERSATION_TIMEOUT` 约束单次模型请求。到达回合时限时结束等待、忽略迟到结果，活跃回合使用预审短句或转文字。

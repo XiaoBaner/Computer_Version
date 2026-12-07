@@ -19,8 +19,11 @@ start-psyche.command（macOS）。
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -165,6 +168,54 @@ def check_dependencies() -> bool:
     return True
 
 
+def ensure_lab_tts() -> bool:
+    """Open the lab tunnel when it is reachable; never block a demo on failure.
+
+    The lab's 8430 is SSH-only. macOS used to open the tunnel in its .command
+    wrapper; doing it here makes Windows/Linux behave the same. Without a key or
+    campus network the probe fails in a few seconds and the app falls back to
+    cloud TTS (or captions when there is no cloud credential).
+    """
+    if (os.environ.get("PSYCHE_TTS_BACKEND") or "auto").strip().lower() == "cloud":
+        return False
+    if os.environ.get("PSYCHE_TTS_URL"):
+        return False
+    if not shutil.which("ssh"):
+        return False
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    try:
+        from voice import lab
+        lab.health(timeout_s=1.0)
+        return True
+    except Exception:
+        pass
+    try:
+        probe = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3",
+             "wh@10.103.108.118", "true"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if probe.returncode != 0:
+        return False
+    tunnel = subprocess.Popen(
+        [sys.executable, str(ROOT / "tools" / "lab_tts_tunnel.py")],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    atexit.register(lambda: tunnel.terminate())
+    for _ in range(20):
+        try:
+            lab.health(timeout_s=1.0)
+            print("实验室 TTS：已自动打开 127.0.0.1:8430 隧道", flush=True)
+            return True
+        except Exception:
+            time.sleep(0.3)
+    print("实验室 TTS：隧道未就绪，将按 auto 回退云端。", flush=True)
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--creds", help="控制台导出的 DashScope 凭据 CSV；不传就自动找桌面 CSV")
@@ -188,6 +239,8 @@ def main() -> None:
         creds, enabled = None, False
     # ASR 预热失败只影响麦克风，文字输入和摄像头不受影响；app 会自己降级。
     os.environ.setdefault("VOICE_ASR_BACKEND", "funasr")
+    # 实验室 TTS 只在 SSH 可达时启用；宿舍网络不通时自动回退云端。
+    ensure_lab_tts()
 
     # 先选端口再加载模型：端口被占用时可以立即退出，不用白等 ASR 预热。
     env_port = os.environ.get("PSYCHE_PORT", "").strip()
@@ -205,7 +258,7 @@ def main() -> None:
 
     print("正在加载应用与语音模型，首次启动可能需要十几秒……", flush=True)
     application = create_app()
-    url = f"http://{args.host}:{port}/web/avatar-preview/index.html?live=1"
+    url = f"http://{args.host}:{port}/demo"
     print(f"数字人页：{url}")
     if enabled and creds is not None:
         print(f"对话与 TTS：已读取凭据 {creds.name}（不打印 Key）")

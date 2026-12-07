@@ -17,8 +17,8 @@ export function mapAffectToExpression(affect) {
 
 export function audienceStatus({ state }) {
   const states = {
-    ready: "准备开聊", listening: "我在听", waiting: "留白一会儿", preparing: "想一想",
-    speaking: "回应中", interrupted: "停一下", closing: "先聊到这",
+    ready: "我在这儿", listening: "我在听", waiting: "慢慢来", preparing: "想一想",
+    speaking: "正在回应", interrupted: "好，听你说", closing: "先聊到这",
   };
   return states[state] ?? states.ready;
 }

@@ -78,7 +78,11 @@ def connect(client, origin):
         yield ws
     finally:
         if ws.connected:
-            ws.close()
+            try:
+                ws.close()
+            except OSError:
+                # 服务端可能已先关掉这条连接；清理失败不该影响断言。
+                pass
 
 
 def send(ws, sid, kind, **fields):
@@ -110,8 +114,9 @@ def test_bootstrap_identity_and_handshake_checks(app):
     a, b = app.test_client(), app.test_client()
     assert a.get("/health").json == {"status": "ok", "v": 1}
     assert a.get("/api/session/bootstrap").status_code == 401
+    # 首页现在按端别跳转：/user（默认）或 /demo（答辩），落地页仍需 200。
     for browser in (a, b):
-        assert browser.get("/").status_code == 200
+        assert browser.get("/", follow_redirects=True).status_code == 200
     assert a.get("/api/session/bootstrap").status_code == 400
     sid = bootstrap(a)
     assert bootstrap(a) == sid
@@ -177,12 +182,18 @@ def test_text_receipt_duplicate_and_reconnect(app, origin):
         ready(first, sid)
         assert first.receive(timeout=0.1) is None
         send(first, sid, "input.text", input_id="text-1", text="今天想练一下开场")
-        assert receive(first, sid, "transcript")["is_final"]
+        transcript = receive(first, sid, "transcript")
+        assert transcript["is_final"]
         entered = receive(first, sid, "turn.state")
+        assert transcript["turn_id"] == entered["turn_id"]
         assert entered["input_id"] == "text-1"
         assert receive(first, sid, "scene.set")["scene_id"] == "practice"
         reply = receive(first, sid, "reply.text")
         assert reply["turn_id"] == entered["turn_id"]
+        # 字幕与音频使用同一个 request_id / 文本哈希；浏览器据此拒绝串句音频。
+        assert reply["request_id"] == f"{reply['turn_id']}:{reply['sentence_id']}"
+        assert len(reply["text_sha256"]) == 16
+        assert reply["speechable"] is True
 
         with connect(client, origin) as second:
             ready(second, sid)
@@ -287,7 +298,7 @@ def test_voice_interrupt_and_text_fallback(app, origin, media):
     )
     called = []
 
-    def synthesize(text, style, cancelled, *, speech_rate, voice=None):
+    def synthesize(text, style, cancelled, *, speech_rate, voice=None, request_id=None):
         called.append((text, style, speech_rate))
         if text != "你好。":
             raise TimeoutError()
@@ -340,7 +351,7 @@ def test_voice_selection(app, origin, media):
     media.cloud_voices = {"B": "cloud-B", "13": "cloud-13"}
     heard = []
 
-    def synthesize(text, style, cancelled, *, speech_rate, voice=None):
+    def synthesize(text, style, cancelled, *, speech_rate, voice=None, request_id=None):
         heard.append(voice)
         yield b"\x01\x00", 24000
 
@@ -410,11 +421,32 @@ def test_affect_websocket_supersession_expiry_and_reconnect(app, origin, monkeyp
     now = 1000.0
     monkeypatch.setattr("app.transport.monotonic", lambda: now)
     monkeypatch.setattr("conversation.deadline.monotonic", lambda: now)
-    captured, decisions = [], []
-    spoken = "可以接着聊这件事。"
+    captured, decisions, replies = [], [], []
 
     def generate(ctx):
         captured.append(ctx["observations"])
+        # 每个轮次都换一个真正不同的说法；只改“第 N 次”会被近似重复检测
+        # 判成同一模板，这正是本轮要修的问题。
+        variants = [
+            "被点名的那一刻，听起来心里很紧。",
+            "课堂里同学的反应，让你难受了吗？",
+            "铃声之后留在教室，慢慢说给我听。",
+            "今天上课的事，我愿意陪你理一理。",
+            "被老师当众说的感觉，确实不好受。",
+            "如果课堂上的话刺到了你，我们慢慢讲。",
+            "那节课之后，你一直放不下这件事。",
+            "听起来你在课上受了委屈，我在这儿。",
+            "同学的反应让你紧张，是这样吗？",
+            "今天课堂里的压力，可以先放一放再说。",
+            "被点名时的那一下，现在还记得很清楚。",
+            "上课发生的事让你不舒服，我听着呢。",
+            "教室里那一刻很难熬，你愿意说说吗？",
+            "老师那句话，听起来一直压着你。",
+            "课堂上的窘迫感，现在还留着吗？",
+            "今天这件事让你心里堵得慌，我明白。",
+        ]
+        spoken = variants[(len(captured) - 1) % len(variants)]
+        replies.append(spoken)
         return {"intent": "listen", "voice_style": "gentle",
                 "sentences": [spoken], "memory_draft": None}
 
@@ -447,10 +479,13 @@ def test_affect_websocket_supersession_expiry_and_reconnect(app, origin, monkeyp
         assert receive(ws, sid, "transcript")["input_id"] == input_id
         assert receive(ws, sid, "turn.state")["input_id"] == input_id
         result = receive(ws, sid, "reply.text")
-        assert result["text"] == spoken
+        assert result["text"] == replies[-1]
         shown(ws, sid, result)
         assert receive(ws, sid, "turn.state")["state"] == "ready"
-        assert [cue_only(item) for item in captured[count:]] == [expected]
+        # 重写重试会再调用一次生成器；本用例只关心每次请求都收到同一组
+        # 视觉弱线索，不限制模型调用次数。
+        assert captured[count:] and all(
+            cue_only(item) == expected for item in captured[count:])
         assert decisions[-1] == "approved"
 
     with connect(client, origin) as first:
@@ -584,7 +619,7 @@ def test_local_text_reply_without_camera_or_provider(app, origin, failure):
     config = {"generator": offline, "reviewer": lambda *_: True} if failure == "network_unreachable" else {}
     service.configure(store=app.extensions["psyche_memory"], on_decision=reasons.append, **config)
     client = app.test_client()
-    assert client.get("/").status_code == 200
+    assert client.get("/", follow_redirects=True).status_code == 200
     sid = bootstrap(client)
     with connect(client, origin) as ws:
         ready(ws, sid)
@@ -596,5 +631,11 @@ def test_local_text_reply_without_camera_or_provider(app, origin, failure):
         send(ws, sid, "input.text", input_id="offline-text", text="我想说说今天上课的事情。")
         receive(ws, sid, "transcript")
         assert "expression" not in receive(ws, sid, "turn.state")
+        # 失败必须先作为可见、可重试的错误出现，随后仍有真实字幕可显示。
+        if failure == "network_unreachable":
+            failed = receive(ws, sid, "session.error")
+            assert failed["code"] == "REPLY_FALLBACK"
+            assert failed["retryable"] is True
+            assert failed["reason"] == "provider_failure"
         assert receive(ws, sid, "reply.text")["text"]
     assert reasons == ["provider_failure" if failure == "network_unreachable" else "fixture"]

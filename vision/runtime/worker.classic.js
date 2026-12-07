@@ -843,6 +843,7 @@ function round3(value) {
  */
 
 
+
 /** 来源标记：告诉下游这是"动作直算"，不是标签反推，也不是训练模型。 */
 const AFFECT_SOURCE = "blendshape-au-v2";
 
@@ -876,13 +877,13 @@ const AROUSAL = [
   ["mouthStretchRight", 0.15],
 ];
 
-function weighted(map, table) {
-  return table.reduce((sum, [key, weight]) => sum + (map[key] ?? 0) * weight, 0);
+function weighted(read, table) {
+  return table.reduce((sum, [key, weight]) => sum + read(key) * weight, 0);
 }
 
-function topEvidence(map, table, limit = 2) {
+function topEvidence(read, table, limit = 2) {
   return table
-    .map(([key, weight]) => ({ key, contribution: round3((map[key] ?? 0) * weight) }))
+    .map(([key, weight]) => ({ key, contribution: round3(read(key) * weight) }))
     .filter((item) => item.contribution > 0.01)
     .sort((a, b) => b.contribution - a.contribution)
     .slice(0, limit);
@@ -890,13 +891,18 @@ function topEvidence(map, table, limit = 2) {
 
 /**
  * @param {Record<string, number>} map blendshapeMap() 的结果
+ * @param {{baseline?: Record<string, number>|null}} [options] 个人静息基线（52 维）
  * @returns {{valence:number, arousal:number, confidence:number, source:string, evidence:object[]}}
  *   valence ∈ [-1,1]（负=不悦，正=愉悦）；arousal ∈ [0,1]；confidence ∈ [0,1]
  */
-function estimateAffect(map) {
-  const positive = weighted(map, POSITIVE);
-  const negative = weighted(map, NEGATIVE);
-  const arousalRaw = weighted(map, AROUSAL);
+function estimateAffect(map, { baseline = null } = {}) {
+  // 每个人的静息脸并不相同：有人嘴角天生略上扬，有人眉间有浅纹。
+  // 直接用原始 blendshape 会把“天生”当成“此刻的情绪”，所以先用个人基线
+  // 把动作增量归零，再算效价。没有基线时退回原始值。
+  const read = (key) => (baseline ? motion(map[key] ?? 0, baseline[key] ?? 0) : (map[key] ?? 0));
+  const positive = weighted(read, POSITIVE);
+  const negative = weighted(read, NEGATIVE);
+  const arousalRaw = weighted(read, AROUSAL);
 
   // 分母加 0.25 是"静息下限"：面部完全不动时也把比值压到接近 0，而不是放大噪声
   const evidence = positive + negative;
@@ -912,8 +918,8 @@ function estimateAffect(map) {
     confidence,
     source: AFFECT_SOURCE,
     evidence: [
-      ...topEvidence(map, POSITIVE).map((item) => ({ ...item, side: "positive" })),
-      ...topEvidence(map, NEGATIVE).map((item) => ({ ...item, side: "negative" })),
+      ...topEvidence(read, POSITIVE).map((item) => ({ ...item, side: "positive" })),
+      ...topEvidence(read, NEGATIVE).map((item) => ({ ...item, side: "negative" })),
     ].slice(0, 3),
   };
 }
@@ -1597,6 +1603,11 @@ function roundMap(map) {
   return out;
 }
 
+// 同名的 function 声明可重复；const 与 function 同名会让 classic worker SyntaxError。
+function round3(value) {
+  return Math.round(value * 1000) / 1000;
+}
+
 /**
  * 单帧 blendshape → 八类概率（已归一化，按分数降序）。
  * 纯函数，方便用固定动作单元做回归测试。
@@ -1698,18 +1709,43 @@ function createEmotionTracker({
   let lastEmission = "unknown";
   // 52 维个人基线（calibrate.js 产出）；没有它时强度用默认静息先验
   let baselineRegions = null;
+  let baselineValues = null;
+  // 效价/唤醒的短时平滑：单帧 blendshape 抖动不该让界面数字乱跳
+  let smoothedAffect = null;
   // 滚动静息参考：长会话里一次性基线会漂移（实测 10 分钟后静息强度仍 ~0.09）
   const restHistory = [];
   // 事件在"本帧不发状态"时被算出来不能丢：先排队，等下一次输出带上
   let pendingEvents = [];
 
+  // 0.28 的系数在 12 Hz 状态流下约 0.2–0.3 秒收敛：既不跟着单帧抖，也不拖慢反应。
+  function smoothAffect(result) {
+    if (!result) return null;
+    const alpha = 0.28;
+    if (!smoothedAffect) {
+      smoothedAffect = { ...result };
+      return smoothedAffect;
+    }
+    smoothedAffect = {
+      ...result,
+      valence: round3(smoothedAffect.valence + (result.valence - smoothedAffect.valence) * alpha),
+      arousal: round3(smoothedAffect.arousal + (result.arousal - smoothedAffect.arousal) * alpha),
+      confidence: round3(
+        smoothedAffect.confidence + (result.confidence - smoothedAffect.confidence) * alpha,
+      ),
+    };
+    return smoothedAffect;
+  }
+
   /** 校准完成后注入基线；只保留在内存里（文档 §0.4 隐私约束） */
   function setBaseline(baseline) {
     baselineRegions = baseline?.regions ?? null;
+    baselineValues = baseline?.values ?? null;
+    smoothedAffect = null;
   }
 
   function reset() {
     smoothed = null;
+    smoothedAffect = null;
     lastEmit = -Infinity;
     lastStateEmit = -Infinity;
     lastLabel = null;
@@ -1793,7 +1829,7 @@ function createEmotionTracker({
       ? restReferenceProvider({ history: restHistory, regions: regionsNow, now: t_ms })
       : rollingRestReference(restHistory, { windowMs: 20000, quantile: 0.2, now: t_ms });
 
-    const affectResult = affect ? estimateAffect(map) : null;
+    const affectResult = affect ? smoothAffect(estimateAffect(map, { baseline: baselineValues })) : null;
     // 注入了分类器但没有预测结果、也没有事件、连 blendshape 都没有 → 没有任何可报的东西
     if (!sorted && !fired.length && !hasMap) return null;
     const labels = sorted && !weak ? sorted.filter((item) => item.score >= 0.05).slice(0, 3) : [];

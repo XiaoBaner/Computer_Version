@@ -10,6 +10,7 @@
  */
 
 import { clamp01 } from "../signals.js";
+import { motion } from "./features.js";
 
 /** 来源标记：告诉下游这是"动作直算"，不是标签反推，也不是训练模型。 */
 export const AFFECT_SOURCE = "blendshape-au-v2";
@@ -44,13 +45,13 @@ const AROUSAL = [
   ["mouthStretchRight", 0.15],
 ];
 
-function weighted(map, table) {
-  return table.reduce((sum, [key, weight]) => sum + (map[key] ?? 0) * weight, 0);
+function weighted(read, table) {
+  return table.reduce((sum, [key, weight]) => sum + read(key) * weight, 0);
 }
 
-function topEvidence(map, table, limit = 2) {
+function topEvidence(read, table, limit = 2) {
   return table
-    .map(([key, weight]) => ({ key, contribution: round3((map[key] ?? 0) * weight) }))
+    .map(([key, weight]) => ({ key, contribution: round3(read(key) * weight) }))
     .filter((item) => item.contribution > 0.01)
     .sort((a, b) => b.contribution - a.contribution)
     .slice(0, limit);
@@ -58,13 +59,18 @@ function topEvidence(map, table, limit = 2) {
 
 /**
  * @param {Record<string, number>} map blendshapeMap() 的结果
+ * @param {{baseline?: Record<string, number>|null}} [options] 个人静息基线（52 维）
  * @returns {{valence:number, arousal:number, confidence:number, source:string, evidence:object[]}}
  *   valence ∈ [-1,1]（负=不悦，正=愉悦）；arousal ∈ [0,1]；confidence ∈ [0,1]
  */
-export function estimateAffect(map) {
-  const positive = weighted(map, POSITIVE);
-  const negative = weighted(map, NEGATIVE);
-  const arousalRaw = weighted(map, AROUSAL);
+export function estimateAffect(map, { baseline = null } = {}) {
+  // 每个人的静息脸并不相同：有人嘴角天生略上扬，有人眉间有浅纹。
+  // 直接用原始 blendshape 会把“天生”当成“此刻的情绪”，所以先用个人基线
+  // 把动作增量归零，再算效价。没有基线时退回原始值。
+  const read = (key) => (baseline ? motion(map[key] ?? 0, baseline[key] ?? 0) : (map[key] ?? 0));
+  const positive = weighted(read, POSITIVE);
+  const negative = weighted(read, NEGATIVE);
+  const arousalRaw = weighted(read, AROUSAL);
 
   // 分母加 0.25 是"静息下限"：面部完全不动时也把比值压到接近 0，而不是放大噪声
   const evidence = positive + negative;
@@ -80,8 +86,8 @@ export function estimateAffect(map) {
     confidence,
     source: AFFECT_SOURCE,
     evidence: [
-      ...topEvidence(map, POSITIVE).map((item) => ({ ...item, side: "positive" })),
-      ...topEvidence(map, NEGATIVE).map((item) => ({ ...item, side: "negative" })),
+      ...topEvidence(read, POSITIVE).map((item) => ({ ...item, side: "positive" })),
+      ...topEvidence(read, NEGATIVE).map((item) => ({ ...item, side: "negative" })),
     ].slice(0, 3),
   };
 }

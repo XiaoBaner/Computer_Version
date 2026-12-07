@@ -1,0 +1,6 @@
+# 这些是 HTTP 外壳的依赖；IndexTTS 本身按上游仓库的安装说明装好。
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6
+torch>=2.1
+numpy>=1.24

@@ -7,6 +7,8 @@ import { createVisionPanel } from "./vision-panel.mjs";
 import { mount as mountSession } from "./live-session.mjs";
 import { createMouthRenderer } from "./mouth-renderer.mjs";
 import { createReflex, audienceStatus } from "./reflex.mjs";
+import { createUserClient } from "./user-ui.mjs";
+import { createTechPanel } from "./tech-panel.mjs";
 
 const manifestUrl = new URL("/assets/avatar/manifest.json", location.href);
 const sceneUrl = new URL("/assets/scene/manifest.json", location.href);
@@ -75,9 +77,13 @@ let view = createReplay();
 let cursor = 0;
 let mismatches = 0;
 let timer = null;
-let liveMode = document.body.dataset.mode === "live" || new URLSearchParams(location.search).get("live") === "1";
+const pageParams = new URLSearchParams(location.search);
+let liveMode = document.body.dataset.mode === "live" || pageParams.get("live") === "1"
+  || pageParams.get("ui") === "user";
+let userClient;
 let liveView = { ...createReplay(), mouth: "closed" };
 let livePanel;
+let techPanel;
 let visionPanel;
 let liveSession;
 let connection;
@@ -91,6 +97,7 @@ let reflexTimer;
 let nodAnimation;
 let affectTimer;
 let motionLevel = "full";
+let sceneOverride = null;
 let reflex;
 let frameMeter;
 let availableThemes = ["morning", "afternoon", "night"];
@@ -391,7 +398,14 @@ function render() {
   const sceneDuration = liveMode || example ? displayed.transitionMs : 240;
   stage.style.transitionDuration = `${sceneDuration}ms`;
   stage.style.setProperty("--scene-transition", `${sceneDuration}ms`);
-  sceneView?.update(pose.scene, sceneDuration);
+  // 用户端可以手动锁定场景；否则跟着对话走：练习场景优先，思考时退到安静，
+  // 其余时间回到服务端给的场景。答辩端仍完全跟随会话。
+  const sceneId = liveMode
+    ? sceneOverride ?? (pose.scene === "practice" ? "practice"
+      : ["preparing", "waiting"].includes(pose.state) ? "quiet" : pose.scene)
+    : pose.scene;
+  stage.dataset.scene = sceneId;
+  sceneView?.update(sceneId, sceneDuration);
   const statusText = liveMode
     ? audienceStatus(pose)
     : [labels.state[pose.state], labels.expression[pose.expression], labels.scene[pose.scene]].join(" · ");
@@ -430,6 +444,7 @@ function setupLivePanel() {
   panelToggle.hidden = false;
   anchors.checked = reference.checked = false;
   visionPanel = createVisionPanel({ onAffect: setStageAffect });
+  techPanel = createTechPanel();
   livePanel = createLivePanel({
     labels,
     submit(value) {
@@ -462,13 +477,21 @@ export function mount(bootstrap, send, adapters = {}) {
   setupLivePanel();
   if (teacherToggle.checked) startFrameMeter();
   livePanel.setup(bootstrap, ambientEnabled);
+  techPanel?.setup(bootstrap);
   visionPanel.resetHistory();
   visionPanel.show(Boolean(bootstrap.features.vision && navigator.mediaDevices));
   liveView = { ...createReplay(), scene: bootstrap.scene_id, mouth: "closed" };
   liveSession = mountSession(bootstrap, send, {
     createPlayer: adapters.createPlayer,
     onView(next, change) {
+      userClient?.view?.(next, change);
       liveView = next;
+      // 字幕每 100–200 ms 变一次，只更新字幕节点，不重跑整页渲染。
+      if (change === "caption") {
+        const text = next.caption || "等待字幕";
+        if (caption.textContent !== text) caption.textContent = text;
+        return;
+      }
       if (change === "mouth") {
         drawAvatar(avatarPose(next));
         return;
@@ -480,6 +503,7 @@ export function mount(bootstrap, send, adapters = {}) {
     },
     onEvent(event, result) {
       livePanel.timeline.event("收", event, result);
+      techPanel?.event(event, result);
       if (result === "handle" && event.type === "reply.text") livePanel.reply(event.text);
       adapters.onEvent?.(event, result);
     },
@@ -496,6 +520,7 @@ export function mount(bootstrap, send, adapters = {}) {
       applyReflex(reflex.observe(entry, receivedAt), now(), receivedAt);
     }
     livePanel.timeline.observation(entry);
+    techPanel?.observation(entry);
   }
   const startVision = adapters.startVision ?? (async (video, observe, isCurrent, reportState) => {
     const [runtime, clock] = await Promise.all([
@@ -548,8 +573,10 @@ export function mount(bootstrap, send, adapters = {}) {
     startVision,
     nowMs: () => now(),
     onCameraState(state, message) {
-      livePanel.timeline.camera(state, message || (state === "on" ? "摄像头已开启"
-        : state === "starting" ? "正在打开摄像头" : "摄像头已关闭"));
+      const note = message || (state === "on" ? "摄像头已开启"
+        : state === "starting" ? "正在打开摄像头" : "摄像头已关闭");
+      livePanel.timeline.camera(state, note);
+      techPanel?.camera(state, note);
       if (state === "off" || state === "error") {
         reflex.reset();
         clearTimeout(reflexTimer);
@@ -629,8 +656,17 @@ async function initialize() {
     readJson(sceneUrl),
     readJson(characterUrl),
   ]);
-  if (liveMode) setupLivePanel();
+  // 先拿到素材清单，再创建用户端：恢复场景/氛围会触发渲染，manifest 不能还是空的。
   manifest = assets;
+  userClient = createUserClient();
+  if (!userClient) {
+    const link = document.querySelector("#interface-switch");
+    if (link) {
+      link.href = "/user";
+      link.textContent = "用户版";
+    }
+  }
+  if (liveMode) setupLivePanel();
   document.querySelector("#character-name").textContent = character.name;
   characterDescription.textContent = character.personality;
   characterOpening.textContent = character.opening;
@@ -750,6 +786,7 @@ async function initialize() {
         return mount(data, send, {
           startCapture,
           onEvent(event, result) {
+            userClient?.observe(event, result);
             if (result === "handle" && event.type.startsWith("memory.")) {
               memoryView?.then((view) => view?.apply(event));
             }
@@ -764,6 +801,12 @@ async function initialize() {
     window.addEventListener("pagehide", dispose, { once: true });
   }
 }
+
+// 用户端“情境”面板只改呈现，不碰会话协议。
+window.addEventListener("psyche-scene", (event) => {
+  sceneOverride = event.detail?.scene ?? null;
+  if (liveMode) render();
+});
 
 try {
   await initialize();

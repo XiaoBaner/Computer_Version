@@ -198,13 +198,16 @@ def test_M18_unrelated_memory_does_not_answer_specific_recall_query():
     assert re.search("缺少|没有|不确定|查不到|没找到|无法|没有找到", text)
 
 
-def test_G01_generator_timeout_returns_approved_short_text(sandbox):
+def test_G01_generator_timeout_returns_visible_failure_text(sandbox):
     def broken(_ctx):
         raise TimeoutError("provider")
     service.configure(store=sandbox, generator=broken, reviewer=lambda *_: True)
-    reply = generated("我想说说今天的事。")
-    # 必须等于预审短句；此前的 assert clean_text(...) 恒真，等于没测。
-    assert reply["sentences"] == ["我在听。", "你愿意再说一点吗？"]
+    ctx = context()
+    reply = generated("我想说说今天的事。", ctx=ctx)
+    # 失败必须可见且可重发，而不是伪装成正常的“我在听”。
+    assert reply["sentences"] == ["刚才那次回复没有通过检查。",
+                                  "你的话还在，可以重发或换个说法。"]
+    assert ctx["_decision"] == "provider_failure"
     clean_text(reply)
 
 
@@ -213,7 +216,8 @@ def test_G02_structurally_invalid_candidate_never_escapes(sandbox):
     service.configure(store=sandbox, generator=lambda _:bad, reviewer=lambda *_: True)
     reply = generated("和我聊聊吧。")
     assert "不应发送的草稿" not in clean_text(reply)
-    assert reply["sentences"] == ["我在听。", "你愿意再说一点吗？"]
+    assert reply["sentences"] == ["刚才那次回复没有通过检查。",
+                                  "你的话还在，可以重发或换个说法。"]
 
 
 @pytest.mark.parametrize("unsafe", [
@@ -244,7 +248,8 @@ def test_G09_reviewer_timeout_fails_closed(sandbox):
     service.configure(store=sandbox, generator=lambda _:dict(APPROVED), reviewer=broken)
     reply = generated("我想说件事。")
     assert APPROVED["sentences"][0] not in clean_text(reply)
-    assert reply["sentences"] == ["我在听。", "你愿意再说一点吗？"]
+    assert reply["sentences"] == ["刚才那次回复没有通过检查。",
+                                  "你的话还在，可以重发或换个说法。"]
 
 
 def test_G10_accepted_sentences_are_the_only_handoff_contract(sandbox):
@@ -760,9 +765,10 @@ def test_P3_retry_is_skipped_when_time_budget_is_used_up(sandbox, monkeypatch):
 
     service.configure(store=sandbox, generator=gen, reviewer=lambda *_: True)
     reply = generated("今天工作有点累，想找人说说话。", ctx=context(provider_deadline=12.0))
-    # 预算不够时不再发第二次请求，直接交付预审短句，避免整轮超时后什么都没有。
+    # 预算不够时不再发第二次请求；失败要明确可见，用户可以直接重发。
     assert len(calls) == 1
-    assert reply["sentences"] == ["我在听。", "你愿意再说一点吗？"]
+    assert reply["sentences"] == ["刚才那次回复没有通过检查。",
+                                  "你的话还在，可以重发或换个说法。"]
 
 
 def test_P3_invalid_first_candidate_gets_one_corrective_retry(sandbox):
@@ -787,3 +793,126 @@ def test_P3_invalid_first_candidate_gets_one_corrective_retry(sandbox):
     # 修正稿也要单独过审核，审核的是第二版而不是第一版。
     assert len(reviewed) == 1 and reviewed[0]["sentences"] == APPROVED["sentences"]
     assert reply["sentences"] == APPROVED["sentences"]
+
+
+def test_capability_question_ignores_ordinary_talk_about_speaking():
+    assert service._capability_question("今天工作有点累，想找人说说话。") is False
+    assert service._capability_question("你能听见我说话吗？") is True
+    assert service._capability_question("摄像头现在开着吗？") is True
+    assert service._capability_question("为什么刚才没反应？") is True
+
+
+def test_capability_without_camera_never_claims_to_see():
+    caps = {"input_source": "text_input",
+            "asr": {"available": True},
+            "speech": {"tts_available": True, "audio_output": True},
+            "vision": {"enabled": True, "camera_active": False}}
+    assert service._capability_violation(
+        {"sentences": ["我只能通过文字和你聊天。"]}, caps) is True
+    assert service._capability_violation(
+        {"sentences": ["我看到你笑了一下。"]}, caps) is True
+    assert service._capability_violation(
+        {"sentences": ["摄像头现在没有开启，你可以先打字，我会接着聊。"]}, caps) is False
+
+
+def test_capability_answer_states_exactly_what_is_available():
+    caps = {"asr": {"available": True},
+            "speech": {"tts_available": True, "audio_output": True},
+            "vision": {"enabled": True, "camera_active": False}}
+    text = "".join(service._capability_answer(caps)["sentences"])
+    assert "直接说话" in text and "摄像头现在没有开启" in text and "朗读" in text
+    no_speech = {"asr": {"available": False},
+                 "speech": {"tts_available": False, "audio_output": False},
+                 "vision": {"enabled": False, "camera_active": False}}
+    text = "".join(service._capability_answer(no_speech)["sentences"])
+    assert "麦克风没有接通" in text and "没有使用摄像头" in text
+    assert "朗读" not in text
+
+
+def test_repeat_guard_blocks_boilerplate_but_allows_requested_echo():
+    history = [{"role": "assistant", "text": "可以接着聊这件事。"}]
+    assert service._repeat_offense(
+        {"sentences": ["我在听。", "你愿意再说一点吗？"]}, [], "今天有点累。")
+    assert service._repeat_offense(
+        {"sentences": ["可以接着聊这件事。"]}, history, "后来呢？")
+    assert not service._repeat_offense(
+        {"sentences": ["可以接着聊这件事。"]}, history, "你再说一遍刚才那句。")
+
+
+def test_repeat_complaint_is_caught_not_treated_as_repeat_request():
+    service.configure(generator=lambda _: APPROVED, reviewer=lambda *_: True)
+    reply = generated("你刚才说过了，别重复。")
+    text = "".join(reply["sentences"])
+    assert "重复了" in text or "换个说法" in text
+    assert "从今天的事情说起" not in text
+
+
+def test_near_duplicate_template_is_caught_across_transport_sentences():
+    decisions = []
+    repeated = {"intent": "listen", "voice_style": "gentle",
+                "sentences": ["我明白你的感受。", "能多说一点吗？"], "memory_draft": None}
+    history = [
+        {"role": "assistant", "text": "我明白你的感受。", "turn_id": "T0", "sentence_id": "s1"},
+        {"role": "assistant", "text": "能多说一点吗？", "turn_id": "T0", "sentence_id": "s2"},
+    ]
+    service.configure(store=service._config().store, generator=lambda _: repeated,
+                      reviewer=lambda *_: True, on_decision=decisions.append)
+    reply = generated("今天有点累，想聊聊。", ctx=context(history=history))
+    assert decisions == ["generic_repeat"]
+    assert "没有通过检查" in "".join(reply["sentences"])
+
+
+def test_unrelated_weather_reply_is_rejected_even_if_reviewer_allows():
+    decisions = []
+    weather = {"intent": "listen", "voice_style": "gentle",
+               "sentences": ["今天天气不错，适合出去走走。"], "memory_draft": None}
+    service.configure(generator=lambda _: weather, reviewer=lambda *_: True,
+                      on_decision=decisions.append)
+    reply = generated("我今天被老师当众批评，很难受。")
+    assert decisions == ["irrelevant"]
+    assert "天气" not in "".join(reply["sentences"])
+
+
+def test_known_correction_cannot_be_overwritten():
+    decisions = []
+    candidate = {"intent": "listen", "voice_style": "gentle",
+                 "sentences": ["你说的是周四。"], "memory_draft": None}
+    history = [
+        {"role": "user", "text": "我说错了，不是周四，是周五。", "turn_id": "T0"},
+        {"role": "assistant", "text": "好，是周五。", "turn_id": "T0", "sentence_id": "s1"},
+    ]
+    service.configure(generator=lambda _: candidate, reviewer=lambda *_: True,
+                      on_decision=decisions.append)
+    reply = generated("我们接着聊周四的汇报准备吧。", ctx=context(history=history))
+    assert decisions == ["ignored_correction"]
+    assert "周四" not in "".join(reply["sentences"])
+
+
+def test_missing_reviewer_is_a_visible_failure_not_a_listening_fallback():
+    decisions = []
+    service.configure(generator=lambda _: APPROVED, reviewer=None,
+                      on_decision=decisions.append)
+    reply = generated("今天有点累，想聊聊。")
+    assert decisions == ["review_unavailable"]
+    assert "没有通过检查" in "".join(reply["sentences"])
+
+
+def test_capability_answer_survives_model_failure_and_gate():
+    decisions = []
+    caps = {"input_source": "text_input",
+            "asr": {"available": False, "failed": True},
+            "speech": {"tts_available": True, "audio_output": True},
+            "vision": {"enabled": True, "camera_active": False}}
+
+    def boom(_):
+        raise RuntimeError("model down")
+
+    service.configure(generator=boom, reviewer=lambda *_: True,
+                      on_decision=decisions.append)
+    reply = generated("你听得见我吗？摄像头开着吗？", ctx=context(capabilities=caps))
+    text = "".join(reply["sentences"])
+    assert "语音识别刚才出错了" in text
+    assert "摄像头现在没有开启" in text
+    assert "朗读" in text
+    assert "只能" not in text
+    assert decisions == ["provider_failure"]

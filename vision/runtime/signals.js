@@ -58,6 +58,8 @@ export const DEFAULT_THRESHOLDS = {
   minFaceRatio: 0.02,
   /** 亮度 0-255 的下限 */
   minBrightness: 38,
+  /** 亮度上限：过曝会把动作值压扁，逐帧质量门也要判，不能只在校准期判 */
+  maxBrightness: 210,
   /** 判定"画面不可用"前允许的无人脸时长（毫秒） */
   faceGraceMs: 1200,
   /** 同类事件的最小间隔（冷却），避免一帧一条刷屏 */
@@ -141,6 +143,9 @@ export function browActivity(map) {
 function pick(landmarks, index) {
   const point = landmarks?.[index];
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  // MediaPipe 在缺少虹膜等关键点时会填 (-1, -1) 占位。它不是脸坐标：
+  // 不丢掉的话 eyeGaze 会算出 (-1, -1)，让 gaze_aversion 每 4 秒假触发一次。
+  if (point.x === -1 && point.y === -1) return null;
   return point;
 }
 
@@ -180,7 +185,8 @@ const dist = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y) : NaN);
  * 头部姿态的几何代理（不用矩阵求逆，便于在日志里解释）：
  *   yaw   = 鼻尖相对两眼中点的横向偏移 / 双眼间距
  *   pitch = 鼻尖到"眼线"与"下巴"的距离比例
- * 返回弧度近似值；缺关键点时返回 null。
+ * 注意量纲：yaw/pitch 是归一化代理量（yaw 再 ×100 成「% 脸宽」），不是弧度；
+ * roll 才是角度（度）。缺关键点时返回 null。
  */
 export function headPose(landmarks) {
   const nose = pick(landmarks, LM.noseTip);
@@ -272,6 +278,7 @@ export function assessQuality({ landmarks, brightness = null, thresholds = DEFAU
 
   if (box.area < thresholds.minFaceRatio) reasons.push("face_too_small");
   if (typeof brightness === "number" && brightness < thresholds.minBrightness) reasons.push("too_dark");
+  if (typeof brightness === "number" && brightness > thresholds.maxBrightness) reasons.push("too_bright");
 
   const pose = headPose(landmarks);
   if (pose && Math.abs(pose.yaw - yawOffset) > (thresholds.turnedYaw ?? thresholds.yawOn)) reasons.push("turned_away");

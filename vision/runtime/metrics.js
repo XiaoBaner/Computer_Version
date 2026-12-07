@@ -6,12 +6,19 @@
  *   - summarizeStates(states)：从页面**已经产出的过程量**直接汇总（演示页用，零重复计算）
  *
  * 指标口径见《一周技术路线与验收方案》§3.5：
- *   事件起止延迟 P95 ≤300 ms、翻转 ≤1 次/2s、静息 1.5 s 内归零、关摄像头后不再输出。
+ *   事件起止延迟 P95 ≤300 ms、翻转 ≤1 次/2s、事件状态复位、关摄像头后不再输出。
+ *
+ * 「事件状态复位」取代原来的「静息后强度归零」：录像最后 1.5 s 必须是静息段，
+ * 该段内不得有新事件、也不得有事件保持活跃（end 之后状态机回到空闲）。
+ * 只看释放延迟会构造性通过——end 本来就在信号落到 off 的那一帧发出，永远只有 1–2 个采样；
+ * 释放延迟仍会算出来，但只作诊断。强度归零同样只作诊断：真机静息噪声底约 0.02–0.09，
+ * 绝对阈值 0.01 在自然光下不可达。
  */
 
 import { createEmotionTracker } from "./emotion.js";
 import { createCalibration } from "./calibrate.js";
 import { createPipeline } from "./pipeline.js";
+import { DEFAULT_EVENT_THRESHOLDS, eventSignal } from "./emotion/events.js";
 
 function percentile(values, p) {
   if (!values.length) return null;
@@ -58,6 +65,12 @@ function toBlendshapes(frame) {
   const values = frame.values ?? frame.map;
   if (!values || typeof values !== "object") return null;
   return [{ categories: Object.entries(values).map(([categoryName, score]) => ({ categoryName, score })) }];
+}
+
+/** 回放旧录像时把 MediaPipe 缺虹膜的 (-1,-1) 占位转成 null，避免污染校准与事件。 */
+function usableGaze(gaze) {
+  if (!gaze || gaze.gazeX === -1 || gaze.gazeY === -1 || !Number.isFinite(gaze.gazeX)) return null;
+  return gaze;
 }
 
 /** 从"帧序列"跑一遍流水线，得到指标（回放台用）。 */
@@ -119,6 +132,7 @@ export function computeMetrics(frames, options = {}) {
       });
     }
 
+    const gaze = usableGaze(frame.gaze);
     if (calibration && !calibration.done()) {
       calibration.add({
         t_ms: frame.t_ms,
@@ -128,7 +142,7 @@ export function computeMetrics(frames, options = {}) {
         brightness: frame.brightness ?? 130,
         yaw: frame.head?.yaw ?? 0,
         centerX: frame.centerX ?? 0.5,
-        gazeX: frame.gaze?.gazeX ?? null,
+        gazeX: gaze?.gazeX ?? null,
         values: frame.values ?? null,
       });
       if (calibration.done()) {
@@ -140,7 +154,7 @@ export function computeMetrics(frames, options = {}) {
     }
 
     const state = tracker.update(blendshapes, frame.t_ms, quality, {
-      gaze: frame.gaze ?? null,
+      gaze,
       head: frame.head ?? null,
     });
     if (stoppedAt !== null && state) afterStop += 1;
@@ -181,7 +195,7 @@ export function computeMetrics(frames, options = {}) {
 /**
  * 从"已产出的过程量"汇总指标（演示页用）。
  * @param {object[]} states tracker 输出的状态序列（可带 quality）
- * @param {{durationMs?:number, restThreshold?:number}} [options]
+ * @param {{durationMs?:number, restThreshold?:number, resetWindowMs?:number}} [options]
  */
 export function summarizeStates(states, options = {}) {
   const events = [];
@@ -198,13 +212,19 @@ export function summarizeStates(states, options = {}) {
   const firstT = states.length ? states[0].t_ms : null;
   const lastT = states.length ? states[states.length - 1].t_ms : null;
   const durationMs = options.durationMs ?? (firstT === null ? 0 : lastT - firstT);
-  const latency = events.filter((item) => item.state === "start").map((item) => item.latency_ms);
+  // 延迟只统计表情事件：它们的 start_ms 是真实的首次超阈帧。
+  // 手势是 1.5 s 滑动窗口判出来的，start_ms 会回填到窗口里的极值，
+  // 用它算"检测延迟"会凭空虚高到 1.5 s，没有可比性。
+  const latency = events
+    .filter((item) => item.state === "start" && DEFAULT_EVENT_THRESHOLDS[item.kind])
+    .map((item) => item.latency_ms);
 
   let flips = 0;
   for (let i = 1; i < labelsSeen.length; i += 1) {
     if (labelsSeen[i].label !== labelsSeen[i - 1].label) flips += 1;
   }
 
+  // —— 诊断：静息后强度归零（保留原口径，但不再作为验收项）——
   const restThreshold = options.restThreshold ?? 0.05;
   let zeroAfterMs = null;
   for (let i = intensities.length - 1; i >= 0; i -= 1) {
@@ -214,6 +234,69 @@ export function summarizeStates(states, options = {}) {
       break;
     }
   }
+
+  // —— 验收：事件状态复位 ——
+  // 对每一个 end：回看该事件仍在 on 阈值以上的最后一帧，释放延迟 = end_ms − 那一帧。
+  // 只看表情事件（EVENT_KINDS）；手势的 end 由窗口回落触发，不适用这个口径。
+  // truncated（到 4 s 上限被强制收尾）不算样本：它没有证明"释放"，只是被截断。
+  const resetWindowMs = options.resetWindowMs ?? 1500;
+  const resetSamples = [];
+  const openKinds = new Set();
+  for (let index = 0; index < states.length; index += 1) {
+    const state = states[index];
+    for (const event of state.events ?? []) {
+      if (event.state === "start") {
+        openKinds.add(event.kind);
+        continue;
+      }
+      if (event.state !== "end") continue;
+      // truncated 是 4 s 上限强制收尾，不等于信号释放：不把事件记为已复位
+      if (event.truncated) continue;
+      openKinds.delete(event.kind);
+      const limit = DEFAULT_EVENT_THRESHOLDS[event.kind];
+      if (!limit) continue;
+      const endMs = event.end_ms ?? state.t_ms;
+      const fromMs = event.start_ms ?? endMs;
+      let lastOnMs = null;
+      for (let j = index; j >= 0; j -= 1) {
+        const sample = states[j];
+        if (sample.t_ms < fromMs) break;
+        if (!sample.values) continue;
+        if (eventSignal(event.kind, { map: sample.values, gaze: sample.gaze, head: sample.head }) >= limit.on) {
+          lastOnMs = sample.t_ms;
+          break;
+        }
+      }
+      if (lastOnMs !== null) resetSamples.push(Math.max(0, endMs - lastOnMs));
+    }
+  }
+  const resetP50 = percentile(resetSamples, 0.5);
+  const resetP95 = percentile(resetSamples, 0.95);
+
+  // 复位的前提是"静息"：最后 1.5 s 必须是静息段（无新事件，强度在活动阈以下）。
+  // 只看释放延迟会构造性通过——end 本来就在信号落到 off 的那一帧发出，
+  // 永远只有 1–2 个采样。真正可失败的是：静息段里仍有事件保持活跃。
+  const tailStates = lastT === null ? [] : states.filter((state) => state.t_ms >= lastT - resetWindowMs);
+  const tailEvents = tailStates.flatMap((state) => state.events ?? []);
+  const tailStarts = tailEvents.filter((event) => event.state === "start").length;
+  const tailIntensity = tailStates
+    .map((state) => state.intensity?.overall)
+    .filter((value) => Number.isFinite(value));
+  // "静息段"只看协议：没有新事件、强度在活动阈以下。信号是否仍高于 off 另算——
+  // 那说明状态机没释放，是失败而不是"不可判"。
+  const tailRest = tailStates.length >= 2
+    && tailIntensity.length > 0
+    && tailStarts === 0
+    && Math.max(...tailIntensity) <= restThreshold;
+  const tailActiveKinds = new Set();
+  for (const state of tailStates) {
+    if (!state.values) continue;
+    for (const [kind, limit] of Object.entries(DEFAULT_EVENT_THRESHOLDS)) {
+      const value = eventSignal(kind, { map: state.values, gaze: state.gaze, head: state.head });
+      if (value >= limit.off) tailActiveKinds.add(kind);
+    }
+  }
+  const resetEvaluable = tailRest;
 
   return {
     durationMs,
@@ -237,24 +320,63 @@ export function summarizeStates(states, options = {}) {
       sequence: labelsSeen.slice(0, 12).map((item) => item.label),
     },
     intensity: {
+      /** 只作诊断：真机静息噪声底通常高于 0.01，这个值经常是 null */
       zeroAfterRestMs: zeroAfterMs,
+      diagnosticOnly: true,
       peak: intensities.reduce((max, item) => Math.max(max, item.overall), 0),
+    },
+    reset: {
+      windowMs: resetWindowMs,
+      /** 诊断：每个 end 的释放延迟（≈1 个采样，不能单独当验收） */
+      samples: resetSamples.length,
+      p50Ms: resetP50,
+      p95Ms: resetP95,
+      maxMs: resetSamples.length ? Math.max(...resetSamples) : null,
+      /** 录像结束时仍未 end 的事件：静息段里还挂着，就是复位失败 */
+      activeAtEnd: Array.from(openKinds),
+      tail: {
+        samples: tailStates.length,
+        starts: tailStarts,
+        intensityMax: tailIntensity.length ? Math.max(...tailIntensity) : null,
+        rest: tailRest,
+        /** 静息段里仍高于 off 阈值的信号：状态机没有释放 */
+        activeKinds: Array.from(tailActiveKinds),
+      },
+      evaluable: resetEvaluable,
+      /** 不可判的原因：录像没有以 1.5 s 静息收尾 */
+      reason: resetEvaluable ? null : "no_rest_tail",
     },
     pass: {
       latency: latency.length === 0 ? null : (percentile(latency, 0.95) ?? 0) <= 300,
       flips: durationMs > 0 ? (flips / durationMs) * 2000 <= 1 : null,
-      zero: zeroAfterMs === null ? null : zeroAfterMs <= 1500,
+      reset: resetEvaluable
+        ? tailActiveKinds.size === 0 && openKinds.size === 0
+          && (resetP95 === null || resetP95 <= resetWindowMs)
+        : null,
     },
   };
+}
+
+function resetText(metrics) {
+  if (!metrics.reset) return "—";
+  if (!metrics.reset.tail?.rest) return "结尾无 1.5 s 静息段";
+  const stuck = [...new Set([...(metrics.reset.activeAtEnd ?? []), ...(metrics.reset.tail?.activeKinds ?? [])])];
+  if (stuck.length) return `静息段仍有活跃：${stuck.join("/")}`;
+  return `${metrics.reset.p95Ms ?? "—"} ms（${metrics.reset.samples} 个 end）`;
 }
 
 /** 把指标渲染成可直接贴进文档/答辩的 Markdown 表。 */
 export function metricsToMarkdown(metrics, title = "视觉性能基线") {
   const cell = (value) => (value === true ? "✅" : value === false ? "❌" : "—");
+  const stuckKinds = [...new Set([
+    ...(metrics.reset?.activeAtEnd ?? []),
+    ...(metrics.reset?.tail?.activeKinds ?? []),
+  ])];
   const rows = [
     ["事件起止延迟 P95", "≤300 ms", `${metrics.events.latencyP95Ms ?? "—"} ms（P50 ${metrics.events.latencyP50Ms ?? "—"} ms）`, cell(metrics.pass.latency)],
     ["标签翻转率", "≤1 次/2 s", `${metrics.labels.flipsPer2s}`, cell(metrics.pass.flips)],
-    ["静息后强度归零", "≤1500 ms", `${metrics.intensity.zeroAfterRestMs ?? "—"} ms`, cell(metrics.pass.zero)],
+    ["事件状态复位", "结尾 1.5 s 静息段内无活跃事件", resetText(metrics), cell(metrics.pass.reset)],
+    ["强度归零（仅诊断）", "—", `${metrics.intensity.zeroAfterRestMs ?? "—"} ms`, "—"],
     ["stop 之后的输出", "0 条", `${metrics.afterStopOutputs ?? 0} 条`, cell(metrics.pass.stop)],
   ];
   const lines = [
@@ -267,8 +389,11 @@ export function metricsToMarkdown(metrics, title = "视觉性能基线") {
     `- 时长：${(metrics.durationMs / 1000).toFixed(1)} s · 过程量 ${metrics.outputStates ?? "—"} 条 · 事件 ${metrics.events.total} 条`,
     `- 事件分布：${Object.entries(metrics.events.byKind).map(([key, count]) => `${key}×${count}`).join("、") || "无"}`,
     `- 标签变化：${metrics.labels.flips} 次（序列 ${metrics.labels.sequence.join(" → ") || "无"}）`,
+    `- 事件状态复位：${metrics.reset?.tail?.rest ? "结尾静息 ✓" : "结尾无 1.5 s 静息段，不可判"}；`
+    + `释放延迟 P50 ${metrics.reset?.p50Ms ?? "—"} ms（${metrics.reset?.samples ?? 0} 个 end，仅诊断）；`
+    + `静息段仍活跃 ${stuckKinds.length ? stuckKinds.join("/") : "无"}`,
     "",
-    "> 隐私：本报告只含**聚合指标**（延迟/翻转/归零/条数）与标签序列，"
+    "> 隐私：本报告只含**聚合指标**（延迟/翻转/复位/条数）与标签序列，"
     + "不含 52 维原值、画面、会话 id 或时间戳；数据仅在本机生成与保存。",
   ];
   return lines.join("\n");

@@ -4,7 +4,7 @@
  *   node vision/tools/make_long_recording.mjs --minutes 10 --out vision/recordings/synthetic-10min.jsonl
  *
  * 注意：**这是合成数据**，用于验证工具链与阈值在长时段下的行为（事件频率、翻转率、
- * 静息归零、停止后输出），不代表真人指标。真实素材请用 demo.html 录制。
+ * 事件状态复位、停止后输出），不代表真人指标。真实素材请用 demo.html 录制。
  *
  * 片段类型：静息 / 说话 / 微笑 / 抬眉 / 眨眼 / 视线偏离 / 转头 / 点头 / 摇头，
  * 外加逐帧小抖动；用固定种子保证可复现。
@@ -154,6 +154,10 @@ export function buildRecording(minutes, seed = 20261204) {
   const random = createRandom(seed);
   const step = 83; // 12 Hz
   const totalMs = Math.round(minutes * 60 * 1000);
+  // 验收要求"静息后复位"，所以生成器必须留出结尾静息段；
+  // 否则最后一条采样落在动作上，复位指标无法判定（真机录像也常犯这个错）。
+  const restTailMs = 2000;
+  const activeMs = Math.max(0, totalMs - restTailMs);
   const frames = [];
   let t = 0;
   let index = 0;
@@ -161,23 +165,26 @@ export function buildRecording(minutes, seed = 20261204) {
   // 前 1.6 s 静息：留给校准窗口
   for (; t < 1600; t += step) frames.push(makeFrame(t, {}, {}, random));
 
-  while (t < totalMs) {
+  while (t < activeMs) {
     const segment = SEGMENTS[index % SEGMENTS.length];
     index += 1;
     const [min, max] = segment.durationMs;
     const duration = Math.round(min + random() * (max - min));
     const start = t;
-    for (; t < start + duration && t < totalMs; t += step) {
+    for (; t < start + duration && t < activeMs; t += step) {
       const offset = t - start;
       const { patch, extras } = segment.frame(offset, duration);
       frames.push(makeFrame(t, patch, extras, random));
     }
     // 片段之间插入 1–2.5 s 静息，模拟自然停顿
     const rest = Math.round(1000 + random() * 1500);
-    for (let r = 0; r < rest && t < totalMs; r += step, t += step) {
+    for (let r = 0; r < rest && t < activeMs; r += step, t += step) {
       frames.push(makeFrame(t, {}, {}, random));
     }
   }
+
+  // 结尾 2 s 静息：让"事件状态复位"可判定
+  for (; t < totalMs; t += step) frames.push(makeFrame(t, {}, {}, random));
 
   frames.push({ type: "stop" });
   return frames;

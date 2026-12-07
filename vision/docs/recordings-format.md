@@ -39,7 +39,7 @@ node vision/tools/replay_metrics.mjs --input vision/recordings/<file>.jsonl
 | --- | --- | --- |
 | `latency` | 事件起止延迟 P95 | ≤300 ms |
 | `flips` | 标签翻转率 | ≤1 次 / 2 s |
-| `zero` | 静息后强度归零 | ≤1500 ms |
+| `reset` | 结尾 1.5 s 静息段内无活跃事件（释放延迟/强度归零仅诊断） | 通过；无静息收尾则不可判 |
 | `stop` | 关摄像头后的输出条数 | 0 |
 
 后续真实录像（10 分钟）放进来即可复算，不需要改代码。

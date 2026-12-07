@@ -21,8 +21,13 @@ export const DEFAULT_CALIBRATION = {
   minFaceRatio: 0.02,
   minBrightness: 38,
   maxBrightness: 210,
-  /** 偏航超过它算侧脸（弧度） */
-  turnedYaw: 0.35,
+  /**
+   * 偏航超过它算侧脸。单位与 signals.js 的 headPose 一致：
+   * 鼻尖相对脸框中心的横向位移 ×100（0.02 ≈ 2% 画幅宽），不是弧度。
+   * 曾用 0.35 并注释成弧度，而实际输入是「% 脸宽」（正脸约 2–5），
+   * 导致真机校准几乎必判 turned_away；现在与 signals.js 的 turnedYaw 对齐。
+   */
+  turnedYaw: 8,
 };
 
 export function createCalibration(options = {}) {

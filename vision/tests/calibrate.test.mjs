@@ -53,9 +53,22 @@ test("太暗 → low；脸太小或侧过去 → unavailable", () => {
   assert.equal(far.verdict, "unavailable");
   assert.equal(far.guidance.distance, "far");
 
-  const turned = summarize([sample({ yaw: 0.6 })]);
+  const turned = summarize([sample({ yaw: 12 })]);
   assert.equal(turned.verdict, "unavailable");
   assert.equal(turned.guidance.headPose, "turned");
+});
+
+test("偏航按「% 脸宽」判定：轻微偏头不误判，明显侧脸才 unavailable", () => {
+  // 真机正脸常见 2–5，轻微偏头 4 不应触发 turned_away；
+  // 回归锁：旧默认 0.35（误当弧度）会把 4 也判成侧脸。
+  const mild = summarize([sample({ yaw: 4 })]);
+  assert.equal(mild.verdict, "good");
+  assert.equal(mild.guidance.headPose, "front");
+  assert.ok(!mild.reasons.includes("turned_away"));
+
+  const turned = summarize([sample({ yaw: 12 })]);
+  assert.equal(turned.verdict, "unavailable");
+  assert.ok(turned.reasons.includes("turned_away"));
 });
 
 test("人在画面偏左 → 建议角色视线朝右（对侧）", () => {

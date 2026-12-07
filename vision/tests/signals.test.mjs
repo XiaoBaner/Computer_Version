@@ -79,6 +79,15 @@ test("assessQuality：无点=unavailable，脸太小/太暗/侧过去=low，正�
   assert.ok(side.reasons.includes("turned_away"));
 });
 
+test("assessQuality：过曝逐帧也判 low，不只在校准期判", () => {
+  const bright = assessQuality({ landmarks: centeredFace(), brightness: 240 });
+  assert.equal(bright.quality, "low");
+  assert.ok(bright.reasons.includes("too_bright"));
+  // 边界内仍算 good
+  const atLimit = assessQuality({ landmarks: centeredFace(), brightness: 210 });
+  assert.equal(atLimit.quality, "good");
+});
+
 test("tracker：持续张嘴只按冷却间隔发事件，而不是每帧一条", () => {
   const tracker = createSignalTracker();
   const talking = { landmarks: centeredFace(), blendshapes: blend([["jawOpen", 0.6]]), brightness: 120 };

@@ -22,7 +22,7 @@ test("长录像回放：行为事件（嘴部/转头）会被计入，且四项�
   const metrics = computeMetrics(frames, { calibrateMs: 1600 });
   assert.ok(metrics.events.byKind["mouth_motion:start"] >= 1, JSON.stringify(metrics.events.byKind));
   assert.ok(metrics.events.total >= 3, `事件总数 ${metrics.events.total}`);
-  for (const key of ["latency", "flips", "zero", "stop"]) {
+  for (const key of ["latency", "flips", "reset", "stop"]) {
     assert.ok(metrics.pass[key] !== undefined, `缺少判定 ${key}`);
   }
   assert.equal(metrics.afterStopOutputs, 0);

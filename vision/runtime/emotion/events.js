@@ -36,7 +36,13 @@ export const DEFAULT_EVENT_THRESHOLDS = {
 /** 单个事件最长持续多久（防止一路开着不关，把 active 表涨满）。 */
 const MAX_ACTIVE_MS = 4000;
 
-function valueOf(kind, { map, gaze, head }) {
+/**
+ * 某一类事件的当前强度。导出给指标统计复用，保证"检测"与"统计释放延迟"用同一口径。
+ *
+ * gaze 的 (-1, -1) 是 MediaPipe 缺虹膜时的占位，不是"看到极偏"：
+ * 必须按 0 处理，否则 gaze_aversion 会一直开着，每 4 秒被 MAX_ACTIVE_MS 截断成一条假事件。
+ */
+export function eventSignal(kind, { map, gaze, head } = {}) {
   const m = map ?? {};
   switch (kind) {
     case "brow_flash":
@@ -46,7 +52,8 @@ function valueOf(kind, { map, gaze, head }) {
     case "lip_press":
       return ((m.mouthPressLeft ?? 0) + (m.mouthPressRight ?? 0)) / 2;
     case "gaze_aversion":
-      return gaze && Number.isFinite(gaze.gazeX) ? Math.abs(gaze.gazeX) : 0;
+      if (!gaze || gazeInvalid(gaze)) return 0;
+      return Math.abs(gaze.gazeX);
     case "nod":
       return head && Number.isFinite(head.pitch) ? Math.abs(head.pitch) : 0;
     case "head_turn":
@@ -56,6 +63,11 @@ function valueOf(kind, { map, gaze, head }) {
     default:
       return 0;
   }
+}
+
+/** gaze 是否来自缺虹膜占位（任一维为 -1 都不可用）。 */
+function gazeInvalid(gaze) {
+  return gaze.gazeX === -1 || gaze.gazeY === -1 || !Number.isFinite(gaze.gazeX);
 }
 
 /**
@@ -75,7 +87,7 @@ export function createEventDetector({ thresholds = {} } = {}) {
     for (const kind of EVENT_KINDS) {
       const limit = limits[kind];
       if (!limit) continue;
-      const value = round3(valueOf(kind, { map, gaze, head }));
+      const value = round3(eventSignal(kind, { map, gaze, head }));
       const current = active.get(kind);
 
       if (!current) {

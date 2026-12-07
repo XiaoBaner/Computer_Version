@@ -29,11 +29,25 @@ test("回放台：识别微笑事件并给出起止延迟", () => {
   assert.ok(metrics.baselineFrames >= 3, `基线帧数 ${metrics.baselineFrames}`);
 });
 
-test("回放台：静息后强度归零，且标签翻转受控", () => {
+test("回放台：事件状态复位，且标签翻转受控", () => {
   const metrics = computeMetrics(smileRecording());
-  assert.equal(metrics.pass.zero, true);
+  assert.equal(metrics.pass.reset, true);
+  assert.equal(metrics.reset.tail.rest, true);
+  assert.ok(metrics.reset.samples >= 1, `样本 ${metrics.reset.samples}`);
+  assert.ok(metrics.reset.p95Ms <= 1500, `P95=${metrics.reset.p95Ms}`);
+  assert.deepEqual(metrics.reset.activeAtEnd, []);
+  // 强度归零只作诊断，不参与判定
+  assert.equal(metrics.intensity.diagnosticOnly, true);
   assert.ok(metrics.pass.flips, "翻转率应可判定");
   assert.ok(metrics.labels.flipsPer2s <= 1, `翻转率 ${metrics.labels.flipsPer2s}`);
+});
+
+test("回放台：gaze 为 -1 占位时不产生 gaze_aversion 假事件", () => {
+  const frames = [];
+  for (let t = 0; t <= 5000; t += 80) frames.push(frame(t, {}, { gaze: { gazeX: -1, gazeY: -1 } }));
+  const metrics = computeMetrics(frames);
+  assert.equal(metrics.events.byKind["gaze_aversion:start"] ?? 0, 0);
+  assert.equal(metrics.events.byKind["gaze_aversion:end"] ?? 0, 0);
 });
 
 test("回放台：stop 之后如果还有帧，会被计为违规", () => {
@@ -58,18 +72,81 @@ test("summarizeStates：页面记录的过程量也能直接出报告", () => {
   const states = [];
   for (let t = 0; t <= 4000; t += 80) {
     const smiling = t >= 1600 && t < 2400;
+    const events = [];
+    if (t === 1600) events.push({ kind: "smile_onset", state: "start", start_ms: 1600, peak_value: 0.85, end_ms: null });
+    if (t === 2400) events.push({ kind: "smile_onset", state: "end", start_ms: 1600, end_ms: 2400, duration_ms: 800 });
     states.push({
       t_ms: t,
       labels: smiling ? [{ label_id: "happiness", score: 0.8 }] : [],
-      events: t === 1600 ? [{ kind: "smile_onset", state: "start", start_ms: 1500, peak_value: 0.85, end_ms: null }] : [],
+      values: { ...REST, ...(smiling ? { mouthSmileLeft: 0.85, mouthSmileRight: 0.85 } : {}) },
+      events,
       intensity: { overall: smiling ? 0.4 : 0, perRegion: {} },
     });
   }
   const metrics = summarizeStates(states);
   assert.equal(metrics.events.byKind["smile_onset:start"], 1);
+  assert.equal(metrics.events.byKind["smile_onset:end"], 1);
   assert.equal(metrics.pass.latency, true, "P95=" + metrics.events.latencyP95Ms);
-  assert.ok(metrics.pass.zero, "静息应归零");
+  assert.equal(metrics.pass.reset, true, `P95=${metrics.reset.p95Ms}, samples=${metrics.reset.samples}`);
   const md = metricsToMarkdown(metrics, "测试报告");
   assert.match(md, /测试报告/);
   assert.match(md, /事件起止延迟 P95/);
+  assert.match(md, /事件状态复位/);
+  assert.match(md, /强度归零（仅诊断）/);
+});
+
+test("事件状态复位：结尾没有静息段时不可判，不会假通过", () => {
+  const states = [];
+  for (let t = 0; t <= 4000; t += 80) {
+    states.push({
+      t_ms: t,
+      labels: [],
+      values: { ...REST, mouthSmileLeft: 0.85, mouthSmileRight: 0.85 },
+      events: [],
+      intensity: { overall: 0.4, perRegion: {} },
+    });
+  }
+  const metrics = summarizeStates(states);
+  assert.equal(metrics.pass.reset, null);
+  assert.equal(metrics.reset.tail.rest, false);
+  assert.equal(metrics.reset.reason, "no_rest_tail");
+  assert.match(metricsToMarkdown(metrics), /结尾无 1\.5 s 静息段/);
+});
+
+test("事件状态复位：静息段里还挂着事件时判失败", () => {
+  const states = [];
+  for (let t = 0; t <= 4000; t += 80) {
+    const events = t === 800
+      ? [{ kind: "smile_onset", state: "start", start_ms: 800, peak_value: 0.85, end_ms: null }]
+      : [];
+    states.push({
+      t_ms: t,
+      labels: [],
+      values: { ...REST },
+      events,
+      intensity: { overall: 0, perRegion: {} },
+    });
+  }
+  const metrics = summarizeStates(states);
+  assert.equal(metrics.reset.tail.rest, true);
+  assert.deepEqual(metrics.reset.activeAtEnd, ["smile_onset"]);
+  assert.equal(metrics.pass.reset, false);
+  assert.match(metricsToMarkdown(metrics), /静息段仍有活跃：smile_onset/);
+});
+
+test("事件状态复位：事件对象丢了 start，也能从原始信号发现没释放", () => {
+  const states = [];
+  for (let t = 0; t <= 4000; t += 80) {
+    states.push({
+      t_ms: t,
+      labels: [],
+      values: { ...REST, mouthSmileLeft: 0.5, mouthSmileRight: 0.5 },
+      events: [],
+      intensity: { overall: 0.03, perRegion: {} },
+    });
+  }
+  const metrics = summarizeStates(states);
+  assert.equal(metrics.reset.tail.rest, true);
+  assert.deepEqual(metrics.reset.tail.activeKinds, ["smile_onset"]);
+  assert.equal(metrics.pass.reset, false);
 });

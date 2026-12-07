@@ -60,6 +60,8 @@ const DEFAULT_THRESHOLDS = {
   minFaceRatio: 0.02,
   /** 亮度 0-255 的下限 */
   minBrightness: 38,
+  /** 亮度上限：过曝会把动作值压扁，逐帧质量门也要判，不能只在校准期判 */
+  maxBrightness: 210,
   /** 判定"画面不可用"前允许的无人脸时长（毫秒） */
   faceGraceMs: 1200,
   /** 同类事件的最小间隔（冷却），避免一帧一条刷屏 */
@@ -143,6 +145,9 @@ function browActivity(map) {
 function pick(landmarks, index) {
   const point = landmarks?.[index];
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  // MediaPipe 在缺少虹膜等关键点时会填 (-1, -1) 占位。它不是脸坐标：
+  // 不丢掉的话 eyeGaze 会算出 (-1, -1)，让 gaze_aversion 每 4 秒假触发一次。
+  if (point.x === -1 && point.y === -1) return null;
   return point;
 }
 
@@ -182,7 +187,8 @@ const dist = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y) : NaN);
  * 头部姿态的几何代理（不用矩阵求逆，便于在日志里解释）：
  *   yaw   = 鼻尖相对两眼中点的横向偏移 / 双眼间距
  *   pitch = 鼻尖到"眼线"与"下巴"的距离比例
- * 返回弧度近似值；缺关键点时返回 null。
+ * 注意量纲：yaw/pitch 是归一化代理量（yaw 再 ×100 成「% 脸宽」），不是弧度；
+ * roll 才是角度（度）。缺关键点时返回 null。
  */
 function headPose(landmarks) {
   const nose = pick(landmarks, LM.noseTip);
@@ -274,6 +280,7 @@ function assessQuality({ landmarks, brightness = null, thresholds = DEFAULT_THRE
 
   if (box.area < thresholds.minFaceRatio) reasons.push("face_too_small");
   if (typeof brightness === "number" && brightness < thresholds.minBrightness) reasons.push("too_dark");
+  if (typeof brightness === "number" && brightness > thresholds.maxBrightness) reasons.push("too_bright");
 
   const pose = headPose(landmarks);
   if (pose && Math.abs(pose.yaw - yawOffset) > (thresholds.turnedYaw ?? thresholds.yawOn)) reasons.push("turned_away");
@@ -984,7 +991,13 @@ const DEFAULT_EVENT_THRESHOLDS = {
 /** 单个事件最长持续多久（防止一路开着不关，把 active 表涨满）。 */
 const MAX_ACTIVE_MS = 4000;
 
-function valueOf(kind, { map, gaze, head }) {
+/**
+ * 某一类事件的当前强度。导出给指标统计复用，保证"检测"与"统计释放延迟"用同一口径。
+ *
+ * gaze 的 (-1, -1) 是 MediaPipe 缺虹膜时的占位，不是"看到极偏"：
+ * 必须按 0 处理，否则 gaze_aversion 会一直开着，每 4 秒被 MAX_ACTIVE_MS 截断成一条假事件。
+ */
+function eventSignal(kind, { map, gaze, head } = {}) {
   const m = map ?? {};
   switch (kind) {
     case "brow_flash":
@@ -994,7 +1007,8 @@ function valueOf(kind, { map, gaze, head }) {
     case "lip_press":
       return ((m.mouthPressLeft ?? 0) + (m.mouthPressRight ?? 0)) / 2;
     case "gaze_aversion":
-      return gaze && Number.isFinite(gaze.gazeX) ? Math.abs(gaze.gazeX) : 0;
+      if (!gaze || gazeInvalid(gaze)) return 0;
+      return Math.abs(gaze.gazeX);
     case "nod":
       return head && Number.isFinite(head.pitch) ? Math.abs(head.pitch) : 0;
     case "head_turn":
@@ -1004,6 +1018,11 @@ function valueOf(kind, { map, gaze, head }) {
     default:
       return 0;
   }
+}
+
+/** gaze 是否来自缺虹膜占位（任一维为 -1 都不可用）。 */
+function gazeInvalid(gaze) {
+  return gaze.gazeX === -1 || gaze.gazeY === -1 || !Number.isFinite(gaze.gazeX);
 }
 
 /**
@@ -1023,7 +1042,7 @@ function createEventDetector({ thresholds = {} } = {}) {
     for (const kind of EVENT_KINDS) {
       const limit = limits[kind];
       if (!limit) continue;
-      const value = round3(valueOf(kind, { map, gaze, head }));
+      const value = round3(eventSignal(kind, { map, gaze, head }));
       const current = active.get(kind);
 
       if (!current) {
@@ -1118,10 +1137,17 @@ const DEFAULT_GESTURE_THRESHOLDS = {
   tiltMinMs: 250,
   /** 方向反转的滞回：超过它才算换向 */
   reversalHysteresis: 1.5,
+  /**
+   * 结束判定只看最近这么长的尾巴，而不是整个 1.5 s 窗口：
+   * 否则一次 0.5 s 的点头要等极值滑出整窗才发 end，事件会被拉长到 1.5 s 以上。
+   */
+  endWindowMs: 500,
+  /** 摆动事件最长持续；超时强制收尾，避免一直挂着 start 没有 end */
+  maxSwingMs: 4000,
 };
 
 function createSwingState() {
-  return { buffer: [], emitted: false };
+  return { buffer: [], emitted: false, cooling: false, startMs: 0, peakMs: 0, peakValue: 0 };
 }
 
 function createTiltState() {
@@ -1179,10 +1205,8 @@ function createGestureDetector({ thresholds = {} } = {}) {
   const tilt = createTiltState();
 
   function reset() {
-    nod.buffer.length = 0;
-    nod.emitted = false;
-    shake.buffer.length = 0;
-    shake.emitted = false;
+    Object.assign(nod, createSwingState());
+    Object.assign(shake, createSwingState());
     Object.assign(tilt, { active: false, startMs: 0, peak: 0, peakMs: 0 });
   }
 
@@ -1194,31 +1218,54 @@ function createGestureDetector({ thresholds = {} } = {}) {
 
   function detectSwing(state, kind, value, t_ms, spanThreshold) {
     pushWindow(state, value, t_ms);
-    if (state.buffer.length < 3) {
-      state.emitted = false;
+    if (state.buffer.length < 3) return null;
+
+    // 刚发过 end：要等这一轮动作整体滑出窗口才能重新武装，
+    // 否则尾巴里还留着旧极值，会立刻再发一个 start，形成重复事件。
+    if (state.cooling) {
+      if (swingExtremes(state.buffer).span < spanThreshold) state.cooling = false;
       return null;
     }
-    const { min, max, span } = swingExtremes(state.buffer);
-    const duration = state.buffer[state.buffer.length - 1].t - state.buffer[0].t;
-    const reversals = countReversals(state.buffer, limits.reversalHysteresis);
 
     if (state.emitted) {
-      // 已经报过这一轮：等窗口滑走（幅度回落）再允许下一次
-      if (span < spanThreshold * 0.6) state.emitted = false;
-      return null;
-    }
-    if (span >= spanThreshold && reversals >= 1 && duration >= limits.minSwingMs) {
-      state.emitted = true;
-      const startMs = Math.min(min.t, max.t);
-      const peakPoint = Math.abs(max.v) >= Math.abs(min.v) ? max : min;
+      // 结束看"最近的尾巴"：动作停下约 0.5 s 就能收尾，不必等极值滑出整窗
+      const tailStart = t_ms - limits.endWindowMs;
+      const tail = state.buffer.filter((point) => point.t >= tailStart);
+      const tailSpan = tail.length >= 2 ? swingExtremes(tail).span : 0;
+      const duration = t_ms - state.startMs;
+      const settled = tailSpan < spanThreshold * 0.6;
+      const timedOut = duration >= limits.maxSwingMs;
+      if (!settled && !timedOut) return null;
+      state.emitted = false;
+      state.cooling = true;
       return {
         kind,
         state: "end",
-        start_ms: startMs,
-        peak_ms: peakPoint.t,
-        peak_value: round3(span),
+        start_ms: state.startMs,
+        peak_ms: state.peakMs,
+        peak_value: state.peakValue,
         end_ms: t_ms,
-        duration_ms: t_ms - startMs,
+        duration_ms: duration,
+        ...(timedOut && !settled ? { truncated: true } : {}),
+      };
+    }
+
+    const { min, max, span } = swingExtremes(state.buffer);
+    const duration = state.buffer[state.buffer.length - 1].t - state.buffer[0].t;
+    const reversals = countReversals(state.buffer, limits.reversalHysteresis);
+    if (span >= spanThreshold && reversals >= 1 && duration >= limits.minSwingMs) {
+      state.emitted = true;
+      // 摆动从窗口里的第一个极值开始；start 与 end 成对，指标才能算"状态复位"
+      state.startMs = Math.min(min.t, max.t);
+      const peakPoint = Math.abs(max.v) >= Math.abs(min.v) ? max : min;
+      state.peakMs = peakPoint.t;
+      state.peakValue = round3(span);
+      return {
+        kind,
+        state: "start",
+        start_ms: state.startMs,
+        peak_ms: state.peakMs,
+        peak_value: state.peakValue,
       };
     }
     return null;
@@ -1232,6 +1279,13 @@ function createGestureDetector({ thresholds = {} } = {}) {
         tilt.startMs = t_ms;
         tilt.peak = magnitude;
         tilt.peakMs = t_ms;
+        return {
+          kind: "head_tilt",
+          state: "start",
+          start_ms: t_ms,
+          peak_ms: t_ms,
+          peak_value: round3(magnitude),
+        };
       }
       return null;
     }
@@ -1304,8 +1358,13 @@ const DEFAULT_CALIBRATION = {
   minFaceRatio: 0.02,
   minBrightness: 38,
   maxBrightness: 210,
-  /** 偏航超过它算侧脸（弧度） */
-  turnedYaw: 0.35,
+  /**
+   * 偏航超过它算侧脸。单位与 signals.js 的 headPose 一致：
+   * 鼻尖相对脸框中心的横向位移 ×100（0.02 ≈ 2% 画幅宽），不是弧度。
+   * 曾用 0.35 并注释成弧度，而实际输入是「% 脸宽」（正脸约 2–5），
+   * 导致真机校准几乎必判 turned_away；现在与 signals.js 的 turnedYaw 对齐。
+   */
+  turnedYaw: 8,
 };
 
 function createCalibration(options = {}) {

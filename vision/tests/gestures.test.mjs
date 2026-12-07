@@ -17,11 +17,14 @@ function feed(sequence, step = 80) {
   return events;
 }
 
+/** 动作结束后补一段静息帧，让检测器把事件收尾（start → end 成对）。 */
+const REST_FRAMES = Array.from({ length: 12 }, () => ({ pitch: 0, yaw: 0, roll: 0 }));
+
 test("手势类型只有三类：点头/摇头/歪头", () => {
   assert.deepEqual(GESTURE_KINDS, ["nod", "head_shake", "head_tilt"]);
 });
 
-test("点头：pitch 下-上两次反转 → 一条 nod，带生命周期", () => {
+test("点头：pitch 下-上两次反转 → nod 的 start + end 成对", () => {
   const events = feed([
     { pitch: 0, yaw: 0, roll: 0 },
     { pitch: -0.1, yaw: 0, roll: 0 },
@@ -29,16 +32,19 @@ test("点头：pitch 下-上两次反转 → 一条 nod，带生命周期", () =
     { pitch: -0.12, yaw: 0, roll: 0 },
     { pitch: 0.04, yaw: 0, roll: 0 },
     { pitch: 0.1, yaw: 0, roll: 0 },
+    ...REST_FRAMES,
   ]);
   const nods = events.filter((item) => item.kind === "nod");
-  assert.equal(nods.length, 1, JSON.stringify(events));
-  assert.equal(nods[0].state, "end");
+  assert.equal(nods.length, 2, JSON.stringify(events));
+  assert.equal(nods[0].state, "start");
+  assert.equal(nods[1].state, "end");
   assert.ok(nods[0].peak_value >= 8, String(nods[0].peak_value));
   assert.ok(Number.isFinite(nods[0].start_ms));
-  assert.ok(nods[0].duration_ms > 0);
+  assert.equal(nods[0].start_ms, nods[1].start_ms);
+  assert.ok(nods[1].duration_ms > 0);
 });
 
-test("摇头：yaw 左-右两次反转 → 一条 head_shake", () => {
+test("摇头：yaw 左-右两次反转 → head_shake 的 start + end 成对", () => {
   const events = feed([
     { pitch: 0, yaw: 0, roll: 0 },
     { pitch: 0, yaw: 6, roll: 0 },
@@ -46,13 +52,16 @@ test("摇头：yaw 左-右两次反转 → 一条 head_shake", () => {
     { pitch: 0, yaw: 6, roll: 0 },
     { pitch: 0, yaw: -2, roll: 0 },
     { pitch: 0, yaw: -10, roll: 0 },
+    ...REST_FRAMES,
   ]);
   const shakes = events.filter((item) => item.kind === "head_shake");
-  assert.equal(shakes.length, 1, JSON.stringify(events));
+  assert.equal(shakes.length, 2, JSON.stringify(events));
+  assert.equal(shakes[0].state, "start");
+  assert.equal(shakes[1].state, "end");
   assert.ok(shakes[0].peak_value >= 6);
 });
 
-test("歪头：roll 超过 12° 并保持 → 一条 head_tilt", () => {
+test("歪头：roll 超过 12° 并保持 → head_tilt 的 start + end 成对", () => {
   const events = feed([
     { pitch: 0, yaw: 0, roll: 0 },
     { pitch: 0, yaw: 0, roll: 8 },
@@ -63,7 +72,9 @@ test("歪头：roll 超过 12° 并保持 → 一条 head_tilt", () => {
     { pitch: 0, yaw: 0, roll: 2 },
   ]);
   const tilts = events.filter((item) => item.kind === "head_tilt");
-  assert.equal(tilts.length, 1, JSON.stringify(events));
+  assert.equal(tilts.length, 2, JSON.stringify(events));
+  assert.equal(tilts[0].state, "start");
+  assert.equal(tilts[1].state, "end");
   assert.ok(tilts[0].peak_value >= 12);
 });
 

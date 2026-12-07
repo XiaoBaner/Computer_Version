@@ -8,7 +8,7 @@
 | 2 | v1 帧 key 集合的契约断言 | ✅ | `vision/tests/emit-contract.test.mjs`（4 项） |
 | 3 | Node 测试命令与输出 | ✅ 142 项 / 19 文件 | 命令见下；完整输出见 PR #19 第十二节（折叠块） |
 | 4 | 真实 ONNX 异步方案，或明确限制 + 显式失败测试 | **明确限制 + 显式失败** | `vision/tests/onnx-dryrun.test.mjs`（六/七）、`emotion-model.test.mjs`（tracker Promise） |
-| 5 | 10 分钟真实录像的回放指标 | **合成样例已跑通；真机待补测** | 合成 10 分钟：`vision/docs/samples/metrics-synthetic-10min.md`；负责人：王杰；补测日期：**2026-12-06** |
+| 5 | 10 分钟真实录像的回放指标 | **合成样例通过；真机复位不可判** | 合成 10 分钟：`vision/docs/samples/metrics-synthetic-10min.md`；真机 10 min / 4 min 录像都以动作收尾，缺少 1.5 s 静息段，见 §6 |
 
 ## 1. 契约版本：明确「服务端未启用」
 
@@ -87,11 +87,17 @@ node vision/tools/replay_metrics.mjs --input vision/recordings/synthetic-10min.j
 | --- | --- | --- | --- |
 | 事件起止延迟 P95 | ≤300 ms | **249 ms**（P50 83 ms） | ✅ |
 | 标签翻转率 | ≤1 次/2s | **0.13** | ✅ |
-| 静息后强度归零 | ≤1500 ms | **83 ms** | ✅ |
+| 事件状态复位 | 结尾 1.5 s 静息段内无活跃事件 | **通过**（释放 P95 166 ms，73 个 end） | ✅ |
+| 强度归零（仅诊断） | — | **166 ms** | — |
 | stop 之后输出 | 0 条 | **0 条** | ✅ |
 
-事件共 538 条（含 `mouth_motion` 267 次起、`head_turn` 25 对、表情 5 类各 ~19 对、手势若干），
+事件共 590 条（含 `mouth_motion` 267 次起、`head_turn` 25 对、表情 5 类各 ~18 对、手势 start/end 成对），
 `truncated` 为 0。样例报告已入库：`vision/docs/samples/metrics-synthetic-10min.md`。
+
+> **口径说明**：原「静息后强度归零」已改为「事件状态复位」——录像最后 1.5 s 必须是静息段，
+> 该段内不得有新事件、也不得有事件保持活跃。**录像必须以静息收尾**，否则这一项不可判并在报告里注明；
+> 两份真机录像（10 min / 4 min）都是直接停在动作上，因此无法评估，不是通过也不是失败。
+> 事件释放延迟与强度归零仍会打印，但都只作诊断（释放延迟≈1 个采样，强度噪声底 0.02–0.09）。
 
 > 这套数字**只说明工具链在 10 分钟规模上可用**，不代表真人指标；真机指标仍需按 5.2 补测。
 
@@ -103,7 +109,7 @@ node vision/tools/replay_metrics.mjs --input vision/recordings/synthetic-10min.j
 | 补测日期 | **2026-12-06** |
 | 素材 | 10 分钟真实会话（`demo.html` 录制后点「导出录像 JSONL」，只含动作值无画面） |
 | 复算 | `node vision/tools/replay_metrics.mjs --input vision/recordings/<file>.jsonl --md <out>.md` |
-| 产出 | 事件 P95 / 翻转率 / 静息归零 / stop 后输出，与合成样例对照 |
+| 产出 | 事件 P95 / 翻转率 / 事件状态复位 / stop 后输出，与合成样例对照 |
 
 补测完成后把 `metrics-*.md` 附到 PR #19 评论，并同步本节状态。
 
@@ -116,7 +122,18 @@ node vision/tools/replay_metrics.mjs --input vision/recordings/synthetic-10min.j
 | 补测日期 | **2026-12-06** |
 | 素材 | 10 分钟真实会话录像（通过 `demo.html` 的录制按钮导出 JSONL，含 52 维原值） |
 | 复算命令 | `node vision/tools/replay_metrics.mjs --input vision/recordings/<file>.jsonl --md <out>.md` |
-| 产出 | 事件 P95、翻转率、静息归零、stop 后输出 四项，与合成样例对照 |
-| 现状 | 合成样例（`vision/tests/fixtures/replay-demo.jsonl`）：P95 249 ms、翻转 0.25 次/2s、归零 83 ms、stop 后 0 条——**仅代表工具可用，不代表真机指标** |
+| 产出 | 事件 P95、翻转率、事件状态复位、stop 后输出 四项，与合成样例对照 |
+| 现状 | 合成样例（`vision/tests/fixtures/replay-demo.jsonl`）：P95 249 ms、翻转 0.25 次/2s、复位 166 ms、stop 后 0 条——**仅代表工具可用，不代表真机指标** |
 
 补测完成后把 `metrics-*.md` 附到 PR #19 评论，并同步本节状态。
+
+## 6. 2026-12-07 P0 修正
+
+| 项 | 修正 | 证据 |
+| --- | --- | --- |
+| 校准偏航量纲 | `vision/runtime/calibrate.js` 的 `turnedYaw` 从 **0.35**（误注弧度）改为 **8**，与 `signals.js` 的「鼻尖位移 ×100 / % 脸宽」标度对齐。旧值会把真机正脸（约 2–5）判成侧脸 | `vision/tests/calibrate.test.mjs`：yaw 4 不判侧脸、yaw 12 判侧脸 |
+| 逐帧过曝 | `vision/runtime/signals.js` 的 `assessQuality()` 新增 `too_bright`（亮度 > 210）；此前只在加载期校准判过曝 | `vision/tests/signals.test.mjs`：亮度 240 → low + `too_bright`，210 → good |
+| 静息归零口径 | 已改为「事件状态复位」：录像最后 1.5 s 必须是静息段，段内无新事件、无活跃事件；强度归零与释放延迟只作诊断 | `vision/tests/replay-metrics.test.mjs`（含“无静息段 → 不可判”“静息段仍活跃 → 失败”）；合成 10 分钟复位 P95 166 ms / 73 个 end |
+| 真机录像 | 现有 10 min / 4 min 录像都直接停在动作上，复位项 **不可判（no_rest_tail）**，不是通过也不是失败；需按录制脚本最后 30 s 静置重录 | `vision/docs/recording-guide.md` §二 9:30–10:00 |
+
+本机复跑（2026-12-07）：核心视觉 Node **151 项通过**；`vision/tests` Python **36 项通过**；合成 10 分钟四项全过（P95 249 ms / 翻转 0.13 / 复位 166 ms / stop 0）。Worker 生成物已用 `vision/tools/build_worker.mjs` 重建，无 import/export 残留、无重复顶层声明。

@@ -56,6 +56,9 @@ instance/
 *.db
 *.log
 logs/
+# 但团队成员目录下的部署日志必须入库（见 CONTRIBUTING.md 与 members/DEPLOY_LOG_TEMPLATE.md）
+!members/*/logs/
+!members/*/logs/**
 
 # Datasets, recordings and model weights stay local.
 # Force-add a small, license-cleared fixture if the team agrees.

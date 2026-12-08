@@ -7,7 +7,7 @@
  *   node vision/tools/build_worker.mjs
  *   → vision/runtime/worker.classic.js（生成物，随仓库提交，队友不需要装 node 才能跑）
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +52,24 @@ const parts = [
 
 const out = parts.join("\n");
 const target = join(runtime, "worker.classic.js");
+const checkOnly = process.argv.includes("--check");
+
+if (checkOnly) {
+  // 生成物必须与源文件一致：worker.classic.js 是 emotion.js 等的拼装结果，
+  // 源头改了却忘记重跑本脚本，Worker 里就会跑旧逻辑（曾真实发生过）。
+  const current = existsSync(target) ? readFileSync(target, "utf8") : "";
+  if (current !== out) {
+    const currentLines = current ? current.split("\n").length : 0;
+    console.error(
+      `✗ ${target} 已过期：源文件拼装后应为 ${out.split("\n").length} 行，实际 ${currentLines} 行。\n` +
+      "  请运行：node vision/tools/build_worker.mjs 并提交生成物。"
+    );
+    process.exit(1);
+  }
+  console.log(`✓ ${target} 与源文件一致（${out.split("\n").length} 行）`);
+  process.exit(0);
+}
+
 writeFileSync(target, out, "utf8");
 
 const lines = out.split("\n").length;

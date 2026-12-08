@@ -15,6 +15,7 @@ A Project Designed for Computer Version Course Coverd by Grade 2026 Group No.1 Y
 - [六人模块接口与交接样例](docs/weekend-modules.md)
 - [效价与具体表情对应设计](docs/expression-valence-design.md)
 - [语音 ASR 流式接口、离线工具与后端说明](wanghao/voice/asr/README.md)
+- [声音线调研与首块优化（2026-12-08）](docs/voice-research-2026-12-08.md)与[实验室 IndexTTS-2.5 服务](deploy/lab-tts/README.md)
 - [可机读事件表](contracts/events.v1.json)与[离线联调样例](contracts/examples.v1.json)。仓库根目录运行 `python tools/replay_contract.py` 核对样例。
 - [PyCharm 环境与依赖](docs/development-environment.md)及[完整 Demo 基线和验收](docs/demo-development-baseline.md)
 - [Flask 启动、模块接入与联调验收](docs/text-integration.md)

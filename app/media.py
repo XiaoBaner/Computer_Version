@@ -8,7 +8,7 @@ from os import environ
 from queue import Full
 from time import monotonic
 
-from voice import asr, tts
+from voice import asr, lab, tts
 
 
 @dataclass
@@ -35,7 +35,22 @@ class Media:
         default_voice = None
         default_cloud = environ.get("PSYCHE_TTS_VOICE")
         cloud_voices = {}
-        if (environ.get("DASHSCOPE_API_KEY") and environ.get("DASHSCOPE_API_HOST")
+        # 语音后端：lab=实验室 IndexTTS-2.5，cloud=百炼 CosyVoice，auto=先探活再决定。
+        # auto 让同一份代码在“能连实验室”和“只带云端凭据”的机器上都能跑。
+        tts_backend = (environ.get("PSYCHE_TTS_BACKEND") or "auto").strip().lower()
+        if tts_backend == "auto":
+            try:
+                state = lab.health(timeout_s=1.5)
+                # 服务进程起来但模型还在加载时 /tts 会 503；只有 loaded 才算
+                # 可用，否则每句都落 TTS_UNAVAILABLE 且不会回退云端。
+                tts_backend = "lab" if state.get("loaded") is True else "cloud"
+            except Exception:
+                tts_backend = "cloud"
+        if tts_backend == "lab":
+            synthesize = partial(lab.synthesize)
+            voices = tuple({"id": v["id"], "name": v["name"]} for v in lab.voices())
+            default_voice = voices[0]["id"] if voices else None
+        elif (environ.get("DASHSCOPE_API_KEY") and environ.get("DASHSCOPE_API_HOST")
                 and find_spec("dashscope")):
             synthesize = partial(tts.synthesize, timeout_s=3, first_packet_timeout_s=3)
             catalog = tts.voices()
@@ -48,8 +63,14 @@ class Media:
         return cls(open_asr, synthesize, voices, default_voice, default_cloud, cloud_voices)
 
     def cloud_voice(self, voice_id=None):
-        """会话里选的音色 id → 云端复刻 id；没选或未知时用环境里的默认。"""
-        return self.cloud_voices.get(voice_id) or self.default_cloud
+        """会话里选的音色 id → 后端实际音色。
+
+        云端：id 映射到复刻 id；实验室：id 本身就是服务端音色，直接透传。
+        没有这条透传，app 里选小卡/小U 都会被换成默认的红红。
+        """
+        if self.cloud_voices:
+            return self.cloud_voices.get(voice_id) or self.default_cloud
+        return voice_id or self.default_voice or self.default_cloud
 
 
 def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None):
@@ -79,7 +100,7 @@ def stream_sentence(provider, sentence_id, text, style, rate, cancelled, emit, v
             if cancelled():
                 return
             if (not isinstance(pcm, bytes) or not pcm or len(pcm) % 2
-                    or type(hz) is not int or hz not in (16000, 24000)
+                    or type(hz) is not int or hz not in (16000, 22050, 24000)
                     or (sample_rate is not None and sample_rate != hz)):
                 raise ValueError("TTS returned invalid PCM")
             sample_rate = hz

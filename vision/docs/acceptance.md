@@ -7,7 +7,7 @@
 | 1 | 视觉扩展帧通过服务端契约校验 | **服务端已启用**（`vision_revision=2`） | `tools/replay_contract.py --case visual-practice`；`vision/tests/test_contract_v2_gate.py`（4 项） |
 | 2 | v1 帧 key 集合的契约断言 | ✅ | `vision/tests/emit-contract.test.mjs`（4 项） |
 | 3 | Node 测试命令与输出 | ✅ 163 项 / 25 文件 | 命令见下，与 CI 的 `vision-node` 使用同一套件 |
-| 4 | 真实 ONNX 异步方案，或明确限制 + 显式失败测试 | **明确限制 + 显式失败** | `vision/tests/onnx-dryrun.test.mjs`（六/七）、`emotion-model.test.mjs`（tracker Promise） |
+| 4 | 真实 ONNX 异步推理（Promise 分类器 → tracker） | ✅ **已实现**（仅差真实权重） | `vision/tests/emotion-async.test.mjs`（5 项）、`onnx-dryrun.test.mjs` 第六项（Promise → 标签 → `model_result`）、`index-wiring.test.mjs`（11 项，含 `onClassifierError` 接线与 useWorker 冲突）、`worker-bundle.test.mjs`（4 项，生成物与源一致） |
 | 5 | 10 分钟真实录像的回放指标 | **3/4 达标；归零项已移交** | 真实 10.2 分钟：`vision/docs/samples/metrics-real-10min.md`；P95 264 ms ✅ / 翻转 0.07 ✅ / stop 0 ✅ / 归零 10.4 s ❌ → `docs/open-issues/baseline-drift.md`（负责人待指派） |
 
 ## 1. 视觉契约第 2 版已启用
@@ -59,13 +59,22 @@ CI 的 `vision-node` 使用 Node 20 执行同一套件，包括关镜后回调�
 ## 4. 真实 ONNX：异步已支持（仅差权重）
 
 - `onnxruntime-web` 的 `InferenceSession.run()` 返回 **Promise**；
-- `createOnnxClassifier` 现在把 Promise 原样返回，`emotion.update()` 接住它：
+- `createOnnxClassifier` 把 Promise 原样返回，`emotion.update()` 接住它：
   - 在途请求去重（慢推理不会每帧重发）；
   - 结果回来存 `lateLabels`，**下一帧**按 EMA/节流落库并发 `model_result`；
   - 超过 `lateMaxAgeMs`（默认 400 ms）的过期结果丢弃；
   - 失败走 `onClassifierError`，不打断帧循环；
-- 测试：`emotion-async.test.mjs`（5 项：正常返回/等待期过程量/过期丢弃/错误回调/在途去重）、
-  `onnx-dryrun.test.mjs` 第六项（Promise → 标签 → tracker 触发 model_result）；
+- **入口接线**（`vision/runtime/index.js`）：`startVision` 的配置里有 `onClassifierError`
+  （未传回退 `onError`），由 `createEmotionFromConfig` 统一传给 tracker；
+  注入函数型 `emotionClassifier` 但未关 `useWorker` 时，显式写 `true` 直接**抛错**，
+  未写则自动切主线程并触发 `onNotice`（未接则 `console.warn`）——不留静默分支；
+- **生成物一致性**：`worker.classic.js` 由 `build_worker.mjs` 拼装，
+  `--check` 会在 CI 里比对，源改了没重跑构建直接失败；
+- 测试：
+  - `emotion-async.test.mjs`（5 项：正常返回 / 等待期过程量 / 过期丢弃 / 错误回调 / 在途去重）
+  - `onnx-dryrun.test.mjs` 第六项（Promise → 标签 → tracker 触发 `model_result`）
+  - `index-wiring.test.mjs`（11 项：`onClassifierError` 接线、回退 `onError`、useWorker 冲突抛错/通知）
+  - `worker-bundle.test.mjs`（4 项：生成物不得回退到旧同步逻辑）
 - **仍缺**：郭子毅的真实权重（`.onnx` + manifest/labels）。权重到位后直接注入，
   再做数值一致性（ONNX vs PyTorch）与真机延迟复测；tracker 不需要再改。
 

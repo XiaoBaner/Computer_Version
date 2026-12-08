@@ -52,6 +52,8 @@ export const DEFAULT_OPTIONS = {
   relativeTime: false,
   /** Worker 自身报错时的回调（例如模型加载失败） */
   onError: null,
+  /** 异步表情分类器报错时的回调；不传则回退到 onError（见 createEmotionFromConfig） */
+  onClassifierError: null,
   /** 加载阶段回调 (name, ms, totalMs)，用于定位"加载很久"到底卡在哪一步 */
   onStage: null,
   /** M4：每帧的判据快照回调 (debug, observation)，给页面的调试面板用 */
@@ -85,11 +87,45 @@ export const DEFAULT_OPTIONS = {
   onEmotion: null,
 };
 
+
+/**
+ * useWorker 与 emotionClassifier 互斥：分类器是函数，无法传给 Worker。
+ * 未显式写 useWorker:false 时自动走主线程，避免"注入了分类器却被 Worker 忽略"。
+ */
+export function resolveUseWorker(config = {}) {
+  if (typeof config.emotionClassifier === "function" && config.useWorker !== false) return false;
+  return config.useWorker !== false;
+}
+
+/**
+ * 按 startVision 的配置创建表情 tracker，并把异步分类器的错误回调接上
+ * （onClassifierError 优先，否则回退 onError）。
+ * 单独导出以便在 Node 里测"配置 → tracker"的接线，不必真的起 MediaPipe。
+ */
+export function createEmotionFromConfig(config = {}) {
+  if (!config.emotion) return null;
+  return createEmotionTracker({
+    intervalMs: config.emotionIntervalMs,
+    stateIntervalMs: config.emotionStateIntervalMs,
+    minScore: config.emotionMinScore,
+    classifier: config.emotionClassifier,
+    onClassifierError: config.onClassifierError ?? config.onError ?? null,
+  });
+}
+
+/** 合并默认选项并决定运行模式（Worker / 主线程）；startVision 用的就是它 */
+export function resolveConfig(options = {}) {
+  const config = { ...DEFAULT_OPTIONS, ...options };
+  // 注入了真实分类器就必须走主线程（函数无法传给 Worker）
+  config.useWorker = resolveUseWorker(config);
+  return config;
+}
+
 export async function startVision(videoElement, onObservation, options = {}) {
   if (!videoElement) throw new Error("startVision: 需要已获准的 videoElement");
   if (typeof onObservation !== "function") throw new Error("startVision: onObservation 必须是函数");
 
-  const config = { ...DEFAULT_OPTIONS, ...options };
+  const config = resolveConfig(options);
   // 基线要求 t_ms 用"本页初始化后的单调时钟"。默认直接用 performance.now()，
   // 与页面自己发的事件（如 cameraUnavailable）同源；relativeTime=true 才改成从观察开始计时。
   const t0 = config.relativeTime ? config.now() : 0;
@@ -164,14 +200,7 @@ async function startOnMainThread(videoElement, onObservation, config, clock) {
   });
   // MediaPipe 的 blendshape 已经在 result 里，不再额外加载分类器；
   // 规则版只输出 model_result，不改变嘴部/转头事件。
-  const emotion = config.emotion
-    ? createEmotionTracker({
-      intervalMs: config.emotionIntervalMs,
-      stateIntervalMs: config.emotionStateIntervalMs,
-      minScore: config.emotionMinScore,
-      classifier: config.emotionClassifier,
-    })
-    : null;
+  const emotion = createEmotionFromConfig(config);
   const probe = document.createElement("canvas");
   probe.width = config.probeSize;
   probe.height = config.probeSize;
@@ -356,6 +385,8 @@ async function startWithWorker(videoElement, onObservation, config, clock) {
       inFlight = false;
       stats.countFrame();
       workerLevel = typeof message.level === "number" ? message.level : workerLevel;
+    } else if (message.type === "classifierError") {
+      (config.onClassifierError ?? config.onError)?.(message.message);
     } else if (message.type === "error") {
       stats.countError();
       config.onError?.(message.message);

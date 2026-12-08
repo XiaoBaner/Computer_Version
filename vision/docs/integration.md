@@ -104,7 +104,9 @@ const system = createVisionSystem(video, callbacks, {
 > · `emotion.update()` 把它记为「在途请求」，帧循环不阻塞，过程量照常 12 Hz；
 > · 结果回来后存进 `lateLabels`，**下一帧**按原有 EMA/节流逻辑落库并发 `model_result`；
 > · 过期的结果（超过 `lateMaxAgeMs`，默认 400 ms）直接丢弃，不给用户贴旧标签；
-> · 慢推理期间不会每帧重复下单（在途请求去重），失败走 `onClassifierError`，不打断帧循环。
+> · 慢推理期间不会每帧重复下单（在途请求去重），失败走 `onClassifierError`，不打断帧循环；
+> · `startVision` 的配置里已声明 `onClassifierError`，并会**回退到 `onError`**；
+>   注入函数型 `emotionClassifier` 时自动切主线程（函数无法传给 Worker）。
 >
 > 测试：`vision/tests/emotion-async.test.mjs`（5 项）+ `onnx-dryrun` 第六项（端到端）。
 > **仍然缺的只有真实权重**（郭子毅交付后直接注入即可，不需要再改 tracker）。

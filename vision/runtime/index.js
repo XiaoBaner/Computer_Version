@@ -54,6 +54,8 @@ export const DEFAULT_OPTIONS = {
   onError: null,
   /** 异步表情分类器报错时的回调；不传则回退到 onError（见 createEmotionFromConfig） */
   onClassifierError: null,
+  /** 非错误的"配置被自动调整"通知（例如注入了分类器、自动从 Worker 切到主线程） */
+  onNotice: null,
   /** 加载阶段回调 (name, ms, totalMs)，用于定位"加载很久"到底卡在哪一步 */
   onStage: null,
   /** M4：每帧的判据快照回调 (debug, observation)，给页面的调试面板用 */
@@ -90,11 +92,36 @@ export const DEFAULT_OPTIONS = {
 
 /**
  * useWorker 与 emotionClassifier 互斥：分类器是函数，无法传给 Worker。
- * 未显式写 useWorker:false 时自动走主线程，避免"注入了分类器却被 Worker 忽略"。
+ *
+ * 处理方式（不留静默分支）：
+ *   - 调用方**显式**写了 useWorker: true 又注入函数型分类器 → 直接抛错（配置自相矛盾）；
+ *   - 没写 useWorker（走默认）→ 自动切主线程，并通过 onNotice 明确告知
+ *     （没接 onNotice 时退化为 console.warn，浏览器控制台可见）。
+ *
+ * @returns {{ useWorker: boolean, notice: string|null }}
  */
-export function resolveUseWorker(config = {}) {
-  if (typeof config.emotionClassifier === "function" && config.useWorker !== false) return false;
-  return config.useWorker !== false;
+export function resolveMode(config = {}, options = config) {
+  const wantsWorker = config.useWorker !== false;
+  const hasClassifier = typeof config.emotionClassifier === "function";
+  if (!hasClassifier || !wantsWorker) {
+    return { useWorker: wantsWorker, notice: null };
+  }
+  const explicitWorker = Object.prototype.hasOwnProperty.call(options, "useWorker");
+  if (explicitWorker) {
+    throw new Error(
+      "startVision: emotionClassifier 是函数，无法传给 Worker，不能同时设置 useWorker: true。" +
+      "请删除 useWorker（自动走主线程）或显式写成 useWorker: false。"
+    );
+  }
+  return {
+    useWorker: false,
+    notice: "已注入函数型 emotionClassifier，自动从 Worker 切换到主线程（函数无法跨线程传递）。",
+  };
+}
+
+/** 兼容旧调用：只要布尔结果 */
+export function resolveUseWorker(config = {}, options = config) {
+  return resolveMode(config, options).useWorker;
 }
 
 /**
@@ -116,8 +143,13 @@ export function createEmotionFromConfig(config = {}) {
 /** 合并默认选项并决定运行模式（Worker / 主线程）；startVision 用的就是它 */
 export function resolveConfig(options = {}) {
   const config = { ...DEFAULT_OPTIONS, ...options };
-  // 注入了真实分类器就必须走主线程（函数无法传给 Worker）
-  config.useWorker = resolveUseWorker(config);
+  const mode = resolveMode(config, options);
+  config.useWorker = mode.useWorker;
+  if (mode.notice) {
+    // 不留静默分支：接了 onNotice 就回调，没接就打到控制台
+    if (typeof config.onNotice === "function") config.onNotice(mode.notice);
+    else if (typeof console !== "undefined" && console.warn) console.warn("[vision] " + mode.notice);
+  }
   return config;
 }
 

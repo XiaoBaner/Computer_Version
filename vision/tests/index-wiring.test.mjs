@@ -5,6 +5,7 @@ import {
   DEFAULT_OPTIONS,
   createEmotionFromConfig,
   resolveConfig,
+  resolveMode,
   resolveUseWorker,
 } from "../runtime/index.js";
 
@@ -101,4 +102,42 @@ test("resolveConfig：startVision 的入口配置会带上 onClassifierError 并
   assert.equal(config.useWorker, false, "注入函数型分类器后 startVision 必须走主线程");
   // 配置能直接交给 createEmotionFromConfig（startVision 主线程分支用的就是它）
   assert.ok(createEmotionFromConfig(config), "应能据该配置建出 tracker");
+});
+
+test("显式 useWorker: true + 函数型分类器 → 直接抛错（配置自相矛盾，不静默）", () => {
+  assert.throws(
+    () => resolveConfig({ useWorker: true, emotionClassifier: () => [] }),
+    /无法传给 Worker|useWorker/,
+  );
+});
+
+test("未写 useWorker + 函数型分类器 → 自动切主线程，并通过 onNotice 明确告知", () => {
+  const notices = [];
+  const config = resolveConfig({ emotionClassifier: () => [], onNotice: (text) => notices.push(text) });
+  assert.equal(config.useWorker, false);
+  assert.equal(notices.length, 1, "必须发出一次通知");
+  assert.match(notices[0], /主线程/);
+});
+
+test("没接 onNotice 时退化为 console.warn，不会完全无声", () => {
+  const original = console.warn;
+  const warns = [];
+  console.warn = (text) => warns.push(String(text));
+  try {
+    const config = resolveConfig({ emotionClassifier: () => [] });
+    assert.equal(config.useWorker, false);
+    assert.equal(warns.length, 1, "至少要在控制台留下一条");
+    assert.match(warns[0], /主线程/);
+  } finally {
+    console.warn = original;
+  }
+});
+
+test("resolveMode 返回结构化结果（模式 + 通知）", () => {
+  const switched = resolveMode({ emotionClassifier: () => [] }, { emotionClassifier: () => [] });
+  assert.equal(switched.useWorker, false);
+  assert.ok(switched.notice);
+  const normal = resolveMode({}, {});
+  assert.equal(normal.useWorker, true);
+  assert.equal(normal.notice, null);
 });

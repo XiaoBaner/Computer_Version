@@ -21,12 +21,18 @@ export const DEFAULT_CALIBRATION = {
   minFaceRatio: 0.02,
   minBrightness: 38,
   maxBrightness: 210,
-  /** 偏航超过它算侧脸（弧度） */
-  turnedYaw: 0.35,
+  /** 偏航超过它算侧脸；单位与 signals.js 一致：鼻尖相对脸框中心的位移 ×100（≈0–20） */
+  turnedYaw: 8,
 };
 
 export function createCalibration(options = {}) {
-  const settings = { ...DEFAULT_CALIBRATION, ...(options ?? {}) };
+  // 支持两种写法：
+  //   createCalibration({ thresholds })            ← pipeline 的写法（signals 的阈值对象）
+  //   createCalibration({ turnedYaw: 8, ... })     ← 直接覆盖单项
+  // 之前只做了浅合并，thresholds 里的值根本没生效，一直用默认 0.35（单位还不一致），
+  // 导致正脸（yaw≈0.5）也被判成 turned_away。
+  const { thresholds = {}, ...rest } = options ?? {};
+  const settings = { ...DEFAULT_CALIBRATION, ...(thresholds ?? {}), ...rest };
   const samples = [];
   let startedAt = null;
   let finished = false;

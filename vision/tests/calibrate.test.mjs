@@ -53,7 +53,9 @@ test("太暗 → low；脸太小或侧过去 → unavailable", () => {
   assert.equal(far.verdict, "unavailable");
   assert.equal(far.guidance.distance, "far");
 
-  const turned = summarize([sample({ yaw: 0.6 })]);
+  // 偏航单位是"鼻尖偏移×100"：0.6 只是正脸的小偏移，真正的侧脸要 ~12；
+  // 旧断言按 0.35 的错阈值写成 0.6，等于把 bug 固化进测试，这里一并修正。
+  const turned = summarize([sample({ yaw: 12 })]);
   assert.equal(turned.verdict, "unavailable");
   assert.equal(turned.guidance.headPose, "turned");
 });
@@ -78,4 +80,31 @@ test("createCalibration 在窗口用满后才 done，且只报一次", () => {
   calibration.add(sample({ t_ms: 900 }));
   assert.equal(calibration.frames, 3);
   assert.equal(calibration.result().verdict, "good");
+});
+
+test("校准：正脸（yaw≈0.5）用默认阈值必须判 good，不能误判 turned_away", () => {
+  const cal = createCalibration({ durationMs: 300 });
+  for (let i = 0; i < 10; i += 1) {
+    cal.add({ t_ms: i * 40, face: true, quality: "good", faceRatio: 0.12, brightness: 130, yaw: 0.5 });
+  }
+  const result = cal.result();
+  assert.equal(result.verdict, "good", JSON.stringify(result.reasons));
+  assert.deepEqual(result.reasons, []);
+});
+
+test("校准：pipeline 传进来的 thresholds 必须生效（turnedYaw 收紧后判 turned_away）", () => {
+  const cal = createCalibration({ durationMs: 300, thresholds: { turnedYaw: 0.4 } });
+  for (let i = 0; i < 10; i += 1) {
+    cal.add({ t_ms: i * 40, face: true, quality: "good", faceRatio: 0.12, brightness: 130, yaw: 0.5 });
+  }
+  const result = cal.result();
+  assert.ok(result.reasons.includes("turned_away"), JSON.stringify(result.reasons));
+});
+
+test("校准：真实侧脸（yaw≈12）仍应判 turned_away（修正后没有过度放宽）", () => {
+  const cal = createCalibration({ durationMs: 300 });
+  for (let i = 0; i < 10; i += 1) {
+    cal.add({ t_ms: i * 40, face: true, quality: "good", faceRatio: 0.12, brightness: 130, yaw: 12 });
+  }
+  assert.ok(cal.result().reasons.includes("turned_away"));
 });

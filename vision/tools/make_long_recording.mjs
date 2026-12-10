@@ -159,7 +159,7 @@ export function buildRecording(minutes, seed = 20261204) {
   let index = 0;
 
   // 前 1.6 s 静息：留给校准窗口
-  for (; t < 1600; t += step) frames.push(makeFrame(t, {}, {}, random));
+  for (; t < 1600; t += step) frames.push({ ...makeFrame(t, {}, {}, random), segment: 'rest' });
 
   while (t < totalMs) {
     const segment = SEGMENTS[index % SEGMENTS.length];
@@ -170,12 +170,13 @@ export function buildRecording(minutes, seed = 20261204) {
     for (; t < start + duration && t < totalMs; t += step) {
       const offset = t - start;
       const { patch, extras } = segment.frame(offset, duration);
-      frames.push(makeFrame(t, patch, extras, random));
+      // segment 标注：回放对比时用来算弱表情召回（ground truth）
+      frames.push({ ...makeFrame(t, patch, extras, random), segment: segment.name });
     }
     // 片段之间插入 1–2.5 s 静息，模拟自然停顿
     const rest = Math.round(1000 + random() * 1500);
     for (let r = 0; r < rest && t < totalMs; r += step, t += step) {
-      frames.push(makeFrame(t, {}, {}, random));
+      frames.push({ ...makeFrame(t, {}, {}, random), segment: 'rest' });
     }
   }
 

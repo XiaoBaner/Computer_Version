@@ -1340,12 +1340,18 @@ const DEFAULT_CALIBRATION = {
   minFaceRatio: 0.02,
   minBrightness: 38,
   maxBrightness: 210,
-  /** 偏航超过它算侧脸（弧度） */
-  turnedYaw: 0.35,
+  /** 偏航超过它算侧脸；单位与 signals.js 一致：鼻尖相对脸框中心的位移 ×100（≈0–20） */
+  turnedYaw: 8,
 };
 
 function createCalibration(options = {}) {
-  const settings = { ...DEFAULT_CALIBRATION, ...(options ?? {}) };
+  // 支持两种写法：
+  //   createCalibration({ thresholds })            ← pipeline 的写法（signals 的阈值对象）
+  //   createCalibration({ turnedYaw: 8, ... })     ← 直接覆盖单项
+  // 之前只做了浅合并，thresholds 里的值根本没生效，一直用默认 0.35（单位还不一致），
+  // 导致正脸（yaw≈0.5）也被判成 turned_away。
+  const { thresholds = {}, ...rest } = options ?? {};
+  const settings = { ...DEFAULT_CALIBRATION, ...(thresholds ?? {}), ...rest };
   const samples = [];
   let startedAt = null;
   let finished = false;
@@ -1601,27 +1607,36 @@ function roundMap(map) {
  * 单帧 blendshape → 八类概率（已归一化，按分数降序）。
  * 纯函数，方便用固定动作单元做回归测试。
  */
-function scoreEmotions(faceBlendshapes) {
+function scoreEmotions(faceBlendshapes, { baseline = null, neutralSlope = 1.7, temperature: temp = 0.16 } = {}) {
   const map = blendshapeMap(faceBlendshapes);
   if (Object.keys(map).length === 0) return [];
 
-  const smileLeft = map.mouthSmileLeft ?? 0;
-  const smileRight = map.mouthSmileRight ?? 0;
+  // 按人基线：先减掉"这个人静息时的动作单元水平"，再算证据。
+  // 否则常带轻微皱眉/抿嘴的人会被系统性地判成 sadness/anger。
+  // baseline 是 calibrate.js 采到的 52 维中位数（没有时保持原样）。
+  const adj = baseline
+    ? Object.fromEntries(Object.entries(map).map(([key, value]) => [
+      key, Math.max(0, value - (baseline[key] ?? 0)),
+    ]))
+    : map;
+
+  const smileLeft = adj.mouthSmileLeft ?? 0;
+  const smileRight = adj.mouthSmileRight ?? 0;
   const smile = (smileLeft + smileRight) / 2;
-  const dimple = avg(map, "mouthDimpleLeft", "mouthDimpleRight");
-  const squint = avg(map, "eyeSquintLeft", "eyeSquintRight",
+  const dimple = avg(adj, "mouthDimpleLeft", "mouthDimpleRight");
+  const squint = avg(adj, "eyeSquintLeft", "eyeSquintRight",
     "cheekSquintLeft", "cheekSquintRight");
-  const frown = avg(map, "mouthFrownLeft", "mouthFrownRight");
-  const lowerDown = avg(map, "mouthLowerDownLeft", "mouthLowerDownRight");
-  const innerUp = map.browInnerUp ?? 0;
-  const browDown = avg(map, "browDownLeft", "browDownRight");
-  const browUp = avg(map, "browOuterUpLeft", "browOuterUpRight");
-  const press = avg(map, "mouthPressLeft", "mouthPressRight");
-  const sneer = avg(map, "noseSneerLeft", "noseSneerRight");
-  const upperUp = avg(map, "mouthUpperUpLeft", "mouthUpperUpRight");
-  const jaw = map.jawOpen ?? 0;
-  const wide = avg(map, "eyeWideLeft", "eyeWideRight");
-  const stretch = avg(map, "mouthStretchLeft", "mouthStretchRight");
+  const frown = avg(adj, "mouthFrownLeft", "mouthFrownRight");
+  const lowerDown = avg(adj, "mouthLowerDownLeft", "mouthLowerDownRight");
+  const innerUp = adj.browInnerUp ?? 0;
+  const browDown = avg(adj, "browDownLeft", "browDownRight");
+  const browUp = avg(adj, "browOuterUpLeft", "browOuterUpRight");
+  const press = avg(adj, "mouthPressLeft", "mouthPressRight");
+  const sneer = avg(adj, "noseSneerLeft", "noseSneerRight");
+  const upperUp = avg(adj, "mouthUpperUpLeft", "mouthUpperUpRight");
+  const jaw = adj.jawOpen ?? 0;
+  const wide = avg(adj, "eyeWideLeft", "eyeWideRight");
+  const stretch = avg(adj, "mouthStretchLeft", "mouthStretchRight");
 
   // 每类先算 0..1 的动作单元证据强度；系数来自 FACS 的常见组合，
   // 没做人群校准，所以下游只当弱线索。
@@ -1636,11 +1651,14 @@ function scoreEmotions(faceBlendshapes) {
   };
   // 静息脸不是“七类都很低、概率全零”，要有明确的中性先验。
   const peak = Math.max(...Object.values(raw));
-  raw.neutral = clamp01(1 - 1.7 * peak);
+  // neutralSlope 越大，中性先验越容易被证据压过。
+  // 实测（真机 10 分钟）1.7 + 温度 0.16 会把 97.9% 的帧判成中性，
+  // 连明显的笑也压不过它；所以把它做成可调参数并可实测对比。
+  raw.neutral = clamp01(1 - neutralSlope * peak);
 
   // 温度越低越果断；0.16 让 0.5 以上的证据能压过中性先验，
   // 又不会把 0.1 的噪声放大成 90%。
-  const temperature = 0.16;
+  const temperature = temp;
   const exps = {};
   let total = 0;
   for (const [label, score] of Object.entries(raw)) {
@@ -1678,12 +1696,31 @@ function createEmotionTracker({
   restReferenceProvider = null,
   /** 只在标签变化/置信度跳变时发 model_result，避免 4 Hz 稳定刷屏 */
   onlyOnChange = true,
+  /** 异步分类器报错时的回调（默认静默丢弃，不打断帧循环） */
+  onClassifierError = null,
+  /** 异步标签回来得太晚（超过这个毫秒数）就不再用，避免贴旧标签 */
+  lateMaxAgeMs = 400,
+  /** top1 与 top2 的最小分差；低于它说明"两类差不多"，按未确定处理，不硬给标签 */
+  top2Margin = 0.08,
+  /** 同一个 top1 至少连续出现几帧才允许发出（时间窗，压住来回抖） */
+  stableFrames = 2,
+  /** 是否用个人基线做动作单元归一（默认开；关闭用于对比实验） */
+  useBaseline = true,
+  /** 中性先验斜率：越大越不容易被中性吞掉（默认 8.0，实测对比见 docs/neutral-bias-comparison.md） */
+  neutralSlope = 8.0,
+  /** softmax 温度：越低越果断（默认 0.16） */
+  temperature = 0.16,
 } = {}) {
+  let baselineValues = null;
   const active = classifier ?? {
     modelVersion: EMOTION_MODEL_VERSION,
     labelVersion: "blendshape-au",
     labelIds: EMOTION_LABEL_IDS,
-    predict: ({ blendshapes }) => scoreEmotions(blendshapes),
+    predict: ({ blendshapes }) => scoreEmotions(blendshapes, {
+      baseline: useBaseline ? baselineValues : null,
+      neutralSlope,
+      temperature,
+    }),
   };
   const labelIds = active.labelIds ?? EMOTION_LABEL_IDS;
   const detector = events ? createEventDetector() : null;
@@ -1702,10 +1739,42 @@ function createEmotionTracker({
   const restHistory = [];
   // 事件在"本帧不发状态"时被算出来不能丢：先排队，等下一次输出带上
   let pendingEvents = [];
+  // 异步推理：请求在途时记下时间戳；回来后先存 lateLabels，下一帧再落库
+  let pendingRequest = null;
+  let lateLabels = null;
+  // 时间窗：同一个 top1 连续出现多少帧（压住来回抖）
+  let stableTop = null;
+  let stableCount = 0;
+
+
+  /** 把分类器输出（数组或 Promise 的结果）换算成排序后的标签；顺带更新 EMA 平滑 */
+  function scoresToSorted(scores) {
+    if (!Array.isArray(scores) || scores.length === 0) return null;
+    const byId = new Map(scores.map((item) => [item.label_id, item.score]));
+    smoothed = smoothed === null
+      ? Object.fromEntries(byId)
+      : Object.fromEntries(Array.from(byId, ([id, score]) => [
+        id,
+        smooth * (smoothed[id] ?? score) + (1 - smooth) * score,
+      ]));
+    const sorted = labelIds
+      .filter((id) => smoothed[id] !== undefined)
+      .map((label_id) => ({ label_id, score: smoothed[label_id] }))
+      .sort((a, b) => b.score - a.score);
+    if (sorted.length === 0) return null;
+    const top = sorted[0];
+    const gap = sorted.length > 1 ? top.score - sorted[1].score : 1;
+    // 弱标签有两种：证据本身不够（score < minScore），或两类几乎并列（gap < margin）
+    const weakByScore = top.label_id !== "neutral" && top.score < minScore;
+    const weakByGap = top.label_id !== "neutral" && gap < top2Margin;
+    const weak = weakByScore || weakByGap;
+    return { sorted, weak, gap };
+  }
 
   /** 校准完成后注入基线；只保留在内存里（文档 §0.4 隐私约束） */
   function setBaseline(baseline) {
     baselineRegions = baseline?.regions ?? null;
+    baselineValues = baseline?.values ?? null;
   }
 
   function reset() {
@@ -1719,6 +1788,10 @@ function createEmotionTracker({
     gestures?.reset();
     restHistory.length = 0;
     pendingEvents = [];
+    pendingRequest = null;
+    lateLabels = null;
+    stableTop = null;
+    stableCount = 0;
   }
 
   /**
@@ -1746,7 +1819,8 @@ function createEmotionTracker({
     const runGestures = gestures && extras.plan?.gesture !== false;
     const gestured = runGestures ? gestures.update({ head: extras.head ?? null, t_ms }) : [];
 
-    const stateDue = t_ms - lastStateEmit >= stateIntervalMs;
+    // 异步标签已到达时，这一帧必须输出，否则会把结果压到下一个 83 ms 之外
+    const stateDue = lateLabels !== null || t_ms - lastStateEmit >= stateIntervalMs;
     // 标签只在 good 质量下发（低光/偏头时不编情绪）
     const labelDue = quality === "good" && t_ms - lastEmit >= intervalMs;
     if (!stateDue && !labelDue) {
@@ -1757,30 +1831,41 @@ function createEmotionTracker({
 
     let sorted = null;
     let weak = true;
-    if (labelDue) {
-      const scores = active.predict({ blendshapes: faceBlendshapes, t_ms, quality, ...extras });
-      // 分类器若返回 Promise（真实 ONNX 就是异步的），不能静默当作"没有结果"
-      if (scores && typeof scores.then === "function") {
-        throw new Error(
-          "表情分类器返回了 Promise：当前 tracker 为同步路径，异步推理尚未接入（真实 ONNX 需先做异步改造）"
-        );
+    /** 供时间窗判断：本次算出的原始 top1（未经稳定性过滤） */
+    let candidateTop = null;
+    if (lateLabels) {
+      // 异步结果回来了：只要不过期就用它（这时不再重复请求）
+      if (t_ms - lateLabels.t_ms <= lateMaxAgeMs) {
+        sorted = lateLabels.sorted;
+        weak = lateLabels.weak;
+        candidateTop = sorted?.[0]?.label_id ?? null;
       }
-      if (Array.isArray(scores) && scores.length > 0) {
-        const byId = new Map(scores.map((item) => [item.label_id, item.score]));
-        smoothed = smoothed === null
-          ? Object.fromEntries(byId)
-          : Object.fromEntries(Array.from(byId, ([id, score]) => [
-            id,
-            smooth * (smoothed[id] ?? score) + (1 - smooth) * score,
-          ]));
-        sorted = labelIds
-          .filter((id) => smoothed[id] !== undefined)
-          .map((label_id) => ({ label_id, score: smoothed[label_id] }))
-          .sort((a, b) => b.score - a.score);
-        if (sorted.length === 0) sorted = null;
-        else {
-          const top = sorted[0];
-          weak = top.label_id !== "neutral" && top.score < minScore;
+      lateLabels = null;
+    } else if (labelDue) {
+      // 已有异步请求在途：不要每帧再发一次（否则慢推理会堆积请求）
+      const scores = pendingRequest ? null : active.predict({ blendshapes: faceBlendshapes, t_ms, quality, ...extras });
+      if (scores && typeof scores.then === "function") {
+        // 真实 ONNX 的 run() 是异步的：记下请求时间，结果回来后存进 lateLabels，
+        // 由下一次 update 落库（帧循环不阻塞，过程量照常 12 Hz 输出）。
+        const requestT = t_ms;
+        pendingRequest = { t_ms: requestT };
+        Promise.resolve(scores)
+          .then((resolved) => {
+            if (!pendingRequest || pendingRequest.t_ms !== requestT) return; // 已被更新的请求取代
+            pendingRequest = null;
+            const computed = scoresToSorted(resolved);
+            if (computed) lateLabels = { t_ms: requestT, ...computed };
+          })
+          .catch((error) => {
+            pendingRequest = null;
+            if (typeof onClassifierError === "function") onClassifierError(error);
+          });
+      } else {
+        const computed = scoresToSorted(scores);
+        if (computed) {
+          sorted = computed.sorted;
+          weak = computed.weak;
+          candidateTop = computed.sorted?.[0]?.label_id ?? null;
         }
       }
       lastEmit = t_ms;
@@ -1792,6 +1877,24 @@ function createEmotionTracker({
     const restReference = restReferenceProvider
       ? restReferenceProvider({ history: restHistory, regions: regionsNow, now: t_ms })
       : rollingRestReference(restHistory, { windowMs: 20000, quantile: 0.2, now: t_ms });
+
+    // 时间窗：同一个 top1 连续 stableFrames 帧后才允许作为结论；否则按未确定处理。
+    // 只作用于"要发标签"的路径（candidateTop 非空），事件与过程量不受影响。
+    if (candidateTop) {
+      if (candidateTop === stableTop) stableCount += 1;
+      else {
+        stableTop = candidateTop;
+        stableCount = 1;
+      }
+      // 第一条标签不延迟（用户需要尽快看到反馈）；只有"改标签"才要求连续稳定，
+      // 避免 A→B→A 的来回抖。
+      const isFirstLabel = lastLabel === null;
+      const changing = candidateTop !== lastLabel;
+      if (!isFirstLabel && changing && stableCount < Math.max(1, stableFrames)) {
+        sorted = null;
+        weak = true;
+      }
+    }
 
     const affectResult = affect ? estimateAffect(map) : null;
     // 注入了分类器但没有预测结果、也没有事件、连 blendshape 都没有 → 没有任何可报的东西

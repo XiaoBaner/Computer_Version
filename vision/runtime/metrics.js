@@ -67,6 +67,8 @@ export function computeMetrics(frames, options = {}) {
     intervalMs: options.intervalMs ?? 250,
     stateIntervalMs: options.stateIntervalMs ?? 83,
     onlyOnChange: options.onlyOnChange ?? false,
+    // 对比实验（中性偏置）用：把 margin / 时间窗 / 基线归一 透传进来
+    ...(options.tracker ?? {}),
   });
   const calibration = calibrateMs > 0 ? createCalibration({ durationMs: calibrateMs }) : null;
 

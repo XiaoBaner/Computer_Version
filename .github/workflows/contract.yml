@@ -65,3 +65,8 @@ jobs:
         # 加了引号会被当成字面路径，报 "找不到 .../vision/tests/*.test.mjs"。
         # 这里交给 bash 展开成文件列表。
         run: node --test vision/tests/*.test.mjs tests/*.test.mjs tests/web/*.test.mjs
+
+      - name: Verify generated worker bundle is up to date
+        # worker.classic.js 是 emotion.js 等的拼装产物；源改了没重跑构建就提交，
+        # Worker 里会跑旧逻辑（本仓库真实发生过一次）。
+        run: node vision/tools/build_worker.mjs --check

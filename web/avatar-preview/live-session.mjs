@@ -8,6 +8,7 @@ const MOUTH_RELEASE_MS = 45;
 const MOUTH_SILENT_LEVEL = 0.025;
 const MOUTH_FULL_OPEN_LEVEL = 0.70;
 const MOUTH_STEPS = 32;
+const PASSIVE_STATES = new Set(["listening", "waiting", "ready", "closing"]);
 
 export function mount(bootstrap, send, {
   createPlayer = createBrowserPlayer,
@@ -30,7 +31,12 @@ export function mount(bootstrap, send, {
   let mouthLevel = 0;
   let smoothedLevel = 0;
   let levelAt = 0;
+  const transcriptSegments = new Map();
   let transcript = "";
+  let transcriptDraft = false;
+  let transcriptSealed = false;
+  let replyProgress = null;
+  let deferredState = null;
   let sceneBase = bootstrap.scene_id;
   let sceneTurn;
   let sceneLocked = false;
@@ -39,10 +45,18 @@ export function mount(bootstrap, send, {
 
   const player = createPlayer({ onPlayback, onLevel, onError: fallback, onTiming });
   const head = () => queue.values().next().value;
-  const publish = (change) => onView({ ...view, mouth, mouthLevel, transcript, connected }, change);
+  const publish = (change) => {
+    const sentence = head();
+    const voiceQueued = Boolean(sentence?.voice && !sentence.fallback && sentence.turn === view.turn);
+    onView({ ...view, mouth, mouthLevel, transcript, transcriptDraft, replyProgress, connected, voiceQueued }, change);
+  };
   const reduce = (message) => applyFrame(view, { message });
   const message = (type, fields) => ({ ...fields, v: 1, type, session_id: bootstrap.session_id });
-  const emit = (type, fields) => connected && !disposed && send(message(type, fields)) !== false;
+  const emit = (type, fields) => {
+    if (!connected || disposed || send(message(type, fields)) === false) return false;
+    if (type === "input.text") transcriptSealed = true;
+    return true;
+  };
   const readyFields = () => ({ audio_output: audioOutput, ...(voiceId ? { voice: voiceId } : {}) });
 
   function receipt(turn, sentence, state, time = performance.now()) {
@@ -60,6 +74,13 @@ export function mount(bootstrap, send, {
     reduce(message("reply.playback", { turn_id: entry.turn, sentence_id: entry.sentence, state }));
     view.playback = null;
     view.sentences.delete(entry.key);
+    if (state === "shown") {
+      replyProgress = { ...replyProgress, current: entry.number, caption: view.caption };
+    }
+    if (!head() && deferredState) {
+      reduce(deferredState);
+      deferredState = null;
+    }
     publish();
     receipt(entry.turn, entry.sentence, state, time);
     pump();
@@ -81,6 +102,7 @@ export function mount(bootstrap, send, {
       levelAt = time;
       reduce(message("reply.playback", { turn_id: turn, sentence_id: sentence, state }));
       if (speakingExpression) view.expression = speakingExpression;
+      replyProgress = { ...replyProgress, current: entry.number, caption: view.caption };
       publish();
       receipt(turn, sentence, state, time);
     } else if (state === "ended") {
@@ -158,6 +180,8 @@ export function mount(bootstrap, send, {
     if (view.turn === turn) {
       mouth = "closed";
       mouthLevel = 0;
+      deferredState = null;
+      if (replyProgress) replyProgress = { ...replyProgress, interrupted: true };
     }
     if (sceneTurn === turn) {
       sceneTurn = undefined;
@@ -168,6 +192,36 @@ export function mount(bootstrap, send, {
     if (notify) emit("turn.cancel", { turn_id: turn, reason });
     if (changedHead) pump();
     return result;
+  }
+
+  function holdPlaybackState(event) {
+    const playingTurn = head()?.turn;
+    if (!playingTurn) {
+      if (view.state !== "preparing" || event.turn_id === view.turn || !PASSIVE_STATES.has(event.state)) return false;
+      onEvent(event, "ignore");
+      return true;
+    }
+    if (PASSIVE_STATES.has(event.state)) {
+      // The player owns the displayed turn until the last queued sentence finishes.
+      deferredState = event;
+      onEvent(event, "deferred_playback");
+      return true;
+    }
+    if (event.state === "interrupted" || (event.state === "preparing" && event.turn_id === playingTurn)) {
+      onEvent(event, "ignore");
+      return true;
+    }
+    return false;
+  }
+
+  function updateTranscript({ input_id, text, is_final }) {
+    if (transcriptSealed && !transcriptSegments.has(input_id)) {
+      transcriptSegments.clear();
+      transcriptSealed = false;
+    }
+    transcriptSegments.set(input_id, { text, is_final });
+    transcript = Array.from(transcriptSegments.values(), (segment) => segment.text).filter(Boolean).join("\n");
+    transcriptDraft = !is_final;
   }
 
   function applyEvent(event) {
@@ -189,17 +243,27 @@ export function mount(bootstrap, send, {
       return;
     }
     if (event.type === "turn.state" && !view.cancelled.has(turn)) {
+      if (holdPlaybackState(event)) return;
       if (event.state === "speaking") {
         if (turn === view.turn) speakingExpression = event.expression;
       } else if (event.state === "preparing" && turn !== view.turn) {
-        // 只有“新一轮开始生成”才允许顶掉旧回合；listening/waiting/ready/closing
-        // 可能是同一段话或用户刚开口，绝不能因此取消正在播放的回复。
-        if (head()?.turn === view.turn) cancelTurn(view.turn, "next_turn", false);
+        const previous = head()?.turn;
+        if (previous) cancelTurn(previous, "next_turn", false);
         speakingExpression = undefined;
         view.notice = "";
+        replyProgress = null;
+        transcriptSealed = true;
+        transcriptDraft = false;
       }
     }
-    if (event.type === "reply.text" && receivedText.has(key)) return;
+    if (event.type === "reply.text") {
+      if (receivedText.has(key)) return;
+      if (turn !== view.turn && !view.cancelled.has(turn)) {
+        onEvent(event, "ignore");
+        return;
+      }
+    }
+    if (event.type === "transcript" && transcriptSegments.get(event.input_id)?.is_final) return;
     const result = reduce(event);
     onEvent(event, result);
     if (result !== "handle") return;
@@ -207,9 +271,13 @@ export function mount(bootstrap, send, {
     switch (event.type) {
       case "reply.text": {
         receivedText.add(key);
+        const received = replyProgress?.turn === turn ? replyProgress.received + 1 : 1;
+        replyProgress = replyProgress?.turn === turn
+          ? { ...replyProgress, received }
+          : { turn, received, current: 0, interrupted: false };
         const wasEmpty = queue.size === 0;
         queue.set(key, {
-          key, turn, sentence: event.sentence_id, voice: audioOutput, nextSeq: 0, frames: [],
+          key, turn, sentence: event.sentence_id, number: received, voice: audioOutput, nextSeq: 0, frames: [],
         });
         if (wasEmpty) pump();
         break;
@@ -229,12 +297,15 @@ export function mount(bootstrap, send, {
         return;
       }
       case "session.error":
+        if (event.code === "ASR_UNAVAILABLE" || (event.code === "AUDIO_GAP" && !event.sentence_id)) {
+          transcriptDraft = false;
+        }
         if (["TTS_UNAVAILABLE", "AUDIO_GAP"].includes(event.code) && event.sentence_id) {
           fallback(turn, event.sentence_id, event.message);
         }
         break;
       case "transcript":
-        transcript = event.text;
+        updateTranscript(event);
         break;
       case "scene.set":
         sceneTurn = turn;
@@ -259,6 +330,8 @@ export function mount(bootstrap, send, {
     }
     view.state = "ready";
     view.expression = "neutral";
+    transcriptDraft = false;
+    transcriptSealed = true;
     publish();
   }
 

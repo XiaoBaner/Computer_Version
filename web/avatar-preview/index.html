@@ -16,6 +16,7 @@
       <p id="connection-status" class="connection-status" role="status">离线预览</p>
     </div>
     <div class="header-actions">
+      <a id="user-page-link" href="/user" hidden>用户对话</a>
       <details class="settings">
         <summary>设置</summary>
         <div class="settings-content">
@@ -78,11 +79,21 @@
       <div class="conversation-messages">
         <div id="transcript-row" class="message message-user" hidden>
           <span class="speaker">你</span>
-          <p id="transcript" aria-live="polite"></p>
+          <div>
+            <div id="transcript" role="region" aria-label="你的输入字幕" tabindex="0"></div>
+            <p id="transcript-status" class="hint" role="status" hidden>正在转写…</p>
+          </div>
         </div>
         <div class="message">
           <span class="speaker">普绪喀</span>
-          <p id="caption" aria-live="polite">正在准备对话…</p>
+          <div>
+            <p id="caption" aria-live="polite">正在准备对话…</p>
+            <p id="reply-progress" class="hint" role="status" hidden></p>
+            <details id="reply-explanation" class="session-details" hidden>
+              <summary>为什么这样说</summary>
+              <p class="hint">这一轮暂时没有可展示的回复依据。你可以纠正普绪喀，或换一个话题。</p>
+            </details>
+          </div>
         </div>
       </div>
       <div id="live-controls" hidden>
@@ -90,6 +101,26 @@
           <summary>完整回复</summary>
           <ol id="conversation-replies" tabindex="0" aria-label="本次对话的完整回复"></ol>
         </details>
+        <div id="user-tools" hidden>
+          <details class="session-details">
+            <summary>本次对话记录</summary>
+            <ol id="user-current-messages" class="user-messages" aria-label="本次对话记录" tabindex="0"></ol>
+          </details>
+          <details id="user-history" class="session-details">
+            <summary>历史会话</summary>
+            <p class="hint">结束的对话仅保留在本浏览器标签页，可随时清除。</p>
+            <p id="user-history-status" class="hint" role="status"></p>
+            <ul id="user-history-list" aria-label="历史会话列表"></ul>
+            <button id="user-history-current" type="button" hidden>返回历史列表</button>
+            <ol id="user-history-messages" class="user-messages" aria-label="选中的历史对话" tabindex="0" hidden></ol>
+            <button id="clear-user-history" type="button">清除历史</button>
+          </details>
+          <button id="end-session" type="button" disabled>结束对话</button>
+          <div id="session-ended" hidden>
+            <p role="status">对话已结束。</p>
+            <button id="restart-session" class="primary" type="button">重新开始</button>
+          </div>
+        </div>
         <form id="conversation-form" class="composer" aria-label="发送消息">
           <div class="conversation-row">
             <input id="conversation-input" aria-label="给普绪喀发消息" placeholder="输入你想说的话…" maxlength="500" autocomplete="off" required>
@@ -105,12 +136,13 @@
           <div class="control-bar" role="group" aria-label="对话操作">
             <button id="interrupt" type="button" disabled>打断</button>
             <button id="reconnect" type="button" hidden>重连</button>
-            <button id="memory-toggle" type="button" aria-controls="memory-manager" aria-expanded="false" hidden>记忆</button>
+            <button id="memory-toggle" type="button" aria-controls="memory-manager" aria-expanded="false" hidden>我的档案</button>
           </div>
         </div>
         <p id="device-status" class="hint" role="status"></p>
         <section id="memory-manager" aria-labelledby="memory-title" hidden>
-          <h2 id="memory-title">已保存的记忆</h2>
+          <h2 id="memory-title">我的档案</h2>
+          <p class="hint">这里显示你已确认保存的沟通偏好和待跟进事项。你可以修改或撤回。</p>
           <p id="memory-status" class="hint" role="status"></p>
           <ul id="memories"></ul>
           <form id="draft" hidden>

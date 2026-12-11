@@ -122,7 +122,6 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
     submit(value) {
       const text = value.trim();
       if (!text || socket?.readyState !== WebSocket.OPEN) return false;
-      session.interrupt("input_text");
       const input_id = crypto.randomUUID();
       pending.set(input_id, text);
       session.emit("input.text", { input_id, text });

@@ -33,7 +33,7 @@ test("local reflex drives blink, nod and mirrored gaze, and records paint latenc
   assert.equal(mark.mark, 950);
 
   let pose = reflex.pose(1010);
-  assert.equal(pose.eyelid, "closed");
+  assert.equal(pose.eyelid, "half");
   assert.equal(pose.nod, true);
   assert.equal(pose.expression, "concern");
 
@@ -122,6 +122,12 @@ test("local mouth pause nods once and an unavailable frame breaks the transition
   reflex.debug({ face: false, quality: "unavailable" }, 780);
   assert.equal(reflex.debug({ ...frame, mouthActive: false }, 900), null);
   reflex.observe({ quality: "good", events: ["blink"] }, 1000);
-  assert.equal(reflex.nextChange(1000), 1145);
+  assert.equal(reflex.pose(999).eyelid, "open");
+  assert.equal(reflex.pose(1000).eyelid, "half");
+  assert.equal(reflex.nextChange(1000), 1036);
+  assert.equal(reflex.pose(1036).eyelid, "closed");
+  assert.equal(reflex.nextChange(1036), 1084);
+  assert.equal(reflex.pose(1084).eyelid, "half");
+  assert.equal(reflex.nextChange(1084), 1145);
   assert.equal(reflex.pose(1145).eyelid, "open");
 });

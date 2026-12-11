@@ -205,7 +205,7 @@ def main() -> None:
 
     print("正在加载应用与语音模型，首次启动可能需要十几秒……", flush=True)
     application = create_app()
-    url = f"http://{args.host}:{port}/web/avatar-preview/index.html?live=1"
+    url = f"http://{args.host}:{port}/user"
     print(f"数字人页：{url}")
     if enabled and creds is not None:
         print(f"对话与 TTS：已读取凭据 {creds.name}（不打印 Key）")

@@ -12,7 +12,7 @@ const REASON = {
 const PLAYBACK = { started: "开始播报", ended: "播报结束", cancelled: "声音已停止", shown: "字幕已显示" };
 const HANDLING = {
   drop_cancelled: "已丢弃旧话轮事件", already_cancelled: "该话轮已取消",
-  scene_locked: "场景已锁定", ignore: "未应用",
+  scene_locked: "场景已锁定", ignore: "未应用", deferred_playback: "播报结束后更新",
 };
 const MEMORY = {
   "memory.saved": "记忆已保存", "memory.draft": "记忆等待确认", "memory.deleted": "记忆已删除",

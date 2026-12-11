@@ -97,12 +97,27 @@ def create_app(config=None):
         if "user_id" not in session:
             session["user_id"] = uuid4().hex
 
+    def has_avatar():
+        return ((avatar_page / "index.html").is_file()
+                and (avatar_assets / "avatar" / "manifest.json").is_file()
+                and (avatar_assets / "scene" / "manifest.json").is_file())
+
     @app.get("/")
     def index():
         ensure_user()
-        if ((avatar_page / "index.html").is_file()
-                and (avatar_assets / "avatar" / "manifest.json").is_file()
-                and (avatar_assets / "scene" / "manifest.json").is_file()):
+        return redirect("/user") if has_avatar() else render_template("integration.html")
+
+    @app.get("/user")
+    def user_page():
+        ensure_user()
+        if has_avatar():
+            return redirect("/web/avatar-preview/index.html?live=1&ui=user")
+        return render_template("integration.html")
+
+    @app.get("/demo")
+    def demo_page():
+        ensure_user()
+        if has_avatar():
             return redirect("/web/avatar-preview/index.html?live=1")
         return render_template("integration.html")
 

@@ -1,0 +1,26 @@
+{
+  "fixture_version": "labels-v2-replay-20261210",
+  "label_version": "cv-clip-v2-proposed-20261202",
+  "note": "12 个已知类各一条，外加未知类、混合、空输入、低分与超长五条边界；不含真人数据，分值是人写的测试值，不是模型输出。",
+  "cases": [
+    {"case_id": "known-neutral", "labels": [{"label_id": "neutral", "score": 0.82}], "expect": {"family": "resting", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-happiness", "labels": [{"label_id": "happiness", "score": 0.71}], "expect": {"family": "positive", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-surprise", "labels": [{"label_id": "surprise", "score": 0.66}], "expect": {"family": "orienting", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-sadness", "labels": [{"label_id": "sadness", "score": 0.58}], "expect": {"family": "tension", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-anger", "labels": [{"label_id": "anger", "score": 0.63}], "expect": {"family": "tension", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-disgust", "labels": [{"label_id": "disgust", "score": 0.52}], "expect": {"family": "tension", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-fear", "labels": [{"label_id": "fear", "score": 0.61}], "expect": {"family": "tension", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-contempt", "labels": [{"label_id": "contempt", "score": 0.47}], "expect": {"family": "tension", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-amusement", "labels": [{"label_id": "amusement", "score": 0.55}], "expect": {"family": "positive", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-confusion", "labels": [{"label_id": "confusion", "score": 0.49}], "expect": {"family": "orienting", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-engagement", "labels": [{"label_id": "engagement", "score": 0.44}], "expect": {"family": "orienting", "status": "ok", "min_labels": 1}},
+    {"case_id": "known-frustration", "labels": [{"label_id": "frustration", "score": 0.53}], "expect": {"family": "tension", "status": "ok", "min_labels": 1}},
+    {"case_id": "unknown-only", "labels": [{"label_id": "excitement", "score": 0.78}], "expect": {"family": "unknown", "status": "uncertain", "min_labels": 1, "unknown_kept": true}},
+    {"case_id": "unknown-mixed", "labels": [{"label_id": "happiness", "score": 0.55}, {"label_id": "excitement", "score": 0.61}], "expect": {"family": "positive", "status": "ok", "min_labels": 2, "unknown_kept": true}},
+    {"case_id": "known-kept-uncertain", "labels": [{"label_id": "happiness", "score": 0.2}], "expect": {"family": "positive", "status": "uncertain", "min_labels": 1, "unknown_kept": false}},
+    {"case_id": "duplicate-label", "labels": [{"label_id": "anger", "score": 0.5}, {"label_id": "anger", "score": 0.9}], "expect": {"family": "tension", "status": "ok", "min_labels": 1, "unknown_kept": false}},
+    {"case_id": "empty-input", "labels": [], "expect": {"status": "uncertain", "min_labels": 0, "unknown_kept": false}},
+    {"case_id": "low-score-dropped", "labels": [{"label_id": "anger", "score": 0.02}], "expect": {"status": "uncertain", "min_labels": 0, "unknown_kept": false}},
+    {"case_id": "too-many-labels", "labels": [{"label_id": "anger", "score": 0.9}, {"label_id": "sadness", "score": 0.8}, {"label_id": "fear", "score": 0.7}, {"label_id": "neutral", "score": 0.6}, {"label_id": "happiness", "score": 0.5}], "expect": {"family": "tension", "status": "ok", "min_labels": 3, "unknown_kept": false}}
+  ]
+}

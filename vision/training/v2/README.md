@@ -104,6 +104,19 @@ python -m vision.training.v2 export --manifest models/guo-clip-v1/manifest.json 
 
 ONNX 导出固定 opset 17，并用 ONNX Runtime CPU 对随机输入和均值输入逐输出核对；这仍不代表已经完成真实浏览器性能验收。输出是 label logits、VA、distribution logits、family logits：类别/家族用 sigmoid，分布用 softmax；未训练的头必须忽略。
 
+## 12 类 → family 映射与未知类降权
+
+`labels.v2.json` 的每个 label 自带 `family`（resting / positive / tension / orienting），`label-policy.v1.json` 只放策略常量：未知 `label_id` 按 0.5 降权**保留**、不整包丢弃；同一 label_id 只留最高分；超长截断优先保已知类；输出包固定 `volatile` / `ttl_ms=1500`；`apply(..., sink=...)` 对 `memory` / `facts` / `profile` / `archive` / `summary` 五个显式 sink 名称直接报错（不是通用写入护栏）。
+
+```powershell
+python -m vision.training.v2.label_policy validate
+python -m vision.training.v2.label_policy replay
+python -m pytest -q vision/training/v2/test_label_policy.py
+node --test vision/training/v2/label_policy.test.mjs
+```
+
+2026-12-10 实测：`validate` 12 类 / 4 family 一致，`replay` 19 例全过，`pytest` 15 passed，`node` 9 pass。family 只是工程分组，不产出准确率，也不代表已经接入实时链路；完整说明见 [`../labels-v2-family-map.md`](../labels-v2-family-map.md)。
+
 ## 给王杰、陈尧武的交接
 
 `labels.v2.json` 与 `features.v2.json` 是首要接口。ONNX 包含权重、标签顺序、预处理、受训类别掩码、头启用状态、哈希及阈值。`inference.mjs` 提供浏览器统计特征和四状态门控函数：只使用当前与过去的窗口，输入过期或不足时不输出旧标签。

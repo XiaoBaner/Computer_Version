@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "policy_version": "cv-label-policy-v1-20261210",
+  "label_version": "cv-clip-v2-proposed-20261202",
+  "source": "vision/training/labels.v2.json",
+  "families": ["resting", "positive", "tension", "orienting"],
+  "family_note": "family 只是工程分组，用于在 12 类不稳时给下游一个更粗但仍不做结论的量；不是心理诊断类别，也不能据此推断人格、动机或病情。",
+  "unknown": {
+    "family": "unknown",
+    "weight": 0.5,
+    "keep": true,
+    "reason": "模型或上游给出不在 labels.v2 里的 label_id 时，只对该条降权保留，不丢弃整包；否则一次未知类就会让整轮没有视觉弱线索。"
+  },
+  "emission": {
+    "min_score": 0.05,
+    "min_known_score": 0.3,
+    "max_labels": 3,
+    "empty_is_valid": true
+  },
+  "privacy": {
+    "volatile": true,
+    "ttl_ms": 1500,
+    "forbidden_sinks": ["memory", "facts", "profile", "archive", "summary"],
+    "note": "标签与置信度只在本轮短窗口内作为弱线索使用，不得写入用户事实库、档案或长期记忆；写入前必须经过用户确认的独立流程。"
+  },
+  "claim": "本策略只规定「12 类如何映射到 4 个工程分组」与「未知类如何降权保留」，不产出准确率，也不替代 vision/runtime 的实时分类器。"
+}

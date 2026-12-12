@@ -205,7 +205,7 @@ button.primary:hover:not(:disabled) { background: var(--focus-ring); color: var(
 }
 #user-tools .session-details { min-width: 0; }
 #user-tools .session-details[open] { flex-basis: 100%; }
-#user-tools :is(ol, ul) {
+#user-tools ol {
   max-height: 13rem;
   overflow: auto;
   padding: 0 0 0 1.25rem;

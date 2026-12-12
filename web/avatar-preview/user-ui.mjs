@@ -1,16 +1,28 @@
-// 用户页沿用同一个会话，只在当前标签页保存主动结束的对话。
-const HISTORY_KEY = "psyche-user-history-v1";
-const MAX_SESSIONS = 20;
-const dateFormat = new Intl.DateTimeFormat("zh-CN", {
-  month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
-});
-
-function isArchivedSession(value) {
-  return typeof value?.endedAt === "number"
-    && Number.isFinite(new Date(value.endedAt).getTime())
-    && Array.isArray(value.messages) && value.messages.length > 0
-    && value.messages.every((message) => ["user", "assistant"].includes(message?.role)
-      && typeof message.text === "string" && message.text.trim());
+// 只有用户主动结束才关闭服务端会话。断网重连、刷新和 pagehide 不触发此操作。
+export async function closeRemoteSession({ session_id, features }, request = fetch) {
+  const id = encodeURIComponent(session_id);
+  const options = { cache: "no-store", signal: AbortSignal.timeout(5000), redirect: "error" };
+  async function closeArchive() {
+    if (!features.archive_close) return;
+    const consent = await request("/api/archives/consent", options);
+    if (!consent.ok) throw new Error("无法确认归档授权");
+    const { enabled } = await consent.json();
+    if (enabled === false) return;
+    if (enabled !== true) throw new Error("归档授权状态未知");
+    const result = await request(`/api/archives/${id}/close`, { ...options, method: "POST" });
+    // 授权可能在会话开始后才开启，或在关闭前被撤回。
+    if (result.status !== 204 && result.status !== 404) throw new Error("归档关闭失败");
+  }
+  async function closeSession() {
+    if (!features.session_close) return;
+    const result = await request(`/api/session/${id}`, { ...options, method: "DELETE" });
+    if (result.status !== 204) throw new Error("会话关闭失败");
+  }
+  const results = await Promise.allSettled([closeSession(), closeArchive()]);
+  if (results.some(({ status }) => status === "rejected")) {
+    return "本页对话已结束，未能确认服务端关闭状态。";
+  }
+  return features.session_close ? "对话已结束。" : "本页对话已结束，当前服务暂不支持关闭服务端会话。";
 }
 
 function messageRow({ role, text }) {
@@ -30,132 +42,61 @@ export function createUserClient({ onEnd }) {
   const endedPanel = document.querySelector("#session-ended");
   const restartButton = document.querySelector("#restart-session");
   const currentMessages = document.querySelector("#user-current-messages");
-  const historyList = document.querySelector("#user-history-list");
-  const archivedMessages = document.querySelector("#user-history-messages");
-  const backButton = document.querySelector("#user-history-current");
-  const clearButton = document.querySelector("#clear-user-history");
-  const historyStatus = document.querySelector("#user-history-status");
-  const messages = [];
+  const endStatus = document.querySelector("#end-status");
   const seenInputs = new Set();
   const lastSentenceByTurn = new Map();
-  let sessions = [];
-  let hasStoredValue = false;
+  let activeSession;
+  let lastTurn;
   let ended = false;
-  let selected;
-
-  function closeReview({ restoreFocus = false } = {}) {
-    archivedMessages.replaceChildren();
-    archivedMessages.hidden = true;
-    backButton.hidden = true;
-    selected?.removeAttribute("aria-current");
-    if (restoreFocus) selected?.focus();
-    selected = undefined;
-  }
-
-  function showReview(session, button) {
-    selected?.removeAttribute("aria-current");
-    selected = button;
-    selected.setAttribute("aria-current", "true");
-    archivedMessages.replaceChildren(...session.messages.map(messageRow));
-    archivedMessages.hidden = false;
-    backButton.hidden = false;
-  }
-
-  function renderHistory(notice = "") {
-    closeReview();
-    const rows = sessions.map((session) => {
-      const row = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      const first = session.messages.find(({ role }) => role === "user") ?? session.messages[0];
-      const preview = first.text.trim().replace(/\s+/g, " ");
-      button.textContent = preview.length > 24 ? preview.slice(0, 24) + "…" : preview;
-      const date = new Date(session.endedAt);
-      const time = document.createElement("time");
-      time.dateTime = date.toISOString();
-      time.textContent = dateFormat.format(date);
-      button.append(" · ", time);
-      button.addEventListener("click", () => showReview(session, button));
-      row.append(button);
-      return row;
-    });
-    historyList.replaceChildren(...rows);
-    clearButton.disabled = !hasStoredValue && !sessions.length;
-    historyStatus.textContent = notice || (sessions.length ? "" : "还没有历史会话。");
-  }
 
   function addMessage(role, value, turn) {
     const text = value.trim();
     if (!text) return;
     // 句子按播报顺序追加；同一话轮相邻的句子留在同一条消息里。
-    const last = messages.at(-1);
     const follow = currentMessages.scrollHeight - currentMessages.clientHeight
       - currentMessages.scrollTop <= 32;
-    if (role === "assistant" && last?.role === role && last.turn === turn) {
-      last.text += "\n" + text;
-      currentMessages.lastElementChild.querySelector("p").textContent = last.text;
+    if (role === "assistant" && turn === lastTurn && currentMessages.lastElementChild) {
+      currentMessages.lastElementChild.querySelector("p").append("\n" + text);
     } else {
-      messages.push({ role, text, turn });
       currentMessages.append(messageRow({ role, text }));
     }
+    lastTurn = role === "assistant" ? turn : undefined;
     if (follow) currentMessages.scrollTop = currentMessages.scrollHeight;
   }
 
-  function end() {
+  async function end() {
     if (ended) return;
     ended = true;
     endButton.hidden = true;
     document.body.dataset.session = "ended";
     onEnd();
+    currentMessages.replaceChildren();
+    currentMessages.parentElement.hidden = true;
     endedPanel.hidden = false;
-    if (messages.length) {
-      const session = {
-        endedAt: Date.now(),
-        messages: messages.map(({ role, text }) => ({ role, text })),
-      };
-      sessions = [session, ...sessions].slice(0, MAX_SESSIONS);
-      try {
-        sessionStorage.setItem(HISTORY_KEY, JSON.stringify(sessions));
-        hasStoredValue = true;
-        renderHistory();
-      } catch {
-        renderHistory("浏览器未保存这次对话，仍可在当前页面查看。");
-      }
-    }
-    restartButton.focus();
-  }
-
-  function clearHistory() {
-    sessions = [];
+    restartButton.disabled = true;
+    endStatus.textContent = "正在结束对话…";
     try {
-      sessionStorage.removeItem(HISTORY_KEY);
-      hasStoredValue = false;
-      renderHistory("已清除当前标签页的历史。");
+      endStatus.textContent = await closeRemoteSession(activeSession);
     } catch {
-      renderHistory("页面中的历史已清除，浏览器暂时无法清除已保存的记录。");
+      endStatus.textContent = "本页对话已结束，未能确认服务端关闭状态。";
+    } finally {
+      restartButton.disabled = false;
+      restartButton.focus();
     }
-  }
-
-  let readNotice = "";
-  try {
-    const raw = sessionStorage.getItem(HISTORY_KEY);
-    hasStoredValue = raw !== null;
-    if (hasStoredValue) {
-      const saved = JSON.parse(raw);
-      if (Array.isArray(saved)) sessions = saved.filter(isArchivedSession).slice(0, MAX_SESSIONS);
-    }
-  } catch {
-    readNotice = "暂时无法读取当前标签页的历史。";
   }
 
   endButton.addEventListener("click", end);
   restartButton.addEventListener("click", () => location.assign("/user"));
-  backButton.addEventListener("click", () => closeReview({ restoreFocus: true }));
-  clearButton.addEventListener("click", clearHistory);
-  renderHistory(readNotice);
   tools.hidden = false;
 
   return {
+    begin(bootstrap) {
+      activeSession = bootstrap;
+      currentMessages.replaceChildren();
+      lastTurn = undefined;
+      seenInputs.clear();
+      lastSentenceByTurn.clear();
+    },
     observe(event, result) {
       if (ended || result !== "handle" || event.type !== "transcript" || !event.is_final) return;
       const { input_id, text } = event;

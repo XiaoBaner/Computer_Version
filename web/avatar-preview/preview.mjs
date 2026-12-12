@@ -433,7 +433,10 @@ function setupLivePanel() {
     userClient = createUserClient({
       onEnd() {
         dispose();
-        liveView = { ...liveView, state: "closing", mouth: "closed", mouthLevel: 0 };
+        liveView = {
+          ...createReplay(), scene: liveView.scene, state: "closing",
+          caption: "对话已结束。", mouth: "closed", mouthLevel: 0,
+        };
         livePanel.connection("ended", "对话已结束");
         render();
       },
@@ -472,6 +475,7 @@ export function mount(bootstrap, send, adapters = {}) {
   scheduleBlink();
   setupLivePanel();
   if (inspector.isOpen()) startFrameMeter();
+  userClient?.begin(bootstrap);
   livePanel.setup(bootstrap, ambientEnabled);
   visionPanel.resetHistory();
   visionPanel.show(Boolean(bootstrap.features.vision && navigator.mediaDevices));
@@ -491,7 +495,7 @@ export function mount(bootstrap, send, adapters = {}) {
       render();
     },
     onEvent(event, result) {
-      livePanel.timeline.event("收", event, result);
+      if (!userMode) livePanel.timeline.event("收", event, result);
       if (result === "handle" && event.type === "reply.text") livePanel.reply(event.text);
       userClient?.observe(event, result);
       adapters.onEvent?.(event, result);
@@ -750,7 +754,9 @@ async function initialize() {
         });
       },
       onStatus: (state, message) => livePanel.connection(state, message),
-      onSend: (event) => livePanel.timeline.event("发", event),
+      onSend(event) {
+        if (!userMode) livePanel.timeline.event("发", event);
+      },
       onUnconfirmed: (texts) => livePanel.recoverDraft(texts),
     });
     connection.open();

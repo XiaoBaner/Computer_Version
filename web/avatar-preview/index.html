@@ -104,20 +104,12 @@
         <div id="user-tools" hidden>
           <details class="session-details">
             <summary>本次对话记录</summary>
+            <p class="hint">本页记录会在结束对话时清空，不会存入浏览器历史会话。</p>
             <ol id="user-current-messages" class="user-messages" aria-label="本次对话记录" tabindex="0"></ol>
-          </details>
-          <details id="user-history" class="session-details">
-            <summary>历史会话</summary>
-            <p class="hint">结束的对话仅保留在本浏览器标签页，可随时清除。</p>
-            <p id="user-history-status" class="hint" role="status"></p>
-            <ul id="user-history-list" aria-label="历史会话列表"></ul>
-            <button id="user-history-current" type="button" hidden>返回历史列表</button>
-            <ol id="user-history-messages" class="user-messages" aria-label="选中的历史对话" tabindex="0" hidden></ol>
-            <button id="clear-user-history" type="button">清除历史</button>
           </details>
           <button id="end-session" type="button" disabled>结束对话</button>
           <div id="session-ended" hidden>
-            <p role="status">对话已结束。</p>
+            <p id="end-status" role="status"></p>
             <button id="restart-session" class="primary" type="button">重新开始</button>
           </div>
         </div>

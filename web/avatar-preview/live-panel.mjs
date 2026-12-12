@@ -119,6 +119,14 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
       if (transportStatus.textContent !== transport) transportStatus.textContent = transport;
       retry.hidden = state !== "offline";
       if (userMode) end.disabled = state === "ended";
+      if (state === "ended") {
+        input.value = "";
+        transcript.textContent = "";
+        transcriptRow.hidden = true;
+        replyProgress.hidden = true;
+        explanation.hidden = true;
+        setMemoryOpen(false);
+      }
       syncControls();
     },
     view(view, activeTurn) {

@@ -72,3 +72,30 @@ def test_integration_is_available_when_avatar_assets_are_missing(app, path):
 
     assert response.status_code == 200
     assert "/static/integration.js" in response.text
+
+
+@pytest.mark.parametrize(("session_close", "archive_close", "consent"), [
+    (False, False, False),
+    (True, True, False),
+    (False, True, True),
+    (True, True, True),
+])
+def test_bootstrap_reports_available_close_apis(
+    app, avatar_assets, monkeypatch, session_close, archive_close, consent,
+):
+    # Simulate independent rollout of the two integration routes.
+    for name, available in [
+        ("close_session", session_close),
+        ("close_archive", archive_close),
+        ("archive_consent", consent),
+    ]:
+        if available:
+            monkeypatch.setitem(app.view_functions, name, lambda: ("", 204))
+        else:
+            monkeypatch.delitem(app.view_functions, name, raising=False)
+
+    client = app.test_client()
+    client.get("/user")
+    response = client.get("/api/session/bootstrap", headers={"X-Page-ID": "page"})
+    assert response.json["features"]["session_close"] is session_close
+    assert response.json["features"]["archive_close"] is (archive_close and consent)

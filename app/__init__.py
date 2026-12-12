@@ -172,6 +172,9 @@ def create_app(config=None):
             "voice": logical.voice or media.default_voice, "voices": list(media.voices),
             "features": {"asr": media.open_asr is not None, "tts": media.synthesize is not None,
                          "vision": vision_enabled, "memory": True,
+                         "session_close": "close_session" in app.view_functions,
+                         "archive_close": ("archive_consent" in app.view_functions
+                                           and "close_archive" in app.view_functions),
                          "vision_revision": catalog["vision_revision"] if vision_enabled else 1},
         }
 

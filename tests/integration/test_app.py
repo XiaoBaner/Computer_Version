@@ -256,6 +256,80 @@ def test_cancel_drops_late_reply(app, origin, monkeypatch):
         release.set()
 
 
+def test_archive_http_and_websocket_lifecycle(app, origin, caplog):
+    owner, outsider = app.test_client(), app.test_client()
+    for browser in (owner, outsider):
+        browser.get("/")
+    same_origin = {"Origin": "http://localhost"}
+    consent = "/api/archives/consent"
+    assert app.test_client().get(consent).status_code == 401
+    assert owner.get(consent).json == {"enabled": False}
+    assert owner.patch(consent, json={"enabled": True}).status_code == 403
+    assert owner.patch(consent, headers=same_origin, json={"enabled": "true"}).status_code == 400
+
+    def ask(ws, sid, input_id, text):
+        send(ws, sid, "input.text", input_id=input_id, text=text)
+        turn = receive_matching(
+            ws, sid, "turn.state", lambda item: item.get("input_id") == input_id,
+        )
+        return receive_matching(ws, sid, "reply.text", lambda item: item["turn_id"] == turn["turn_id"])
+
+    off_sid = bootstrap(owner, "archive-off")
+    with connect(owner, origin) as ws:
+        ready(ws, off_sid)
+        ask(ws, off_sid, "off-input", "这是未授权的测试文字。")
+        assert owner.get(f"/api/archives/{off_sid}").status_code == 404
+
+    assert owner.patch(consent, headers=same_origin, json={"enabled": True}).json == {"enabled": True}
+    sid = bootstrap(owner, "archive-source")
+    path = f"/api/archives/{sid}"
+    with connect(owner, origin) as ws:
+        ready(ws, sid)
+        first = ask(ws, sid, "original", "答辩原定在周四。")
+        shown(ws, sid, first)
+        ask(ws, sid, "correction", "我说错了，改成周五。")
+        ask(ws, sid, "excluded", "我想讨论用药和处方。")
+        archive = owner.get(path).json
+        assert [turn["text"] for turn in archive["turns"]] == ["答辩原定在周四。", "我说错了，改成周五。"]
+        assert archive["turns"][0]["sentences"] == [
+            {"sentence_id": first["sentence_id"], "text": first["text"]},
+        ]
+        assert archive["turns"][1]["sentences"] == []
+        assert outsider.get(path).status_code == 404
+        assert outsider.post(f"{path}/close", headers=same_origin).status_code == 404
+        assert outsider.delete(path, headers=same_origin).status_code == 404
+        assert outsider.get("/api/archives").json == {"items": []}
+        assert owner.post(f"{path}/close", headers=same_origin).status_code == 204
+        assert owner.get(path).json["closed_at"] is not None
+        ask(ws, sid, "archived-closed", "这段文字在归档关闭后。")
+        assert len(owner.get(path).json["turns"]) == 2
+
+    later = bootstrap(owner, "archive-later")
+    with connect(owner, origin) as ws:
+        ready(ws, later)
+        found = ask(ws, later, "recall", "答辩是星期几？")
+        assert found["text"] == "你刚才说的是周五。"
+        assert owner.delete(path, headers=same_origin).status_code == 204
+        assert owner.get(path).status_code == 404
+
+    after_delete = bootstrap(owner, "archive-after-delete")
+    with connect(owner, origin) as ws:
+        ready(ws, after_delete)
+        withdrawn = ask(ws, after_delete, "deleted", "答辩是星期几？")
+        assert "周五" not in withdrawn["text"]
+        assert owner.patch(consent, headers=same_origin, json={"enabled": False}).json == {"enabled": False}
+        ask(ws, after_delete, "after-revoke", "撤回后不保存这段文字。")
+        assert owner.get("/api/archives").json == {"items": []}
+        assert owner.patch(consent, headers=same_origin, json={"enabled": True}).json == {"enabled": True}
+        ask(ws, after_delete, "after-opt-in", "旧会话不会重新创建档案。")
+        assert owner.get("/api/archives").json == {"items": []}
+
+    audit = [record.message for record in caplog.records if "对话审计" in record.message]
+    assert any(f"session_id={sid} turn_id={first['turn_id']}" in line
+               and first["sentence_id"] in line for line in audit)
+    assert all("答辩" not in line and "用药" not in line for line in audit)
+
+
 def test_memory_http_lifecycle_and_isolation(app):
     a, b = app.test_client(), app.test_client()
     assert a.get("/api/memories").status_code == 401

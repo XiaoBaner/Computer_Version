@@ -11,7 +11,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_from_
 from flask_sock import Sock
 
 from conversation import service
-from conversation.memory import DomainError, MemoryStore, digest, invalid
+from conversation.memory import DomainError, MemoryStore, digest, invalid, missing
 from conversation.provider import ChatProvider
 from tools.replay_contract import CONTRACTS
 
@@ -178,6 +178,36 @@ def create_app(config=None):
         if not isinstance(data, dict):
             raise invalid("请求正文必须是 JSON 对象。")
         return data
+
+    @app.get("/api/archives/consent")
+    def archive_consent():
+        return {"enabled": service.archive_operation("archive_consent", current_user())}
+
+    @app.patch("/api/archives/consent")
+    def update_archive_consent():
+        user_id = current_user()
+        enabled = service.archive_operation("set_archive_consent", user_id,
+                                            memory_body().get("enabled"))
+        return {"enabled": enabled}
+
+    @app.get("/api/archives")
+    def list_archives():
+        return {"items": service.archive_operation("list_archives", current_user())}
+
+    @app.get("/api/archives/<session_id>")
+    def export_archive(session_id):
+        return service.archive_operation("export_archive", current_user(), session_id)
+
+    @app.post("/api/archives/<session_id>/close")
+    def close_archive(session_id):
+        if not service.archive_operation("close_archive_session", current_user(), session_id):
+            raise missing()
+        return "", 204
+
+    @app.delete("/api/archives/<session_id>")
+    def delete_archive(session_id):
+        service.archive_operation("delete_archive", current_user(), session_id)
+        return "", 204
 
     @app.patch("/api/memories/<memory_id>")
     def update_memory(memory_id):

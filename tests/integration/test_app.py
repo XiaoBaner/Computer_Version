@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 from contextlib import contextmanager
 from base64 import b64decode, b64encode
 from functools import partial
@@ -7,12 +8,13 @@ from threading import Event, Thread
 from urllib.error import URLError
 
 import pytest
-from simple_websocket import Client
+from simple_websocket import Client, ConnectionClosed
 from werkzeug.serving import make_server
 from werkzeug.test import EnvironBuilder
 
 from app import create_app
 from app.media import Media
+from app.transport import LogicalSession, SessionRegistry
 from conversation import service
 from tools.replay_contract import CONTRACTS, check_value, validate_message
 from voice.asr import FixtureBackend, SegmentInfo, Utterance, open_stream
@@ -289,6 +291,111 @@ def test_memory_http_lifecycle_and_isolation(app):
     deleted = a.delete(item, headers=origin)
     assert deleted.status_code == 204 and not deleted.data
     assert a.get("/api/memories").json == {"items": []}
+
+
+def test_close_session_deletes_its_summary(app, origin, monkeypatch):
+    owner, other = app.test_client(), app.test_client()
+    for client in (owner, other):
+        client.get("/")
+    with owner.session_transaction() as cookie:
+        uid = cookie["user_id"]
+    store = app.extensions["psyche_memory"]
+    sid = bootstrap(owner)
+    sibling = bootstrap(owner, "page-b")
+    store.save_summary(uid, sibling, {})
+    older_session = "session-from-a-restarted-process"
+    store.save_summary(uid, older_session, {})
+    store.record_source(uid, sid, "memory-source", "input-memory", "语速慢一点",
+                        save_authorized=True, authorized_text="语速慢一点")
+    service.apply_memory(uid, {
+        "op": "save", "request_id": "memory-keep", "session_id": sid,
+        "source_turn_id": "memory-source", "kind": "preference", "value": "语速慢一点",
+    })
+    existing_memories = owner.get("/api/memories").json
+    assert len(existing_memories["items"]) == 1
+
+    persisted = Event()
+    refresh_summary = service.refresh_summary
+
+    def record_refresh(ctx, text, history):
+        result = refresh_summary(ctx, text, history)
+        persisted.set()
+        return result
+
+    monkeypatch.setattr(service, "refresh_summary", record_refresh)
+    with connect(owner, origin) as ws:
+        ready(ws, sid)
+        receive_matching(ws, sid, "reply.text")
+        send(ws, sid, "input.text", input_id="goal", text="我想练习公开发言。")
+        receive_matching(ws, sid, "transcript", lambda item: item["input_id"] == "goal")
+        turn = receive_matching(ws, sid, "turn.state", lambda item: item.get("input_id") == "goal")
+        receive_matching(ws, sid, "reply.text", lambda item: item["turn_id"] == turn["turn_id"])
+    assert persisted.wait(3)
+    assert store.read_summary(uid, sid) is not None
+    assert bootstrap(owner) == sid
+
+    path = f"/api/session/{sid}"
+    same_origin = {"Origin": "http://localhost"}
+    assert owner.delete(path, headers={"Origin": "https://other.example.test"}).status_code == 403
+    assert app.test_client().delete(path, headers=same_origin).status_code == 401
+    assert other.delete(path, headers=same_origin).status_code == 204
+    assert store.read_summary(uid, sid) is not None
+
+    with connect(owner, origin) as ws:
+        ready(ws, sid)
+        assert receive(ws, sid, "turn.state")["reason"] == "reconnected"
+        assert owner.delete(path, headers=same_origin).status_code == 204
+        with pytest.raises(ConnectionClosed):
+            ws.receive(timeout=3)
+
+    assert owner.delete(path, headers=same_origin).status_code == 204
+    assert store.read_summary(uid, sid) is None
+    assert store.read_summary(uid, sibling) is not None
+    assert owner.get("/api/memories").json == existing_memories
+    assert owner.delete(f"/api/session/{older_session}", headers=same_origin).status_code == 204
+    assert store.read_summary(uid, older_session) is None
+    with connect(owner, origin) as ws:
+        ready(ws, sid)
+        assert receive(ws, sid, "session.error")["code"] == "SESSION_EXPIRED"
+    assert bootstrap(owner) != sid
+
+
+def test_close_session_blocks_deferred_summary_refresh(app, origin, monkeypatch):
+    client = app.test_client()
+    client.get("/")
+    with client.session_transaction() as cookie:
+        uid = cookie["user_id"]
+    sid = bootstrap(client)
+    store = app.extensions["psyche_memory"]
+    store.save_summary(uid, sid, {})
+    queued = []
+    submit = SessionRegistry.submit
+
+    def defer_summary(registry, fn, *args):
+        if getattr(fn, "__func__", None) is LogicalSession.refresh_summary:
+            queued.append(partial(fn, *args))
+            return Future()
+        return submit(registry, fn, *args)
+
+    monkeypatch.setattr(SessionRegistry, "submit", defer_summary)
+    with connect(client, origin) as ws:
+        ready(ws, sid)
+        greeting = receive(ws, sid, "turn.state")["turn_id"]
+        for i in range(10):
+            input_id = f"input-{i}"
+            send(ws, sid, "input.text", input_id=input_id, text="我想练习公开发言。")
+            turn = receive_matching(
+                ws, sid, "turn.state", lambda item: item.get("input_id") == input_id,
+            )["turn_id"]
+            assert turn != greeting
+            receive_matching(ws, sid, "reply.text", lambda item: item["turn_id"] == turn)
+        assert len(queued) == 1
+        assert client.delete(f"/api/session/{sid}", headers={"Origin": "http://localhost"}).status_code == 204
+        queued[0]()
+        assert store.read_summary(uid, sid) is None
+        with pytest.raises(ConnectionClosed):
+            while ws.receive(timeout=3) is not None:
+                pass
 
 
 def test_voice_interrupt_and_text_fallback(app, origin, media):

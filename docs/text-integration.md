@@ -13,6 +13,17 @@ python -X utf8 -m app
 
 默认在 Flask 的 `instance/` 保存会话签名密钥和 SQLite 文件。可用环境变量 `PSYCHE_SECRET_KEY` 与 `PSYCHE_MEMORY_DB` 指定其值或路径。此入口供单进程本机联调。
 
+## 结束会话并删除摘要
+
+显式结束时，使用当前浏览器身份向 `DELETE /api/session/<session_id>` 发同源请求。会话 ID 取自 bootstrap 响应。成功返回 `204`，重复请求同一 ID 也返回 `204`。
+
+```js
+const response = await fetch(`/api/session/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+if (!response.ok) throw new Error(`结束会话失败（${response.status}）`);
+```
+
+关闭后旧会话不可重连，使用原页面 ID 再 bootstrap 会取得新会话。删除只作用于当前身份的指定会话摘要，保留其他会话及已确认的记忆。临时断网或 WebSocket 断开继续支持同页恢复，会保留摘要。此 HTTP 入口沿用签名 Cookie 与 Origin 校验。
+
 ## 跨设备 HTTPS / WSS
 
 统一启动入口是 `python -m app`。本机回环可直接用 HTTP/WS。跨设备监听必须提供与访问地址匹配、演示设备已信任的 PEM 证书和私钥。

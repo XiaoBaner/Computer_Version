@@ -56,10 +56,13 @@ class Turn:
 
 
 class LogicalSession:
-    def __init__(self, user_id):
+    def __init__(self, user_id, page_id):
         self.id = uuid4().hex
         self.user_id = user_id
+        self.page_id = page_id
         self.lock = Lock()
+        self.summary_lock = Lock()
+        self.summary_sealed = False
         self.owner = None
         self.last_seen = monotonic()
         self.opened = False
@@ -116,6 +119,16 @@ class LogicalSession:
                 self.active.audio_future.cancel()
             self.active = None
 
+    def refresh_summary(self, logger, ctx, text, history):
+        # SQLite I/O stays off the WebSocket lock. Explicit close serializes
+        # deletion with every refresh, including work already in the executor.
+        try:
+            with self.summary_lock:
+                if not self.summary_sealed:
+                    service.refresh_summary(ctx, text, history)
+        except Exception:
+            logger.exception("摘要刷新失败，已忽略")
+
     def context(self, turn_id, input_id=None):
         now = monotonic()
         state = self.affect_state
@@ -150,17 +163,35 @@ class SessionRegistry:
             for key, session in list(self.pages.items()):
                 with session.lock:
                     if session.owner is None and session.last_seen < cutoff:
+                        with session.summary_lock:
+                            session.summary_sealed = True
                         del self.pages[key]
                         del self.sessions[session.id]
             key = (user_id, page_id)
             if key not in self.pages:
-                session = LogicalSession(user_id)
+                session = LogicalSession(user_id, page_id)
                 self.pages[key] = session
                 self.sessions[session.id] = session
             session = self.pages[key]
             with session.lock:
                 session.last_seen = monotonic()
             return session
+
+    def close_session(self, user_id, session_id, store):
+        with self.lock:
+            session = self.sessions.get(session_id)
+            if session is not None and session.user_id == user_id:
+                with session.lock, session.summary_lock:
+                    store.delete_summary(user_id, session_id)
+                    session.summary_sealed = True
+                    session.stop_turn()
+                    session.owner = None
+                    del self.pages[(user_id, session.page_id)]
+                    del self.sessions[session_id]
+                return
+        # A summary may outlive the registry after expiry or restart. Only the
+        # caller's row can be deleted, regardless of whether the ID is known.
+        store.delete_summary(user_id, session_id)
 
     def claim(self, user_id, session_id, owner):
         with self.lock:
@@ -336,17 +367,10 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if logical.turn_seq % 10 == 0:
             # 快照必须在 WebSocket 线程里取：后台线程 list(deque) 与主循环的
             # append 并发时会抛 "deque mutated during iteration"。
-            history_snapshot = list(logical.history)
-
-            def refresh():
-                try:
-                    service.refresh_summary(turn.ctx, text, history_snapshot)
-                except Exception:
-                    # 摘要是下一轮的背景增强，写入失败不能丢当前回复。
-                    logger.exception("摘要刷新失败，已忽略")
             # 不在 WebSocket 循环里等 SQLite；槽位用满时跳过本轮，下个
             # 十轮或断开时仍会落盘。
-            registry.submit(refresh)
+            registry.submit(logical.refresh_summary, logger, turn.ctx, text,
+                            list(logical.history))
         send("transcript", input_id=input_id, text=text, is_final=True)
         expression = {"expression": "attentive"} if logical.vision_at > monotonic() - 1.5 else {}
         state(turn.id, "preparing", reason, input_id=input_id, **expression)
@@ -702,6 +726,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     except (ConnectionClosed, ConnectionError):
         pass
     finally:
+        checkpoint = None
         if logical is not None:
             with logical.lock:
                 if logical.owner is owner:
@@ -709,14 +734,12 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                     logical.owner = None
                     logical.clear_live_vision()
                     logical.last_seen = monotonic()
-            # A session that ends between the every-10 cadence must still
-            # persist what it already said; a failure here is non-fatal.
-            try:
-                if logical.last_turn_id and any(
-                        item.get("role") == "user" for item in logical.history):
-                    service.refresh_summary(logical.context(logical.last_turn_id),
-                                            "", list(logical.history))
-            except Exception:
-                logger.exception("会话结束时摘要落盘失败，已忽略")
+                    if logical.last_turn_id and any(
+                            item.get("role") == "user" for item in logical.history):
+                        checkpoint = logical.context(logical.last_turn_id)
+        # A dropped socket may reconnect to the same logical session. Save
+        # its checkpoint unless an explicit close has already sealed it.
+        if checkpoint is not None:
+            logical.refresh_summary(logger, checkpoint, "", checkpoint["history"])
         if asr is not None:
             asr.close()

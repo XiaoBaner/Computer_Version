@@ -164,6 +164,11 @@ def create_app(config=None):
     def memories():
         return {"items": service.list_memories(current_user())}
 
+    @app.delete("/api/session/<session_id>")
+    def close_session(session_id):
+        registry.close_session(current_user(), session_id, store)
+        return "", 204
+
     def memory_command(op, key, resource_id, **fields):
         user_id = current_user()
         command = dict(

@@ -23,11 +23,27 @@ export function audienceStatus({ state }) {
   return states[state] ?? states.ready;
 }
 
+export function composeAvatarPose(view, local) {
+  const listening = ["ready", "listening", "waiting"].includes(view.state);
+  const expression = (listening && local?.expression) || view.expression;
+  const responding = view.state === "speaking" || (view.state === "listening" && view.voiceQueued);
+  return {
+    ...view,
+    expression,
+    eyeExpression: responding ? "neutral" : expression,
+    eyelid: local?.eyelid ?? "open",
+    gazeX: responding ? 0 : (local?.gazeX ?? 0),
+    gazeY: responding ? 0 : (local?.gazeY ?? 0),
+  };
+}
+
 export function createReflex({ now = () => performance.now(), onLatency = () => {} } = {}) {
   const state = {
     expression: null,
     gazeX: 0,
     gazeY: 0,
+    blinkClosedAt: 0,
+    blinkReopenAt: 0,
     blinkUntil: 0,
     nodUntil: 0,
     aversionUntil: 0,
@@ -40,11 +56,14 @@ export function createReflex({ now = () => performance.now(), onLatency = () => 
   let mouthActive = false;
 
   function triggerBlink(at, duration = 145, source = null) {
-    if (at - state.lastBlinkAt < 180) return false;
+    if (at < state.blinkUntil || at - state.lastBlinkAt < 180) return false;
     if (source !== null && source === state.lastBlinkSource) return false;
+    const durationMs = clamp(finite(duration) ? duration : 145, 80, 260);
     state.lastBlinkAt = at;
     state.lastBlinkSource = source;
-    state.blinkUntil = at + clamp(duration, 80, 260);
+    state.blinkClosedAt = at + Math.round(durationMs * 0.25);
+    state.blinkReopenAt = at + Math.round(durationMs * 0.58);
+    state.blinkUntil = at + durationMs;
     return true;
   }
 
@@ -175,9 +194,13 @@ export function createReflex({ now = () => performance.now(), onLatency = () => 
 
   function pose(at = now()) {
     const time = finite(at) ? at : now();
+    let eyelid = "open";
+    if (time >= state.lastBlinkAt && time < state.blinkUntil) {
+      eyelid = time >= state.blinkClosedAt && time < state.blinkReopenAt ? "closed" : "half";
+    }
     return {
       expression: time < state.expressionUntil ? state.expression : null,
-      eyelid: time < state.blinkUntil ? "closed" : "open",
+      eyelid,
       gazeX: time < state.aversionUntil ? state.gazeX : 0,
       gazeY: time < state.aversionUntil ? state.gazeY : 0,
       nod: time < state.nodUntil,
@@ -197,8 +220,11 @@ export function createReflex({ now = () => performance.now(), onLatency = () => 
     debug,
     pose,
     nextChange(at = now()) {
-      return Math.min(...[state.blinkUntil, state.aversionUntil, state.expressionUntil]
-        .filter((deadline) => deadline > at));
+      const deadlines = [
+        state.blinkClosedAt, state.blinkReopenAt, state.blinkUntil,
+        state.aversionUntil, state.expressionUntil,
+      ];
+      return Math.min(...deadlines.filter((deadline) => deadline > at));
     },
     recordPaint,
     blink(at = now(), duration = 145) { triggerBlink(at, duration); },
@@ -207,6 +233,7 @@ export function createReflex({ now = () => performance.now(), onLatency = () => 
       state.expression = null;
       mouthActive = false;
       state.gazeX = state.gazeY = 0;
+      state.blinkClosedAt = state.blinkReopenAt = 0;
       state.blinkUntil = state.nodUntil = state.aversionUntil = state.expressionUntil = 0;
       state.lastBlinkAt = state.lastNodAt = -Infinity;
       state.lastBlinkSource = state.lastNodSource = null;

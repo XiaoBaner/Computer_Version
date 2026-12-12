@@ -1,6 +1,6 @@
 import { createTeacherTimeline } from "./teacher-timeline.mjs";
 
-export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoiceId, setSceneLock, labels }) {
+export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoiceId, setSceneLock, labels, userMode = false }) {
   const input = document.querySelector("#conversation-input");
   const send = document.querySelector("#send-text");
   const stop = document.querySelector("#interrupt");
@@ -14,7 +14,11 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
   const status = document.querySelector("#connection-status");
   const transcript = document.querySelector("#transcript");
   const transcriptRow = document.querySelector("#transcript-row");
+  const transcriptStatus = document.querySelector("#transcript-status");
+  const replyProgress = document.querySelector("#reply-progress");
+  const explanation = document.querySelector("#reply-explanation");
   const history = document.querySelector("#conversation-history");
+  const end = document.querySelector("#end-session");
   const replies = document.querySelector("#conversation-replies");
   const transportStatus = document.querySelector("#transport-status");
   const transportVersion = document.querySelector("#transport-version");
@@ -27,6 +31,7 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
   let online = false;
   let voiceRequest = 0;
   let changingVoice = false;
+  let explainedTurn;
 
   function syncControls() {
     send.disabled = !online || changingVoice;
@@ -90,6 +95,12 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
       replies.replaceChildren();
       transcript.textContent = "";
       transcriptRow.hidden = true;
+      transcriptStatus.hidden = true;
+      replyProgress.hidden = true;
+      replyProgress.textContent = "";
+      explanation.hidden = true;
+      explanation.open = false;
+      explainedTurn = undefined;
       transportVersion.textContent = bootstrap.v === undefined ? "—" : `v${bootstrap.v}`;
       transportVision.textContent = bootstrap.features.vision_revision ?? "—";
       voiceAsr.textContent = bootstrap.features.asr ? "可用" : "未启用";
@@ -107,16 +118,42 @@ export function createLivePanel({ submit, interrupt, reconnect, setVoice, setVoi
       const transport = online ? `${location.protocol === "https:" ? "WSS" : "WS"} · ${text}` : text;
       if (transportStatus.textContent !== transport) transportStatus.textContent = transport;
       retry.hidden = state !== "offline";
+      if (userMode) end.disabled = state === "ended";
+      if (state === "ended") {
+        input.value = "";
+        transcript.textContent = "";
+        transcriptRow.hidden = true;
+        replyProgress.hidden = true;
+        explanation.hidden = true;
+        setMemoryOpen(false);
+      }
       syncControls();
     },
     view(view, activeTurn) {
       const text = view.transcript || "";
-      if (transcript.textContent !== text) transcript.textContent = text;
+      const changed = transcript.textContent !== text;
+      const follow = transcriptRow.hidden || transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 16;
+      if (changed) transcript.textContent = text;
       transcriptRow.hidden = !text;
+      if (changed && follow) transcript.scrollTop = transcript.scrollHeight;
+      transcriptStatus.hidden = !view.transcriptDraft;
+      const progress = view.replyProgress;
+      const sentence = progress?.current ? `第 ${progress.current} 句 · 已收到 ${progress.received} 句` : "";
+      const visible = progress?.received > 1 && (progress.current > 0 || progress.interrupted);
+      const progressText = visible ? (progress.interrupted ? ["已打断", sentence].filter(Boolean).join(" · ") : sentence) : "";
+      if (replyProgress.textContent !== progressText) replyProgress.textContent = progressText;
+      replyProgress.hidden = !progressText;
+      if (userMode) {
+        const turn = progress?.current ? progress.turn : undefined;
+        if (turn !== explainedTurn) explanation.open = false;
+        explanation.hidden = !turn;
+        explainedTurn = turn;
+      }
       stop.disabled = !view.connected || !activeTurn;
       timeline.avatar(view);
     },
     reply(text) {
+      if (userMode) return;
       const line = document.createElement("li");
       line.textContent = text;
       replies.append(line);

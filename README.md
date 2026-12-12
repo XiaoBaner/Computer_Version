@@ -49,7 +49,7 @@ python -m pip install -r requirements-live.txt
 - Linux：`./start-psyche.sh`；
 - 任意系统：`python start-psyche.py`。
 
-默认打开 `http://127.0.0.1:8421/web/avatar-preview/index.html?live=1`；端口被占用时会自动顺延。
+默认打开 [用户对话页](http://127.0.0.1:8421/user)，[答辩演示页](http://127.0.0.1:8421/demo) 可查看开发参数和会话时间轴。端口被占用时以启动终端给出的地址为准。
 完整说明见 [一键启动与部署](docs/one-click-start.md)。
 
 也可以按 [开发环境说明](docs/development-environment.md) 准备 `.venv` 后手动运行：安装

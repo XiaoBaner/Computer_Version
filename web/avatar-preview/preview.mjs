@@ -3,10 +3,11 @@ import { mountScene } from "./scene.mjs";
 import { createConnection } from "./connection.mjs";
 import { bindDevices } from "./devices.mjs";
 import { createLivePanel } from "./live-panel.mjs";
+import { createUserClient } from "./user-ui.mjs";
 import { createVisionPanel } from "./vision-panel.mjs";
 import { mount as mountSession } from "./live-session.mjs";
 import { createMouthRenderer } from "./mouth-renderer.mjs";
-import { createReflex, audienceStatus } from "./reflex.mjs";
+import { audienceStatus, composeAvatarPose, createReflex } from "./reflex.mjs";
 import { bindInspector } from "./inspector.mjs";
 
 const manifestUrl = new URL("/assets/avatar/manifest.json", location.href);
@@ -72,12 +73,15 @@ let view = createReplay();
 let cursor = 0;
 let mismatches = 0;
 let timer = null;
-let liveMode = document.body.dataset.mode === "live" || new URLSearchParams(location.search).get("live") === "1";
+const pageParams = new URLSearchParams(location.search);
+const userMode = pageParams.get("ui") === "user";
+let liveMode = document.body.dataset.mode === "live" || pageParams.get("live") === "1" || userMode;
 let liveView = { ...createReplay(), mouth: "closed" };
 let livePanel;
 let visionPanel;
 let liveSession;
 let connection;
+let userClient;
 let devices;
 let lastDrawing;
 let lastFaceDrawing;
@@ -169,15 +173,7 @@ function applyReflex(mark, sourceNow, receivedAt) {
 }
 
 function avatarPose(view) {
-  const local = motionLevel !== "off" ? reflex?.pose() : null;
-  const listening = ["ready", "listening", "waiting"].includes(view.state);
-  return {
-    ...view,
-    expression: (listening && local?.expression) || view.expression,
-    eyelid: local?.eyelid ?? "open",
-    gazeX: local?.gazeX ?? 0,
-    gazeY: local?.gazeY ?? 0,
-  };
+  return composeAvatarPose(view, motionLevel === "off" ? null : reflex?.pose());
 }
 
 function startFrameMeter() {
@@ -319,15 +315,21 @@ function drawPlaceholder(pose) {
 
 function drawAvatar(pose) {
   const expression = manifest.expressions[pose.expression];
+  const eyeExpression = pose.eyeExpression ?? pose.expression;
+  const eyes = manifest.expressions[eyeExpression];
   const layers = { ...manifest.base_layers, ...expression.layers };
   const animated = Boolean(liveMode && mouthRenderer && !anchors.checked && !reference.checked && images.has(layers.head));
   const unit = canvas.width / 480;
   const opening = pose.mouthLevel ?? 0;
-  const gazeKey = [Math.round((pose.gazeX ?? 0) * 8), Math.round((pose.gazeY ?? 0) * 8)].join(",");
-  const faceDrawing = [pose.expression, pose.eyelid, gazeKey, anchors.checked, reference.checked, images.size].join("/");
+  const gazeX = Math.round((pose.gazeX ?? 0) * 3 * unit);
+  const gazeY = Math.round((pose.gazeY ?? 0) * 1.5 * unit);
+  const faceDrawing = [pose.expression, eyeExpression, pose.eyelid, gazeX, gazeY,
+    anchors.checked, reference.checked, images.size].join("/");
   const drawing = [faceDrawing, pose.mouth, animated ? opening : ""].join("/");
   stage.dataset.mouth = pose.mouth;
   stage.dataset.mouthOpening = String(opening);
+  stage.dataset.eyeExpression = eyeExpression;
+  stage.dataset.eyelid = pose.eyelid;
   if (drawing === lastDrawing) return;
   lastDrawing = drawing;
 
@@ -339,16 +341,14 @@ function drawAvatar(pose) {
       context.drawImage(referenceImage, 0, 0);
     } else {
       if (!images.has(layers.head)) drawPlaceholder(pose);
-      if (pose.eyelid !== "open") delete layers.pupils;
-      const eyelid = expression.eyelids?.[pose.eyelid] ?? manifest.eyelids[pose.eyelid];
-      const gazeX = pose.gazeX ?? 0;
-      const gazeY = pose.gazeY ?? 0;
+      const { pupils = manifest.base_layers.pupils } = eyes.layers;
+      layers.pupils = pose.eyelid === "open" ? pupils : null;
+      const eyelid = eyes.eyelids?.[pose.eyelid] ?? manifest.eyelids[pose.eyelid];
       for (const [name, path] of [...Object.entries(layers), ["eyelid", eyelid]]) {
         const layer = images.get(path);
         if (!layer) continue;
         if (name === "pupils" && (gazeX !== 0 || gazeY !== 0)) {
-          // 瞳孔层按视觉状态做小幅镜像位移；这是反射环唯一直接改变人物像素的地方。
-          context.drawImage(layer, Math.round(gazeX * 10 * unit), Math.round(gazeY * 5 * unit));
+          context.drawImage(layer, gazeX, gazeY);
         } else {
           context.drawImage(layer, 0, 0);
         }
@@ -425,16 +425,32 @@ function setupLivePanel() {
   document.querySelector("#offline-controls").hidden = true;
   document.querySelector("#avatar").setAttribute("aria-label", "数字人普绪喀");
   document.body.dataset.view = "live";
-  teacherToggle.hidden = false;
+  teacherToggle.hidden = userMode;
+  document.querySelector("#user-page-link").hidden = userMode;
+  if (userMode) {
+    document.body.dataset.interface = "user";
+    document.title = "和普绪喀聊聊";
+    userClient = createUserClient({
+      onEnd() {
+        dispose();
+        liveView = {
+          ...createReplay(), scene: liveView.scene, state: "closing",
+          caption: "对话已结束。", mouth: "closed", mouthLevel: 0,
+        };
+        livePanel.connection("ended", "对话已结束");
+        render();
+      },
+    });
+  }
   anchors.checked = reference.checked = false;
   visionPanel = createVisionPanel({ onAffect: setStageAffect });
   livePanel = createLivePanel({
     labels,
+    userMode,
     submit(value) {
       if (connection) return connection.submit(value);
       const text = value.trim();
       if (!text || !liveSession) return false;
-      liveSession.interrupt("input_text");
       return liveSession.emit("input.text", { input_id: crypto.randomUUID(), text });
     },
     interrupt: () => liveSession?.interrupt(),
@@ -459,6 +475,7 @@ export function mount(bootstrap, send, adapters = {}) {
   scheduleBlink();
   setupLivePanel();
   if (inspector.isOpen()) startFrameMeter();
+  userClient?.begin(bootstrap);
   livePanel.setup(bootstrap, ambientEnabled);
   visionPanel.resetHistory();
   visionPanel.show(Boolean(bootstrap.features.vision && navigator.mediaDevices));
@@ -473,12 +490,14 @@ export function mount(bootstrap, send, adapters = {}) {
       }
       if (!connection) livePanel.connection(next.connected ? "online" : "offline");
       livePanel.view(next, liveSession.getActiveTurn());
+      userClient?.view(next);
       if (next.connected) devices.ready();
       render();
     },
     onEvent(event, result) {
-      livePanel.timeline.event("收", event, result);
+      if (!userMode) livePanel.timeline.event("收", event, result);
       if (result === "handle" && event.type === "reply.text") livePanel.reply(event.text);
+      userClient?.observe(event, result);
       adapters.onEvent?.(event, result);
     },
     onTiming: (mark) => livePanel.timeline.timing(mark),
@@ -569,6 +588,8 @@ export function applyEvent(event) {
 }
 
 export function dispose() {
+  devices?.dispose();
+  devices = undefined;
   connection?.dispose();
   connection = undefined;
   clearTimeout(blinkTimer);
@@ -577,8 +598,8 @@ export function dispose() {
   reflex = undefined;
   setStageAffect(null);
   stopFrameMeter();
-  devices?.dispose();
   liveSession?.dispose();
+  liveSession = undefined;
   const ambient = document.querySelector("#ambient");
   ambient.checked = false;
   ambient.dispatchEvent(new Event("change"));
@@ -733,7 +754,9 @@ async function initialize() {
         });
       },
       onStatus: (state, message) => livePanel.connection(state, message),
-      onSend: (event) => livePanel.timeline.event("发", event),
+      onSend(event) {
+        if (!userMode) livePanel.timeline.event("发", event);
+      },
       onUnconfirmed: (texts) => livePanel.recoverDraft(texts),
     });
     connection.open();

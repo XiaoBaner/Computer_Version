@@ -165,6 +165,15 @@ body[data-view="live"] #avatar { animation: avatar-breathe var(--breath-duration
 .message { display: grid; grid-template-columns: 4em minmax(0, 1fr); align-items: baseline; gap: 8px; }
 .speaker { color: var(--text-muted); font-size: .83rem; }
 .message p { overflow-wrap: anywhere; white-space: pre-wrap; }
+#transcript {
+  max-block-size: 10em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  scrollbar-width: thin;
+}
+#transcript:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+#transcript-status, #reply-progress { margin-top: 3px; font-size: .81rem; }
 .conversation-history { margin: 0 15px 10px; }
 .composer { padding: 10px 12px 0; border-top: 1px solid var(--panel-border); }
 .conversation-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
@@ -186,6 +195,31 @@ button.primary:hover:not(:disabled) { background: var(--focus-ring); color: var(
 #memory-manager { margin: 0 12px 12px; padding: 10px 12px; border: 1px solid var(--panel-border); border-radius: 9px; }
 #memory-manager h2 { font-size: 1rem; }
 #memory-manager input { max-width: 100%; }
+#user-page-link { color: var(--text-main); text-underline-offset: 3px; }
+#user-tools {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px 10px;
+}
+#user-tools .session-details { min-width: 0; }
+#user-tools .session-details[open] { flex-basis: 100%; }
+#user-tools ol {
+  max-height: 13rem;
+  overflow: auto;
+  padding: 0 0 0 1.25rem;
+  margin: 6px 0;
+}
+#user-tools li { margin-bottom: 6px; overflow-wrap: anywhere; }
+.user-messages li[data-role]::marker { color: var(--stage-accent); }
+.user-messages li p { white-space: pre-wrap; }
+#reply-explanation { margin-top: 6px; }
+#reply-explanation[open] > p { padding-top: 6px; }
+#session-ended { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+body[data-interface="user"][data-session="ended"] :is(.composer, .conversation-controls, #device-status) {
+  display: none;
+}
 
 .inspector { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; }
 .inspector-header, .inspector-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }

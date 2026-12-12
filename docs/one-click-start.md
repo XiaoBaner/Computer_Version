@@ -98,7 +98,7 @@ python start-psyche.py
 启动后终端会打印实际地址，例如：
 
 ```text
-数字人页：http://127.0.0.1:8421/web/avatar-preview/index.html?live=1
+数字人页：http://127.0.0.1:8421/user
 ```
 
 浏览器会自动打开；没有自动打开时，手动访问终端里的地址。

@@ -21,6 +21,46 @@ from voice.asr import FixtureBackend, SegmentInfo, Utterance, open_stream
 CATALOG = json.loads((CONTRACTS / "events.v1.json").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("source,override,endpoint", [
+    ("llm", None, "https://llm.example.test/v1/chat/completions"),
+    ("legacy", None, "https://legacy.example.test/v1/chat/completions"),
+    ("both", None, "https://llm.example.test/v1/chat/completions"),
+    ("incomplete", None, None),
+    ("llm", False, None),
+])
+def test_dialogue_provider_bootstrap(monkeypatch, tmp_path, source, override, endpoint):
+    for key in ("LLM_BASE_URL", "LLM_MODEL", "LLM_REVIEW_MODEL", "LLM_API_KEY", "LLM_TIMEOUT",
+                "LLM_RESPONSE_FORMAT", "CONVERSATION_ENDPOINT", "CONVERSATION_MODEL",
+                "CONVERSATION_REVIEW_MODEL", "CONVERSATION_TOKEN", "CONVERSATION_TIMEOUT",
+                "CONVERSATION_RESPONSE_FORMAT"):
+        monkeypatch.delenv(key, raising=False)
+    if source in {"llm", "both", "incomplete"}:
+        monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.test/v1")
+        if source != "incomplete":
+            monkeypatch.setenv("LLM_MODEL", "llm-fixture")
+    if source in {"legacy", "both"}:
+        monkeypatch.setenv("CONVERSATION_ENDPOINT", "https://legacy.example.test/v1/chat/completions")
+        monkeypatch.setenv("CONVERSATION_MODEL", "legacy-fixture")
+    app = create_app({
+        "TESTING": True,
+        "SECRET_KEY": "provider-bootstrap-test",
+        "MEMORY_DB": tmp_path / "memory.sqlite",
+        "DIALOGUE_PROVIDER": override,
+        "MEDIA": Media(),
+    })
+    try:
+        runtime = service._config()
+        if endpoint is None:
+            assert runtime.generate is None
+            assert runtime.review is None
+        else:
+            assert runtime.generate.__self__.endpoint == endpoint
+            assert runtime.review.__self__ is runtime.generate.__self__
+    finally:
+        app.extensions["psyche_memory"].close()
+        service.configure()
+
+
 class LocalWebSocket(Client):
     def handshake(self):
         # simple-websocket 1.1 omits the port from the Host header.

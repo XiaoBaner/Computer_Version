@@ -10,7 +10,7 @@ Windows、macOS、Linux 共用这一个入口：
     python start-psyche.py --no-open       # 只启动，不开浏览器
     python start-psyche.py --check         # 只检查 Python 依赖，不启动
     python start-psyche.py --port 8421     # 指定端口（被占用则报错）
-    python start-psyche.py --no-creds      # 不读凭据，使用内置短句
+    python start-psyche.py --no-creds      # 跳过凭据 CSV，保留环境变量配置
 
 也可以直接双击仓库根目录的 start-psyche.cmd（Windows）或
 start-psyche.command（macOS）。
@@ -168,7 +168,7 @@ def check_dependencies() -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--creds", help="控制台导出的 DashScope 凭据 CSV；不传就自动找桌面 CSV")
-    parser.add_argument("--no-creds", action="store_true", help="不读取凭据，使用内置短句")
+    parser.add_argument("--no-creds", action="store_true", help="跳过凭据 CSV，保留环境变量配置")
     parser.add_argument("--port", type=int, default=None, help=f"监听端口；默认 {DEFAULT_PORT}，被占用时自动顺延")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--open", dest="open_browser", action="store_true", default=True, help="启动后打开浏览器（默认）")
@@ -184,7 +184,7 @@ def main() -> None:
         enabled = configure(creds)
     except SystemExit as exc:
         # 桌面上可能有同名但不是 DashScope 的 CSV；不要因此让整个页面起不来。
-        print(f"凭据读取失败：{exc}；将使用内置短句继续启动。", file=sys.stderr)
+        print(f"凭据读取失败：{exc}；将保留环境变量配置继续启动。", file=sys.stderr)
         creds, enabled = None, False
     # ASR 预热失败只影响麦克风，文字输入和摄像头不受影响；app 会自己降级。
     os.environ.setdefault("VOICE_ASR_BACKEND", "funasr")
@@ -208,9 +208,9 @@ def main() -> None:
     url = f"http://{args.host}:{port}/web/avatar-preview/index.html?live=1"
     print(f"数字人页：{url}")
     if enabled and creds is not None:
-        print(f"对话与 TTS：已读取凭据 {creds.name}（不打印 Key）")
+        print(f"DashScope 凭据 CSV：已读取 {creds.name}")
     else:
-        print("对话与 TTS：未提供凭据（使用内置短句；页面其他功能正常）")
+        print("DashScope 凭据 CSV：未读取，保留环境变量配置。")
     print("关闭这个终端窗口或按 Ctrl+C 停止服务。", flush=True)
 
     if args.open_browser:

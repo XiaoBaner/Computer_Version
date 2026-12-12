@@ -50,7 +50,7 @@ def create_app(config=None):
             raise RuntimeError("会话签名密钥文件为空。")
 
     provider = app.config.get("DIALOGUE_PROVIDER")
-    if provider is None and os.environ.get("CONVERSATION_ENDPOINT") and os.environ.get("CONVERSATION_MODEL"):
+    if provider is None:
         provider = ChatProvider.from_environment()
     app.logger.info("对话提供方：%s", "已配置" if provider else "未配置（使用内置短句）")
     store = MemoryStore(app.config["MEMORY_DB"] or instance / "conversation.sqlite")

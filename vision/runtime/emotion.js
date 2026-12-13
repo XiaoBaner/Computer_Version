@@ -138,6 +138,8 @@ export function createEmotionTracker({
   stableFrames = 2,
   /** 是否用个人基线做动作单元归一（默认开；关闭用于对比实验） */
   useBaseline = true,
+  /** 两次有效观测的最大间隔；超过就把"稳定候选"清零，避免沿用十秒前的计数 */
+  candidateResetMs = 1000,
   /** 中性先验斜率：越大越不容易被中性吞掉（默认 8.0，实测对比见 docs/neutral-bias-comparison.md） */
   neutralSlope = 8.0,
   /** softmax 温度：越低越果断（默认 0.16） */
@@ -177,6 +179,8 @@ export function createEmotionTracker({
   // 时间窗：同一个 top1 连续出现多少帧（压住来回抖）
   let stableTop = null;
   let stableCount = 0;
+  // 上一次 update 的时间（任何质量都算），用于判断"观测间隔是否超限"
+  let lastSeenAt = null;
 
 
   /** 把分类器输出（数组或 Promise 的结果）换算成排序后的标签；顺带更新 EMA 平滑 */
@@ -224,6 +228,7 @@ export function createEmotionTracker({
     lateLabels = null;
     stableTop = null;
     stableCount = 0;
+    lastSeenAt = null;
   }
 
   /**
@@ -237,9 +242,23 @@ export function createEmotionTracker({
    * @param {{source?:any, box?:object, gaze?:object, head?:object}} [extras]
    */
   function update(faceBlendshapes, t_ms, quality = "good", extras = {}) {
+    // 断帧/失联：如果距离上次 update 太久（例如关镜 10 秒后重新出现），
+    // 之前累计的"稳定候选"不能沿用，否则恢复第一帧就会被当成第二帧直接发标签。
+    const gap = lastSeenAt === null ? Infinity : t_ms - lastSeenAt;
+    lastSeenAt = t_ms;
+    if (gap > candidateResetMs) {
+      stableTop = null;
+      stableCount = 0;
+    }
+
     // 只有完全不可用（没脸/没数据）才不产出；low 仍要给过程量与证据，
     // 否则低光或轻微偏头会让页面录制与基线报告整段空白
-    if (quality === "unavailable") return null;
+    if (quality === "unavailable") {
+      // 失去有效观测：候选清零，恢复后从第一帧重新累计
+      stableTop = null;
+      stableCount = 0;
+      return null;
+    }
 
     const map = blendshapeMap(faceBlendshapes);
     const hasMap = Object.keys(map).length > 0;

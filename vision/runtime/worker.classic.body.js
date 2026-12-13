@@ -86,6 +86,12 @@ async function visionInit(config) {
     intervalMs: config.emotionIntervalMs,
     stateIntervalMs: config.emotionStateIntervalMs || config.emotionIntervalMs,
     minScore: config.emotionMinScore,
+    top2Margin: config.emotionTop2Margin,
+    stableFrames: config.emotionStableFrames,
+    useBaseline: config.emotionUseBaseline,
+    neutralSlope: config.emotionNeutralSlope,
+    temperature: config.emotionTemperature,
+    candidateResetMs: config.emotionCandidateResetMs,
     // 异步分类器（若主线程把错误转发进来）不能静默：回传主线程由页面展示
     onClassifierError: function (error) {
       self.postMessage({ type: "classifierError", message: String((error && error.message) || error) });

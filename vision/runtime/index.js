@@ -82,6 +82,14 @@ export const DEFAULT_OPTIONS = {
   emotionStateIntervalMs: 83,
   /** 非中性标签低于该概率就不发，避免噪声被当成情绪 */
   emotionMinScore: 0.4,
+  /** 中性偏置/稳定性参数（默认新行为；调用方可显式传旧值复现旧配置） */
+  emotionTop2Margin: 0.08,
+  emotionStableFrames: 2,
+  emotionUseBaseline: true,
+  emotionNeutralSlope: 8.0,
+  emotionTemperature: 0.16,
+  /** 观测间隔超过它（毫秒）就重置稳定候选 */
+  emotionCandidateResetMs: 1000,
   /** 可注入的表情分类器（见 emotion-model.js）。null = 规则版。
    *  真实模型依赖 ESM 运行时，只能跑主线程（useWorker:false）。 */
   emotionClassifier: null,
@@ -167,6 +175,13 @@ export function createEmotionFromConfig(config = {}) {
     intervalMs: config.emotionIntervalMs,
     stateIntervalMs: config.emotionStateIntervalMs,
     minScore: config.emotionMinScore,
+    // 六参数（与 Worker 保持一致，调用方可显式选择旧配置）
+    top2Margin: config.emotionTop2Margin,
+    stableFrames: config.emotionStableFrames,
+    useBaseline: config.emotionUseBaseline,
+    neutralSlope: config.emotionNeutralSlope,
+    temperature: config.emotionTemperature,
+    candidateResetMs: config.emotionCandidateResetMs,
     classifier: normalizeClassifier(config.emotionClassifier),
     onClassifierError: config.onClassifierError ?? config.onError ?? null,
   });
@@ -476,6 +491,12 @@ async function startWithWorker(videoElement, onObservation, config, clock) {
       emotionIntervalMs: config.emotionIntervalMs,
       emotionStateIntervalMs: config.emotionStateIntervalMs,
       emotionMinScore: config.emotionMinScore,
+      emotionTop2Margin: config.emotionTop2Margin,
+      emotionStableFrames: config.emotionStableFrames,
+      emotionUseBaseline: config.emotionUseBaseline,
+      emotionNeutralSlope: config.emotionNeutralSlope,
+      emotionTemperature: config.emotionTemperature,
+      emotionCandidateResetMs: config.emotionCandidateResetMs,
       // 只有页面要用调试面板时才让 Worker 每帧回传判据，避免无谓的消息量
       debug: Boolean(config.onDebug),
       // 页面要录基线报告时，让 Worker 把 12 Hz 过程量也回传

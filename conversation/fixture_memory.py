@@ -45,12 +45,20 @@ class DictMemoryStore:
         with self._for_user(user_id) as store:
             return store.read_summary(user_id, session_id)
 
+    def begin_summary_refresh(self, user_id, session_id):
+        with self._for_user(user_id) as store:
+            return store.begin_summary_refresh(user_id, session_id)
+
     def save_summary(self, user_id, session_id, fields, *, window_end_turn=None,
-                     source_count=0, updated_at=None):
+                     source_count=0, updated_at=None, expected_snapshot=None,
+                     refresh_fence=None, turn_seq=None, turn_ts=None, provenance_verified=False):
         with self._for_user(user_id) as store:
             return store.save_summary(user_id, session_id, fields,
                                       window_end_turn=window_end_turn,
-                                      source_count=source_count, updated_at=updated_at)
+                                      source_count=source_count, updated_at=updated_at,
+                                      expected_snapshot=expected_snapshot, refresh_fence=refresh_fence,
+                                      turn_seq=turn_seq, turn_ts=turn_ts,
+                                      provenance_verified=provenance_verified)
 
     def delete_summary(self, user_id, session_id):
         with self._for_user(user_id) as store:

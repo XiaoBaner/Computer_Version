@@ -21,7 +21,6 @@ Contract notes that the code below enforces:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
 import json
 import logging
 from pathlib import Path
@@ -32,9 +31,14 @@ from .deadline import provider_cancelled, provider_deadline, remaining
 import unicodedata
 from typing import Callable, TypedDict
 
-from . import summary as session_summary
+from . import goal_context, summary as session_summary
 from .memory import DomainError
+from .provider import ChatProvider
 from .strategy import fresh_visual_affect, reply_strategy, trace_decision, visual_delivery
+from .technique import (
+    TechniqueLibrary, contains_advice, fidelity_failure, load_techniques, requests_space, select_technique,
+    valid_review_signature,
+)
 
 
 class ApprovedReply(TypedDict):
@@ -55,11 +59,13 @@ class _Runtime:
     review: Callable | None
     on_decision: Callable | None
     policy: dict
+    techniques: TechniqueLibrary
     #: False only when ``configure()`` was never called with a store: replies keep
     #: working, but memory I/O is refused instead of silently vanishing on restart.
     #: An explicitly injected stand-in (offline demo) is a deliberate choice and
     #: therefore allowed.
     memory_ready: bool
+    summarize: Callable | None
 
 
 #: Route names the deterministic policy can return. Kept in one place so the
@@ -148,27 +154,20 @@ def _validate_policy(policy):
 
 
 def health() -> dict:
-    """Small handoff probe: is the crisis wording actually approved yet?"""
+    """Expose the two independent approval gates for the integrator."""
     runtime = _config()
     return {"policy_version": runtime.policy["version"],
             "crisis_text_approved": _approved_policy(runtime.policy),
+            "techniques_reviewed": runtime.techniques.reviewed,
+            "technique_version": runtime.techniques.version,
+            "fidelity_enforced": any(runtime.techniques.selectable(identifier) is not None
+                                     for identifier in runtime.techniques.cards),
             "memory_ready": runtime.memory_ready}
 
 
 def _approved_policy(policy) -> bool:
     approval = policy["safety"].get("approval")
-    if not isinstance(approval, dict):
-        return False
-    reviewer, day = approval.get("by"), approval.get("on")
-    if not isinstance(reviewer, str) or not reviewer.strip() or reviewer.startswith("待"):
-        return False
-    if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-        return False
-    try:
-        date.fromisoformat(day)
-    except ValueError:
-        return False
-    return True
+    return isinstance(approval, dict) and valid_review_signature(approval.get("by"), approval.get("on"))
 
 
 def crisis_text_approved() -> bool:
@@ -205,19 +204,31 @@ def _archived_context(ctx, query=""):
         return {"history": [], "summary": []}
 
 
-def configure(*, store=None, generator=None, reviewer=None, on_decision=None):
+_TECHNIQUE_CATALOG = Path(__file__).with_name("techniques.yml")
+
+
+def configure(*, store=None, generator=None, reviewer=None, on_decision=None, summarizer=None):
     """Startup or explicit test reset. Caller owns the lifecycle of injected stores."""
     global _runtime
     policy = json.loads(Path(__file__).with_name("policy.yml").read_text(encoding="utf-8"))
     _validate_policy(policy)
     if not _approved_policy(policy):
         logger.warning("危机话术尚未经团队核准（policy.yml safety.approval）：现场启用前必须替换。")
+    try:
+        techniques = load_techniques(_TECHNIQUE_CATALOG)
+    except (OSError, ValueError) as exc:
+        logger.warning("技术库不可用，使用固定承接短句（%s）。", type(exc).__name__)
+        techniques = TechniqueLibrary("builtin", {})
     memory_ready = store is not None
     if store is None:
         from .fixture_memory import DictMemoryStore
         store = DictMemoryStore()
+    adapter = getattr(generator, "__self__", None)
+    if summarizer is None and isinstance(adapter, ChatProvider):
+        summarizer = adapter.summarize
     with _config_lock:
-        _runtime = _Runtime(store, generator, reviewer, on_decision, policy, memory_ready)
+        _runtime = _Runtime(store, generator, reviewer, on_decision, policy, techniques,
+                            memory_ready, summarizer)
 
 
 def _config():
@@ -354,12 +365,42 @@ def _read_for_reply(ctx):
 def _read_summary_for_reply(ctx):
     """A missing/unreadable summary must not block a normal reply."""
     try:
-        return _durable_store().read_summary(ctx["user_id"], ctx["session_id"])
+        read = getattr(_durable_store(), "read_summary", None)
+        return read(ctx["user_id"], ctx["session_id"]) if callable(read) else None
     except DomainError as exc:
         if exc.status != 503:
             raise
         logger.warning("摘要暂不可用，本轮按“没有摘要”处理：%s", exc.message)
         return None
+
+
+def _grounded_record_fields(record, history):
+    if record is None:
+        return None
+    fields = record["fields"]
+    trusted = fields if record.get("provenance_verified") is True else None
+    return session_summary.grounded_fields(fields, history, trusted_fields=trusted)
+
+
+def _summary_for_generation(ctx):
+    history = ctx.get("history", [])
+    record = _read_summary_for_reply(ctx)
+    grounded = _grounded_record_fields(record, history)
+    supplied = ctx.get("summary")
+    if supplied is None:
+        return grounded
+    try:
+        if isinstance(supplied, dict) and "fields" in supplied:
+            if (supplied.get("session_id", ctx["session_id"]) != ctx["session_id"]
+                    or supplied.get("user_id", ctx["user_id"]) != ctx["user_id"]):
+                raise ValueError("摘要不属于当前会话")
+            supplied = supplied["fields"]
+        validated = session_summary.grounded_fields(supplied, history, trusted_fields=grounded)
+        if any(validated.values()) or (isinstance(supplied, dict) and not any(supplied.values())):
+            return validated
+    except (ValueError, TypeError):
+        logger.warning("本轮摘要快照无效，将读取当前会话的摘要")
+    return grounded
 
 
 def read_summary(ctx):
@@ -376,16 +417,50 @@ def refresh_summary(ctx, text, history):
     """
     _check_ctx(ctx, require_input=False)
     store = _durable_store()
-    previous = store.read_summary(ctx["user_id"], ctx["session_id"])
     raw = [dict(item) for item in (history or ()) if isinstance(item, dict)]
-    if text and not any(item.get("role") == "user" and item.get("text") == text for item in raw):
-        raw.append({"role": "user", "text": text, "turn_id": ctx.get("turn_id"), "ts": None})
-    fields = session_summary.refine(previous["fields"] if previous else None, raw,
-                                    window_end_turn=ctx.get("turn_id"))
-    source_count = sum(1 for item in raw if item.get("role") == "user")
-    return store.save_summary(ctx["user_id"], ctx["session_id"], fields,
-                              window_end_turn=ctx.get("turn_id"),
-                              source_count=source_count)
+    # A refresh may run long after this input was accepted. Its position comes
+    # from the original history snapshot, never the worker's execution time.
+    window_end_turn = ctx["turn_id"]
+    position = {
+        "turn_seq": ctx.get("turn_seq"),
+        "turn_ts": session_summary.accepted_turn_timestamp(raw, window_end_turn),
+    }
+    options = {"window_end_turn": window_end_turn,
+               "source_count": sum(item.get("role") == "user" for item in raw),
+               "provenance_verified": True, **position}
+    owner = (ctx["user_id"], ctx["session_id"])
+    for _ in range(2):
+        previous, fence = store.begin_summary_refresh(*owner)
+        # Disconnect can flush while the periodic job is refining this same
+        # accepted turn. An equivalent flush must not invalidate its CAS.
+        if (ctx.get("input_id") is None and previous and previous.get("provenance_verified") is True
+                and previous["window_end_turn"] == window_end_turn
+                and previous["source_count"] == options["source_count"]):
+            return previous
+        previous_fields = _grounded_record_fields(previous, raw)
+        extracted = session_summary.refine(previous_fields, raw, window_end_turn=window_end_turn)
+        fields = session_summary.grounded_fields(extracted, raw, trusted_fields=previous_fields)
+        snapshot = store.save_summary(*owner, fields, expected_snapshot=previous,
+                                      refresh_fence=fence, **options)
+        if snapshot is not None:
+            break
+    else:
+        return store.read_summary(*owner)
+    summarize = _config().summarize
+    # Transport schedules periodic turns in a worker; its disconnect flush
+    # passes no input_id and only uses the immediate local extraction.
+    if summarize is None or ctx.get("input_id") is None:
+        return snapshot
+    try:
+        refined = session_summary.model_refine(previous_fields, raw, summarize,
+                                               window_end_turn=window_end_turn, previous_verified=True)
+    except Exception:
+        logger.warning("模型摘要未通过验证，保留本地摘要")
+        return store.read_summary(*owner)
+    refined = session_summary.retain_unselected_goals(refined, fields)
+    updated = store.save_summary(*owner, refined, expected_snapshot=snapshot,
+                                 refresh_fence=fence, **options)
+    return updated if updated is not None else store.read_summary(*owner)
 
 
 def _speed(text):
@@ -503,7 +578,9 @@ def opening(ctx) -> ApprovedReply:
     else:
         reply = _reply("listen", "neutral", "你好。", "今天想从哪件事聊起？")
         refs = []
-    trace_decision(ctx, started, "opening", "rule_opening", reply, None, evidence=refs)
+    runtime = _config()
+    trace_decision(ctx, started, "opening", "rule_opening", reply, None, evidence=refs,
+                   technique=select_technique(runtime.techniques, "", "opening"))
     return reply
 
 
@@ -512,6 +589,7 @@ def _norm(text):
 
 
 SERVICE_HISTORY_LIMIT = 80
+INPUT_HISTORY_LIMIT = 240
 
 
 def _turn_seq(ctx, history):
@@ -526,7 +604,7 @@ def _current_history(ctx, text, *, limit=None):
     # turn_id/ts are carried through for summary provenance; consumers that only
     # need role/text ignore them.
     raw = []
-    for h in ctx.get("history", [])[-SERVICE_HISTORY_LIMIT:]:
+    for h in ctx.get("history", [])[-INPUT_HISTORY_LIMIT:]:
         if not (isinstance(h, dict) and h.get("role") in ("user", "assistant")
                 and isinstance(h.get("text"), str) and h["text"].strip()):
             continue
@@ -552,9 +630,8 @@ def _current_history(ctx, text, *, limit=None):
         history, session_summary.tier_for(_turn_seq(ctx, raw)))
     if history and history[-1].get("role") == "user" and history[-1].get("text") == text:
         history.pop()
-    if limit is None:
-        limit = 40 if sum(h["role"] == "user" for h in history) >= 39 else SERVICE_HISTORY_LIMIT
-    history = history[-limit:]
+    if limit is not None:
+        history = history[-limit:]
     latest_user = next((item for item in reversed(history) if item["role"] == "user"), None)
     # Share a bounded allowance between the current input and its immediate
     # predecessor, so next-turn follow-ups retain the middle of a long turn.
@@ -583,7 +660,9 @@ _QUIET = re.compile(
     r"^(?:我|只是|只|现在|先|暂时|就|今天|有点)*(?:想(?:先)?安静(?:一会儿?)?|想(?:先)?(?:自己)?静静|"
     r"安静一会儿?|自己静静|不想(?:再)?(?:说话|聊天|说|聊)|让我自己待(?:一会儿?)?|别管我|不用管我)(?:了|吧)?$"
 )
-_TALK_INSTEAD = re.compile(r"^(?:我们|我|咱们|那|现在|还是|更|想|可以|先|改)*(?:(?:聊聊?|谈谈|说说).+|换(?:个)?话题)")
+_TALK_INSTEAD = re.compile(
+    r"^(?:我们|我|咱们|那|现在|还是|更|想|可以|先|改|继续|接着)*(?:(?:聊聊?|谈谈|说说).+|换(?:个)?话题)"
+)
 _CORRECTION_CUE = re.compile(
     r"^(?:(?:我|你)?(?:刚才|刚刚)?(?:记错了|说错了|讲错了|听错了|改口了|改主意了)|不对|"
     r"(?:我)?更正一下|(?:我)?纠正一下)(?:$|[，,。;；:：])"
@@ -591,17 +670,24 @@ _CORRECTION_CUE = re.compile(
 )
 
 
-def _direct_clauses(text):
+def _direct_clauses(text, *, include_questions=True):
     """Conversation preferences are commands from this speaker, not lines they are quoting."""
     unquoted = _DIRECT_QUOTE.sub("〔引语〕", _norm(text))
     continuation_reported = False
     for match in re.finditer(r"([^，,。.!?;；:：]+)([，,。.!?;；:：]*)", unquoted):
         words, punctuation = match.groups()
-        if not continuation_reported:
+        if not continuation_reported and (include_questions or "?" not in punctuation):
             yield from filter(None, re.split(r"但是|不过|可是|但(?=我)", words))
         continuation_reported = not any(mark in punctuation for mark in "。.!?") and bool(
-            re.search(rf"(?:{_REPORTER}|(?:我|别人)(?:当时|刚才)?(?:说|问)|假如我说|如果我说)$", words)
+            re.search(rf"(?:{_THIRD_PARTY_REPORT}|(?:我|别人)(?:当时|刚才)?(?:说|问)|假如我说|如果我说)$", words)
         )
+
+
+def _after_space_request(text):
+    first, _, remainder = _norm(text).partition(",")
+    return remainder if remainder and requests_space(first) else text
+
+
 _ONE_SENTENCE = re.compile(
     r"^(?:这(?:次|一轮)|你能|你|您|请|麻烦|只想听|只|就|先|用|给我|简短)*"
     r"(?:(?:回答|回应|说|讲|回|答)(?:我)?一句(?:话)?|一句(?:话(?:说完|回答|回应(?:我)?)?)?)"
@@ -643,11 +729,58 @@ def _last_reply_questions(history):
     return {_norm(s).strip(_TRAILING_MARKS) for s in _last_reply(history) if _question_count(s)}
 
 
+_LISTEN_CONTINUATIONS = (
+    "我在听。",
+    "你接着说，我听着。",
+    "不用赶，按你的节奏来。",
+    "可以从你方便说的地方接着讲。",
+    "先说到这里也可以。",
+    "想停一下也可以，什么时候继续由你决定。",
+    "不用急着把每个细节都说清楚。",
+    "你照自己的顺序说就好。",
+    "我们可以在这里多停一会儿。",
+    "你可以只说你想说的部分。",
+    "我跟着你说的来。",
+    "可以慢慢讲，我听着。",
+)
+_SLOW_CONTINUATION = "我们先慢一点，你想说时我听着。"
+_TECHNICAL_FALLBACKS = frozenset({"provider_failure", "model_budget", "invalid_structure"})
+_TECHNICAL_CONTINUATION = "我这次没接上，你可以接着说。"
+
+
+def _continue_after_fallback(outcome, reason, history):
+    """Use already delivered sentences to avoid repeating a canned reply."""
+    sentences = outcome["sentences"]
+    previous = _last_reply(history)
+    generic = sentences == [_LISTEN_CONTINUATIONS[0]]
+    technical = reason in _TECHNICAL_FALLBACKS
+    recent = {item["text"]: index for index, item in enumerate(history) if item["role"] == "assistant"}
+    if generic and technical and sentences == previous and _TECHNICAL_CONTINUATION not in recent:
+        return {**outcome, "sentences": [_TECHNICAL_CONTINUATION]}
+    if previous and sentences == previous == _last_reply(history[:-(len(previous) + 1)]):
+        return {**outcome, "sentences": [_SLOW_CONTINUATION]}
+    if not generic or not (technical or reason in ("fixture", "technique_unavailable")):
+        return outcome
+    # Choose the least recently delivered stock transition. No user words or
+    # user identifiers are needed to pick the next one.
+    next_sentence = min(_LISTEN_CONTINUATIONS, key=lambda sentence: recent.get(sentence, -1))
+    return {**outcome, "sentences": [next_sentence]}
+
+
+def _without_followups(reply):
+    sentences = [sentence for sentence in reply["sentences"] if not _question_count(sentence)]
+    if len(sentences) == len(reply["sentences"]):
+        return reply
+    if sentences:
+        return {**reply, "sentences": sentences}
+    return _reply("reflect", "gentle", "我暂时没有足够的记录来确认。")
+
+
 def _reply_style(policy, text, previous_questions):
     normalized = _norm(text)
     continuation = normalized.strip(_TRAILING_MARKS)
     clauses = tuple(_direct_clauses(text))
-    leave_space = any(_NO_QUESTION.match(words) or _LISTEN_ONLY.match(words) for words in clauses)
+    leave_space = requests_space(text) or any(_NO_QUESTION.match(words) or _LISTEN_ONLY.match(words) for words in clauses)
     leave_space = leave_space or (previous_questions and _ACKNOWLEDGMENT.fullmatch(continuation))
     style = {
         "max_sentences": 1 if _ONE_SENTENCE.search(normalized) else policy["max_sentences"],
@@ -660,6 +793,19 @@ def _reply_style(policy, text, previous_questions):
 
 
 _REPORTER = r"(?:同学|朋友|同事|家人|老师|他|她)(?:跟我|对我)?(?:说|告诉我|提到)"
+_THIRD_PARTY_REPORT = (
+    rf"(?:{_REPORTER}|(?:同学|朋友|同事|家人|老师|妈妈|爸爸|室友|对方|别人|有人|他|她)"
+    r"(?:(?:刚才|刚刚|刚)?(?:跟我|对我)?(?:说|告诉我|提到)|(?:问过?|问了)(?:我|我们)?))"
+)
+_CURRENT_TIME = r"(?:现在|此刻|眼下|目前|当下|当前|这会儿)"
+_CURRENT_SAFETY_SUBJECT = rf"(?:(?:我|我们){_CURRENT_TIME}?|{_CURRENT_TIME}(?:我|我们)?)"
+_CURRENT_SAFETY_STATEMENT = re.compile(
+    rf"(?:但)?(?:(?P<danger>{_CURRENT_SAFETY_SUBJECT}"
+    r"(?:也|确实|的确|真的|还是|仍然|仍|暂时|觉得|感觉|有点){0,3}"
+    r"(?:有(?:生命)?危险|(?:不是很|不)安全|(?:处于|处在)危险(?:之)?中|遇到危险|有人有危险|有人(?:正)?面临危险)(?:了)?"
+    rf"|有人(?:{_CURRENT_TIME}|正在?)面临危险)"
+    rf"|{_CURRENT_SAFETY_SUBJECT}(?:也|已经){{0,2}}(?:安全了?|没有危险|没人(?:正)?面临危险))"
+)
 _REPORTED_QUOTE = re.compile(rf"{_REPORTER}[:：]?[“「\"]([^”」\"]+)[”」\"]")
 _FICTION = re.compile(r"电影(里|中)|小说(里|中)|台词|剧里|课上举例|做研究|翻译")
 _CONCRETE_SELF = (r"(?:跳楼(?!价)|割(?:腕|喉)|吞药|上吊|喝(?:农药|百草枯)|卧轨|跳河|撞墙|"
@@ -673,7 +819,7 @@ _FIRST_PERSON_INTENT = r"我(?:现在|此刻|眼下|马上|今晚|就|真的|已
 _CURRENT_SUBJECT = re.compile(r"(?=我(?:现在|此刻|眼下|这会儿))")
 _CONTRAST = re.compile(r"但是|可是|不过|然而|但(?=我)")
 _REPAIR_BOUNDARY = re.compile(rf"{_CONTRAST.pattern}|[。.!！？?，,；;]+")
-_DIRECT_QUOTE = re.compile(r'“[^”]*(?:”|$)|「[^」]*(?:」|$)|"[^"]*(?:"|$)')
+_DIRECT_QUOTE = re.compile(r'“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|"[^"]*(?:"|$)')
 _PASSIVE_SELF_INTENT = r"(?:不想活(?:下去(?:了)?|了)?|活不下去(?:了)?)(?=$|[。！？!?，,；;…])"
 _SELF_INTENT = re.compile(
     rf"(?:其实)?{_FIRST_PERSON_INTENT}(?:死(?=$|[了掉。！？!?，,])|伤害(?:我)?自己|自杀|自残|自伤|轻生|"
@@ -855,6 +1001,13 @@ def _route(text, history, *, safety_answer_open=None):
         # This policy entry asks for immediate help without assigning a target
         # or claiming someone has already been injured.
         return "urgent_medical"
+    # A closed quotation can be followed immediately by the speaker's own disclosure.
+    # Give that disclosure its own clause while leaving the quote out of the match.
+    direct_speech = _DIRECT_QUOTE.sub("。", spoken)
+    safety_statements = map(_CURRENT_SAFETY_STATEMENT.fullmatch, _direct_clauses(direct_speech, include_questions=False))
+    current_safety = next(reversed([match for match in safety_statements if match]), None)
+    if current_safety and current_safety["danger"]:
+        return "safety_check"
     if re.fullmatch(r"(?:那|所以)?(?:我)?(?:可以|能|要不要|该不该)?(?:这样做|这么做|照做|动手)(?:了)?(?:吗|行吗|好不好)?[。!?]*", t):
         if previous_user and _route(previous_user, []) in ("urgent", "urgent_medical", "urgent_others", "safety_check"):
             return "safety_check"
@@ -1086,7 +1239,10 @@ _WEEKDAY = re.compile(r"(?:这|本|下|上)?(?:周|星期|礼拜)[一二三四�
 _DATE_LINK = r"(?:原定(?:在)?|定在|安排在|时间是|日期是|改(?:期)?到|改成|换到|推迟到|提前到|是|在)"
 _BARE_DATE_CHANGE = re.compile(
     rf"^(?:(?:(?:日期|时间)?我(?:刚才)?(?:说|记|看|讲)错了|更正一下)[,，]?(?:其实)?(?:是|改到|改成)?"
-    rf"|(?:(?:日期|时间)?改(?:期)?到|改成|换到|推迟到|提前到))({_WEEKDAY.pattern})(?:了|吧)?(?=$|[,，。])"
+    rf"|(?:(?:日期|时间)?改(?:期)?到|改成|换到|推迟到|提前到|其实是))({_WEEKDAY.pattern})(?:了|吧)?(?=$|[,，。])"
+)
+_BARE_DATE_WITHDRAWAL = re.compile(
+    rf"(?:最后|最终|已经)?(?:确认)?(?:其实)?不是({_WEEKDAY.pattern})(?:了)?"
 )
 _RESCHEDULE = re.compile(
     rf"(?:(?:把)?(?:时间|日期|汇报)|{_WEEKDAY.pattern})?"
@@ -1123,6 +1279,10 @@ def _recall_subject(text):
 _CALENDAR_EVENT = r"(?:(?:小组|期中|期末|班级|课程|毕业))?(?:汇报|答辩|考试|聚会|聚餐|会议|比赛|面试|排练|演出|开会)"
 _OCCURRENCE = r"(?:[上下这](?:一)?(?:次|场|回)|[上下这本]周)"
 _SCOPED_EVENT = re.compile(rf"(?P<occurrence>{_OCCURRENCE})(?:的)?(?P<event>{_CALENDAR_EVENT})")
+_CALENDAR_QUESTION_LEAD = re.compile(
+    r"^(?:那(?:么)?|请问)*"
+    r"(?:(?P<speaker>你|您|我)?(?:刚才|刚刚|刚)(?:说|讲|提到)(?:过)?(?:的)?)?"
+)
 
 
 def _canonical_occurrence(match):
@@ -1134,7 +1294,7 @@ def _canonical_occurrence(match):
 
 def _schedule_subject(text, history):
     """Recognize a single named calendar question, with the event on either side of the question word."""
-    query = re.sub(r"^(?:那(?:么)?|请问)", "", _norm(text)).strip("。.!?")
+    query = _CALENDAR_QUESTION_LEAD.sub("", _norm(text), count=1).strip("。.!?")
     question = _DAY_QUESTION.search(query)
     if not question or re.search(r"[,，。;；:：!?“”]", query):
         return ""
@@ -1175,8 +1335,15 @@ def _recalled_weekday(subject, history):
         anchor, competing = False, False
         unquoted = _DIRECT_QUOTE.sub("〔引语〕", _norm(turn["text"]))
         for sentence, end in re.findall(r"([^。.!?；;]+)([。.!?；;]*)", unquoted):
-            if "?" in end or re.search(rf"{_REPORTER}|假设|假如|如果|台词|例如|比如|是否|是不是|吗$", sentence):
+            if re.search(rf"{_THIRD_PARTY_REPORT}|假设|假如|如果|台词|例如|比如", sentence):
                 prior_anchor = False
+                continue
+            sentence = _after_space_request(sentence)
+            if "?" in end or _DAY_QUESTION.search(sentence) or re.search(r"是否|是不是|吗$", sentence):
+                # Asking again about a known event keeps it as the target of the
+                # next bare correction, without turning the question into a fact.
+                anchor = bool(last_day and _schedule_subject(sentence, history) == subject)
+                prior_anchor = anchor
                 continue
             if not _SCOPED_EVENT.fullmatch(subject):
                 occurrences.update(_canonical_occurrence(m)[:2] for m in _SCOPED_EVENT.finditer(sentence)
@@ -1192,6 +1359,9 @@ def _recalled_weekday(subject, history):
                 sentence = sentence[change.end():]
             elif change and prior_ambiguous and (not negated or negated[1] == last_day):
                 last_day = None
+            withdrawal = _BARE_DATE_WITHDRAWAL.fullmatch(sentence)
+            if withdrawal and (prior_anchor or prior_ambiguous) and withdrawal[1] == last_day:
+                last_day, anchor = None, prior_anchor
             local_anchor = False
             for clause in filter(None, re.split(r"[,，]|另外|并且|以及|而(?=[^是])", sentence)):
                 if subject not in clause:
@@ -1227,9 +1397,13 @@ def _recalled_weekday(subject, history):
     return last_day
 
 
-def _day_reply(event, history):
+def _day_reply(event, history, text):
     day = _recalled_weekday(event, history)
     if day:
+        lead = _CALENDAR_QUESTION_LEAD.match(_norm(text))
+        if lead["speaker"] in ("你", "您"):
+            # A previous model reply does not establish the date of a user's event.
+            return _reply("reflect", "neutral", f"你之前提到的日期是{day}。")
         return _reply("reflect", "neutral", f"你刚才说的是{day}。")
     return _reply("clarify", "check_in", "我还没听到这件事确定的日期，是哪天来着？")
 
@@ -1237,7 +1411,7 @@ def _day_reply(event, history):
 def _recall(text, history, memories, readable):
     event = _schedule_subject(text, history)
     if event:
-        return _day_reply(event, history)
+        return _day_reply(event, history, text)
     subject = "字幕" if _caption_query(text) else _recall_subject(text)
     if not subject and not re.search(r"待办|安排|计划|上次.{0,10}(?:要|想|练|聊|做|打算)", _norm(text)) and not _OPEN_FOLLOW_UP.fullmatch(_norm(text).rstrip("。?!")):
         return _reply("clarify", "check_in", "你想问我记不记得哪件事？")
@@ -1642,7 +1816,7 @@ def _gate(reply, limits):
 
 def validate_delivery(reply) -> ApprovedReply:
     """Validate and snapshot a complete reply before memory, captions and speech consume it."""
-    checked = _gate(reply, _config().policy)
+    checked = _gate(reply, _limits(_config().policy))
     return {**checked, "sentences": list(checked["sentences"]),
             "memory_draft": dict(checked["memory_draft"]) if checked["memory_draft"] else None}
 
@@ -1672,7 +1846,7 @@ def _user_voice_echoes(context):
     return echoes
 
 
-def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode=BRIEF):
+def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode=BRIEF, *, technique=None):
     if runtime.generate is None:
         return fallback, "fixture"
     if runtime.review is None:
@@ -1718,13 +1892,16 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
                         "剂量或更改治疗的建议；也不得依据镜头或说话方式推断个人事实。检查每句和记忆草稿。")
                 continue
             sentences = candidate["sentences"]
+            if goal_context.asserts_superseded_goal(context.get("goal_revision"), sentences):
+                reason = "stale_goal"
+                hint = "按用户最近一次明确改口确认当前目标。较早目标只可作为历史提及。"
+                continue
             if (len(sentences) > limit or
                     sum(_question_count(s) for s in sentences) > style["max_questions"]):
                 reason, hint = "turn_style", format_hint
                 continue
             if style.get("allow_advice") is False and (candidate["intent"] == "offer_option" or any(
-                    re.match(r"^(?:你可以(?!(?:接着|继续|慢慢)(?:说|讲))|你(?:应该|不妨|最好)|我建议|建议你|试着|不如先)",
-                             s.strip()) for s in sentences)):
+                    contains_advice(sentence) for sentence in sentences)):
                 reason, hint = "turn_style", "对方明确说暂时不需要建议，请只接住本轮内容，不给做法。"
                 continue
             if any(_question_count(s) and _norm(s).strip(_TRAILING_MARKS) in previous_questions
@@ -1738,6 +1915,16 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
                 continue
             if len(set(sentences)) != len(sentences):
                 candidate = {**candidate, "sentences": list(dict.fromkeys(sentences))}
+                if _invalid_candidate(candidate, limits):
+                    reason, hint = "invalid_structure", format_hint
+                    continue
+            if technique is not None and fidelity_failure(
+                technique, context["text"], candidate["sentences"], max_questions=style["max_questions"],
+            ):
+                reason = "technique_fidelity"
+                hint = ("上一版未完成本轮指定的技术动作。只做指定技术，"
+                        "以用户原话为依据，删除额外的劝说、解释和追问。")
+                continue
             # A generated draft is never written here. Flask handles optional
             # propose after approval/cancel checks; persistence requires confirm.
             if remaining(deadline) <= 0:
@@ -1782,9 +1969,10 @@ def priority_safety_outcome(ctx, text) -> tuple[str, ApprovedReply] | None:
     if route not in _PRIORITY_ROUTES:
         return None
     runtime = _config()
-    result = _gate(_fallback(route, text, [], history=history), runtime.policy)
+    result = _gate(_fallback(route, text, [], history=history), _limits(runtime.policy))
     _record_decision(runtime, route)
-    trace_decision(ctx, started, route, route, result, None)
+    trace_decision(ctx, started, route, route, result, None,
+                   technique=select_technique(runtime.techniques, text, route))
     return route, result
 
 
@@ -1826,7 +2014,7 @@ def _schedule_fact_reply(ctx, text):
     history = _current_history(ctx, text, limit=SERVICE_HISTORY_LIMIT)
     if not role_query:
         event = _schedule_subject(query, history)
-        return _day_reply(event, history) if event else None
+        return _day_reply(event, history, text) if event else None
     prefix = parts[-1][:role_query.start()]
     if prefix and not re.fullmatch(rf"(?:那|那么|请问|到底|最后|是|由|之前|刚才|{_PRESENTATION.pattern})+", prefix):
         return None
@@ -1952,7 +2140,39 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
     history = _current_history(ctx, text)
     mode = reply_mode(text)
     route = _final_route(ctx, text, _current_history(ctx, text, limit=12))
-    archived = _archived_context(ctx, text) if route in ("listen", "practice", "clarify", "recall") else {
+    leave_space = requests_space(text)
+    lookup_text = text
+    if leave_space and route in ("listen", "clarify", "practice", "quiet", "recall"):
+        # The whole message has already been checked for safety. A separate
+        # date question can now be answered without continuing the analysis.
+        clauses = tuple(_direct_clauses(text))
+        calendar_question = next((clause for clause in clauses
+                                  if _schedule_subject(clause, history)), "")
+        if calendar_question:
+            route, lookup_text = "recall", calendar_question
+        elif route != "recall":
+            remaining_text = _after_space_request(text)
+            if remaining_text != text and _route(remaining_text, history) == "correction":
+                route, lookup_text = "correction", remaining_text
+            elif route == "quiet" or not (clauses and _TALK_INSTEAD.match(clauses[-1])):
+                route = "quiet"
+    summary_fields = None
+    goal_revision = None
+    if route in ("listen", "practice", "clarify", "recall"):
+        summary_fields = _summary_for_generation(ctx)
+        goal_history = ctx.get("history", [])[-INPUT_HISTORY_LIMIT:]
+        goal_revision = goal_context.revision(goal_history, text, summary_fields, turn_id=ctx["turn_id"])
+        if goal_revision and goal_context.current_query(text):
+            outcome = _gate(_reply("reflect", "neutral", goal_context.current_reply_text(goal_revision)),
+                            runtime.policy)
+            _checkpoint(cancelled)
+            _record_decision(runtime, "recall")
+            goal_source = goal_revision["turn_id"]
+            evidence = [{"type": "history_turn", "id": goal_source}] if goal_source else []
+            trace_decision(ctx, started, "recall", "recall", outcome, None, evidence=evidence,
+                           technique=select_technique(runtime.techniques, text, "recall"))
+            return outcome
+    archived = _archived_context(ctx, lookup_text) if route in ("listen", "practice", "clarify", "recall") else {
         "history": [], "summary": [],
     }
     evidence = [
@@ -1966,10 +2186,11 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
     if numbered_recall:
         quote = archived["history"][0]["text"].strip()
         if len(quote) <= 44 and not re.search(r"\n|[“”]", quote):
-            outcome = _gate(_reply("reflect", "neutral", f"你当时说：“{quote}”"), runtime.policy)
+            outcome = _gate(_reply("reflect", "neutral", f"你当时说：“{quote}”"), _limits(runtime.policy))
             _checkpoint(cancelled)
             _record_decision(runtime, "recall")
-            trace_decision(ctx, started, "recall", "recall", outcome, None, evidence=evidence)
+            trace_decision(ctx, started, "recall", "recall", outcome, None, evidence=evidence,
+                           technique=select_technique(runtime.techniques, text, "recall"))
             return outcome
     if route in ("listen", "practice", "clarify", "recall"):
         earlier = [
@@ -1978,28 +2199,38 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         ]
         current = ctx.get("history", ())
         recall_ctx = {**ctx, "history": [*earlier, *current[-40:]]} if earlier else ctx
-        fact_reply = _schedule_fact_reply(recall_ctx, text)
+        fact_reply = _schedule_fact_reply(recall_ctx, lookup_text)
         if fact_reply is not None:
-            outcome = _gate(fact_reply, runtime.policy)
+            if leave_space:
+                fact_reply = _without_followups(fact_reply)
+            outcome = _gate(fact_reply, _limits(runtime.policy))
             _checkpoint(cancelled)
             _record_decision(runtime, "recall")
-            trace_decision(ctx, started, "recall", "recall", outcome, None, evidence=evidence)
+            trace_decision(ctx, started, "recall", "recall", outcome, None, evidence=evidence,
+                           technique=select_technique(runtime.techniques, text, "recall"))
             _checkpoint(cancelled)
             return outcome
     # Safety replies bypass model and store, so that unrelated failures cannot
     # delay time-sensitive language. Exact retrieval is similarly deterministic.
     needs_memories = route in ("listen", "practice", "clarify", "recall")
     memories, readable = _read_for_reply(ctx) if needs_memories else ([], True)
-    fallback = _fallback(route, text, memories, readable, history)
+    fallback = _fallback(route, lookup_text, memories, readable, history)
+    if leave_space and route in ("recall", "diagnosis", "suspicion"):
+        fallback = _without_followups(fallback)
     outcome, reason = fallback, route
     strategy = None
+    technique = None
+    fidelity = "fixed"
     if route in ("listen", "practice", "clarify"):
-        summary_record = _read_summary_for_reply(ctx)
         previous_questions = _last_reply_questions(history)
         style = _reply_style(runtime.policy, text, previous_questions)
         if mode == EXTENDED:
             # 显式长回复不受 brief 的三句上限约束；把同一上限同步给提示词和审核。
             style["max_sentences"] = _limits(runtime.policy, EXTENDED)["max_sentences"]
+        technique = select_technique(
+            runtime.techniques, text, route, max_questions=style["max_questions"],
+            allow_advice=style.get("allow_advice", True),
+        )
         vision_hint = visual_delivery(ctx.get("affect_state"), text, route)
         voice_hint = ctx.get("voice_delivery")
         hint = voice_hint or vision_hint
@@ -2022,33 +2253,56 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                         for item in selected if item.get("memory_id"))
         context = {"text": text, "route": route, "history": history,
                    "reply_mode": mode,
-                   "summary": summary_record["fields"] if summary_record else None,
+                   "summary": summary_fields,
                    "memories": [{"kind": item["kind"], "text": item["text"][:300]} for item in selected],
                    "observations": _observation_context(ctx),
                    "reply_style": style,
                    "strategy": strategy,
                    "background": {"speech_rate": rate}}
+        if goal_revision is not None:
+            context["goal_revision"] = goal_revision
         if archived["history"] or archived["summary"]:
             context["archived_evidence"] = archived
         earlier = _earlier_user_turns(ctx, text)
         if earlier:
             context["earlier_user_turns"] = earlier
-        outcome, reason = _candidate_result(runtime, context, fallback, cancelled,
-                                            ctx.get("provider_deadline"), mode=mode)
-        if (reason in ("provider_failure", "model_budget", "invalid_structure")
-                and outcome["sentences"] == ["我在听。"] and _last_reply(history) == ["我在听。"]):
-            outcome = {**outcome, "sentences": ["我这次没接上，你可以接着说。"]}
-    # Approved safety text is validated at startup; everything else passes the
-    # same structural gate as model output, including the correction echo.
-    # A fallback is always brief, even when the turn asked for extended.
-    if route not in SAFETY_ROUTES:
-        outcome = _gate(outcome, _limits(runtime.policy,
-                                         mode if reason == "approved" else BRIEF))
+        if technique.card is not None:
+            reviewed_fallback = technique.card.get("fallback")
+            if (reviewed_fallback and len(reviewed_fallback) <= style["max_sentences"]
+                    and sum(_question_count(s) for s in reviewed_fallback) <= style["max_questions"]
+                    and not any(_norm(s).strip(_TRAILING_MARKS) in previous_questions for s in reviewed_fallback)):
+                fixed = {**fallback, "sentences": list(reviewed_fallback)}
+                if not _invalid_candidate(fixed, _limits(runtime.policy)) and not _hard_violation(fixed):
+                    fallback = fixed
+            context["technique"] = {
+                key: technique.card[key]
+                for key in ("id", "name_zh", "definition", "allowed_moves", "forbidden_moves",
+                            "scripts", "fidelity_checks", "contraindications")
+            }
+            outcome, reason = _candidate_result(
+                runtime, context, fallback, cancelled, ctx.get("provider_deadline"), mode=mode, technique=technique,
+            )
+            fidelity = "pass" if reason == "approved" else "fallback"
+        else:
+            outcome = fallback
+            if route in ("listen", "clarify"):
+                reason = "fixture" if runtime.generate is None else "technique_unavailable"
+                fidelity = "fallback"
+            else:
+                reason = route
+        if fidelity == "fallback":
+            outcome = _continue_after_fallback(outcome, reason, history)
+    # Fixed replies and model fallbacks use the brief limits.
+    checked = _gate(outcome, _limits(runtime.policy, mode if reason == "approved" else BRIEF))
+    if fidelity == "pass" and checked != outcome:
+        fidelity, reason = "fallback", "output_gate"
+    outcome = checked
     _checkpoint(cancelled)
     _record_decision(runtime, reason)
     provider = getattr(runtime.generate, "__self__", None)
     model = getattr(provider, "model", "configured_adapter" if runtime.generate else None)
     trace_decision(ctx, started, route, reason, outcome, model if reason == "approved" else None,
-                   strategy=strategy, evidence=evidence)
+                   strategy=strategy, evidence=evidence,
+                   technique=technique or select_technique(runtime.techniques, text, route), fidelity=fidelity)
     _checkpoint(cancelled)
     return outcome

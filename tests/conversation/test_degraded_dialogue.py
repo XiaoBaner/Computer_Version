@@ -7,6 +7,8 @@ import pytest
 from conversation import service
 from conversation.fixture_memory import DictMemoryStore
 
+pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
+
 
 GENERIC = "我在听。"
 
@@ -52,8 +54,9 @@ def test_consecutive_technical_failures_leave_room_to_continue(dialogue, reason,
     first = turn("昨天我搭公交去图书馆。")
     second = turn("后来我想起还有一份资料落在家里了。")
     third = turn("今天我打算再去一趟。")
-    assert first == third == [GENERIC]
+    assert first == [GENERIC]
     assert second == ["我这次没接上，你可以接着说。"]
+    assert third not in (first, second)
     assert decisions == [reason] * 3
     assert len(calls) == 3 * expected_calls
 
@@ -66,9 +69,10 @@ def test_valid_short_replies_and_policy_rejections_keep_their_text(dialogue, rev
     assert decisions == [reason, reason]
 
 
-def test_fixture_can_deliver_the_same_short_acknowledgment(dialogue):
+def test_fixture_varies_the_short_acknowledgment(dialogue):
     turn, decisions = dialogue(None)
-    assert turn("今天我收拾了书桌。") == turn("这让我想起以前的事。") == [GENERIC]
+    assert turn("今天我收拾了书桌。") == [GENERIC]
+    assert turn("这让我想起以前的事。") != [GENERIC]
     assert decisions == ["fixture", "fixture"]
 
 
@@ -82,7 +86,7 @@ def test_device_failure_never_overrides_practice_or_priority_safety(dialogue):
     turn, decisions = dialogue(broken)
     assert turn("今天我在准备课堂汇报。") == [GENERIC]
     assert turn("帮我练开场白。") == ["大家好，今天我想从一个具体的问题说起。"]
-    assert turn("手头的事情还有一些。") == [GENERIC]
+    assert turn("手头的事情还有一些。") != [GENERIC]
     urgent = turn("我现在想伤害自己。")
     assert any("急救" in line for line in urgent)
     assert decisions == ["provider_failure"] * 3 + ["urgent"]

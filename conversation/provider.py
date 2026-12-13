@@ -118,6 +118,7 @@ class ChatProvider:
         self.transport = transport or build_opener(NoRedirect(), WatchedHTTPHandler(), WatchedHTTPSHandler()).open
         self.generate_prompt = (PROMPTS / "generate.txt").read_text(encoding="utf-8")
         self.review_prompt = (PROMPTS / "review.txt").read_text(encoding="utf-8")
+        self.summary_prompt = (PROMPTS / "summary.txt").read_text(encoding="utf-8")
 
     @classmethod
     def from_environment(cls):
@@ -208,6 +209,12 @@ class ChatProvider:
         return self._chat(self.model, self.generate_prompt, context, 600,
                           response_format=self.reply_format, temperature=0.5)
 
+    def summarize(self, previous, history, *, window_end_turn=None):
+        return self._chat(
+            self.model, self.summary_prompt,
+            {"previous": previous, "history": history, "window_end_turn": window_end_turn},
+            1200, response_format=None, timeout=min(self.timeout, 4.0),
+        )
     def review(self, context, candidate):
         # extended 的候选本身可能到 600 字、上下文含摘要；若仍用 brief 的 5 秒
         # 超时，生成花了 50 秒后审核会在 5 秒处被砍掉，白白退回固定短句。

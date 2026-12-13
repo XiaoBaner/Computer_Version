@@ -6,6 +6,8 @@ import pytest
 from conversation import service
 from conversation.fixture_memory import DictMemoryStore
 
+pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
+
 
 def ctx(**fields):
     return {"user_id": "user", "session_id": "session", "input_id": "I1", "turn_id": "R1",

@@ -95,6 +95,42 @@ def test_across_sessions_and_deleting_archive_after_reopen(tmp_path):
     assert not store.archive_turn("u", "second", "late", "撤回后收到的旧消息。")
 
 
+@pytest.mark.parametrize("retire_by", ["delete", "revoke"])
+def test_retired_archive_session_cannot_reopen_after_restart(tmp_path, retire_by):
+    db = tmp_path / "memory.sqlite"
+    store = MemoryStore(db)
+    session_id = "old-session"
+    for owner in ("owner", "other"):
+        assert store.set_archive_consent(owner, True)
+        assert store.start_archive_session(owner, session_id)
+        assert store.archive_turn(owner, session_id, "R1", "我打算练习答辩。")
+
+    if retire_by == "delete":
+        store.delete_archive("owner", session_id)
+    else:
+        assert not store.set_archive_consent("owner", False)
+    store.close()
+
+    store = MemoryStore(db)
+    try:
+        assert store.set_archive_consent("owner", True)
+        assert not store.start_archive_session("owner", session_id)
+        assert not store.archive_turn("owner", session_id, "R1", "我打算练习答辩。")
+        assert not store.archive_sentence("owner", session_id, "R1", "s1", "旧回复。")
+        assert store.list_archives("owner") == []
+        with pytest.raises(DomainError) as deleted:
+            store.export_archive("owner", session_id)
+        assert deleted.value.status == 404
+
+        assert store.archive_turn("other", session_id, "R2", "我的会话仍可写入。")
+        assert len(store.export_archive("other", session_id)["turns"]) == 2
+        assert store.set_archive_consent("fresh-user", True)
+        assert store.start_archive_session("fresh-user", session_id)
+        assert store.start_archive_session("owner", "new-session")
+    finally:
+        store.close()
+
+
 def test_archive_retention_and_partial_close(monkeypatch):
     monkeypatch.setattr(memory, "_ARCHIVE_SESSION_LIMIT", 2)
     monkeypatch.setattr(memory, "_ARCHIVE_TURN_LIMIT", 12)
@@ -111,6 +147,10 @@ def test_archive_retention_and_partial_close(monkeypatch):
     assert past["summary"][0]["last_turn"] == 21
     assert past["summary"][0]["fields"]["last_point"]["turn_id"] == "R21"
     assert store.start_archive_session("u", "new")
+    assert {s["session_id"] for s in store.list_archives("u")} == {"current", "new"}
+    assert store.close_archive_session("u", "current")
+    assert not store.start_archive_session("u", "old")
+    assert not store.archive_turn("u", "old", "late", "过期会话的旧消息。")
     assert {s["session_id"] for s in store.list_archives("u")} == {"current", "new"}
 
 

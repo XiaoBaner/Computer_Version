@@ -76,7 +76,7 @@ def test_two_questions_still_fail_in_extended():
     assert service._invalid_candidate(candidate, limits)
 
 
-def test_extended_request_reaches_generator_with_mode_and_is_approved(sandbox):
+def test_extended_request_reaches_generator_with_mode_and_is_approved(sandbox, provider_contract_fixture):
     seen, decisions = {}, []
     candidate = {"intent": "listen", "voice_style": "gentle",
                  "sentences": EXTENDED_SENTENCES, "memory_draft": None}
@@ -93,7 +93,7 @@ def test_extended_request_reaches_generator_with_mode_and_is_approved(sandbox):
     assert decisions == ["approved"]
 
 
-def test_short_candidate_in_extended_falls_back_to_brief_not_long_text(sandbox):
+def test_short_candidate_in_extended_falls_back_to_brief_not_long_text(sandbox, provider_contract_fixture):
     decisions = []
     brief = {"intent": "listen", "voice_style": "gentle",
              "sentences": ["我在听。", "你想从哪里说起？"], "memory_draft": None}
@@ -105,7 +105,7 @@ def test_short_candidate_in_extended_falls_back_to_brief_not_long_text(sandbox):
     assert sum(map(len, reply["sentences"])) <= 180
 
 
-def test_assistant_sentences_merge_into_one_history_turn(sandbox):
+def test_assistant_sentences_merge_into_one_history_turn(sandbox, provider_contract_fixture):
     seen = {}
 
     def generator(ctx):

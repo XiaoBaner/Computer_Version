@@ -17,6 +17,8 @@ from conversation import service
 from tools.replay_contract import CONTRACTS, check_value, validate_message
 from voice.asr import FixtureBackend, SegmentInfo, Utterance, open_stream
 
+pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
+
 
 CATALOG = json.loads((CONTRACTS / "events.v1.json").read_text(encoding="utf-8"))
 

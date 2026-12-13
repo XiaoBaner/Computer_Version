@@ -9,6 +9,7 @@ resource is indistinguishable from a missing one.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 import json
 import math
@@ -149,12 +150,20 @@ CREATE TABLE IF NOT EXISTS conv_summaries (
     window_end_turn TEXT, source_count INTEGER NOT NULL, updated_at REAL NOT NULL,
     PRIMARY KEY(uid,sid)
 );
+CREATE TABLE IF NOT EXISTS conv_summary_fences (
+    uid TEXT NOT NULL, sid TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0,
+    turn_seq INTEGER, turn_ts REAL, provenance_verified INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(uid,sid)
+);
 CREATE TABLE IF NOT EXISTS conv_archive_consent (
     uid TEXT PRIMARY KEY NOT NULL, enabled INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS conv_archive_sessions (
     uid TEXT NOT NULL, sid TEXT NOT NULL, started_at REAL NOT NULL,
     touched_at REAL NOT NULL, closed_at REAL, PRIMARY KEY(uid,sid)
+);
+CREATE TABLE IF NOT EXISTS conv_archive_retired_sessions (
+    uid TEXT NOT NULL, sid TEXT NOT NULL, PRIMARY KEY(uid,sid)
 );
 CREATE TABLE IF NOT EXISTS conv_archive_turns (
     uid TEXT NOT NULL, sid TEXT NOT NULL, turn_id TEXT NOT NULL,
@@ -168,6 +177,12 @@ CREATE TABLE IF NOT EXISTS conv_archive_summaries (
     FOREIGN KEY(uid,sid) REFERENCES conv_archive_sessions(uid,sid) ON DELETE CASCADE
 );
 """
+
+
+@dataclass(frozen=True)
+class _SummaryRefreshFence:
+    uid: str
+    sid: str
 
 
 _REQUIRED = object()
@@ -384,25 +399,31 @@ class MemoryStore:
             db.execute("""INSERT INTO conv_archive_consent VALUES(?,?)
                 ON CONFLICT(uid) DO UPDATE SET enabled=excluded.enabled""", (uid, int(enabled)))
             if not enabled:
+                db.execute("""INSERT OR IGNORE INTO conv_archive_retired_sessions(uid,sid)
+                    SELECT uid,sid FROM conv_archive_sessions WHERE uid=?""", (uid,))
                 db.execute("DELETE FROM conv_archive_sessions WHERE uid=?", (uid,))
         return enabled
 
     def start_archive_session(self, user_id, session_id):
-        """Start only from a new server-owned logical session."""
+        """Start from a new server-owned session, or resume an open archive."""
         uid, sid = identity(user_id), required(session_id, "session_id")
         with self._transaction(write=True) as db:
             if not self._consent(db, uid):
+                return False
+            retired = db.execute("""SELECT 1 FROM conv_archive_retired_sessions
+                WHERE uid=? AND sid=?""", (uid, sid)).fetchone()
+            if retired:
                 return False
             existing = self._archive_session(db, uid, sid)
             if existing:
                 return existing["closed_at"] is None
             count = db.execute("SELECT COUNT(*) FROM conv_archive_sessions WHERE uid=?", (uid,)).fetchone()[0]
             if count >= _ARCHIVE_SESSION_LIMIT:
-                removed = db.execute("""DELETE FROM conv_archive_sessions WHERE uid=? AND sid=(
-                    SELECT sid FROM conv_archive_sessions WHERE uid=? AND closed_at IS NOT NULL
-                    ORDER BY touched_at, rowid LIMIT 1)""", (uid, uid))
-                if not removed.rowcount:
+                oldest = db.execute("""SELECT sid FROM conv_archive_sessions
+                    WHERE uid=? AND closed_at IS NOT NULL ORDER BY touched_at, rowid LIMIT 1""", (uid,)).fetchone()
+                if oldest is None:
                     return False
+                self._retire_archive_session(db, uid, oldest["sid"])
             now = self.clock()
             db.execute("INSERT INTO conv_archive_sessions VALUES(?,?,?,?,NULL)", (uid, sid, now, now))
             return True
@@ -565,11 +586,18 @@ class MemoryStore:
                     "turns": [dict(_history_record(row, limit=_ARCHIVE_TEXT_LIMIT), sentences=json.loads(row["sentences"]))
                               for row in rows], "summary": self._archive_summaries(db, uid, sid, rows)}
 
+    @staticmethod
+    def _retire_archive_session(db, uid, sid):
+        # Keep only the session key. A delayed retry must not recreate erased text.
+        removed = db.execute("DELETE FROM conv_archive_sessions WHERE uid=? AND sid=?", (uid, sid))
+        if removed.rowcount:
+            db.execute("INSERT OR IGNORE INTO conv_archive_retired_sessions VALUES(?,?)", (uid, sid))
+        return bool(removed.rowcount)
+
     def delete_archive(self, user_id, session_id):
         uid, sid = identity(user_id), required(session_id, "session_id")
         with self._transaction(write=True) as db:
-            removed = db.execute("DELETE FROM conv_archive_sessions WHERE uid=? AND sid=?", (uid, sid))
-            if not removed.rowcount:
+            if not self._retire_archive_session(db, uid, sid):
                 raise missing()
 
     def record_source(self, user_id, session_id, turn_id, input_id, text, *,
@@ -634,23 +662,51 @@ class MemoryStore:
                               (uid, self.clock()))
             return [self._public(r) for r in rows]
 
-    def read_summary(self, user_id, session_id):
-        """Return this session's rolling summary, or None. Never crosses users."""
-        uid = identity(user_id)
-        sid = required(session_id, "session_id")
-        with self._transaction() as db:
-            row = db.execute("SELECT * FROM conv_summaries WHERE uid=? AND sid=?",
-                             (uid, sid)).fetchone()
+    @staticmethod
+    def _summary_record(row, fence):
         if row is None:
             return None
         return {"session_id": row["sid"], "revision": row["revision"],
                 "fields": session_summary.sanitize_fields(json.loads(row["fields"])),
                 "window_end_turn": row["window_end_turn"],
-                "source_count": row["source_count"], "updated_at": row["updated_at"]}
+                "source_count": row["source_count"], "updated_at": row["updated_at"],
+                "provenance_verified": bool(fence and fence["provenance_verified"])}
+
+    @staticmethod
+    def _summary_rows(db, uid, sid):
+        row = db.execute("SELECT * FROM conv_summaries WHERE uid=? AND sid=?", (uid, sid)).fetchone()
+        fence = db.execute("SELECT * FROM conv_summary_fences WHERE uid=? AND sid=?", (uid, sid)).fetchone()
+        return row, fence
+
+    def read_summary(self, user_id, session_id):
+        """Return this user's summary for the given session, or None."""
+        uid = identity(user_id)
+        sid = required(session_id, "session_id")
+        with self._transaction() as db:
+            row, fence = self._summary_rows(db, uid, sid)
+        return self._summary_record(row, fence)
+
+    def begin_summary_refresh(self, user_id, session_id):
+        """Read the snapshot, including its absence, for a guarded refresh."""
+        uid, sid = identity(user_id), required(session_id, "session_id")
+        with self._transaction() as db:
+            row, fence = self._summary_rows(db, uid, sid)
+        return self._summary_record(row, fence), _SummaryRefreshFence(uid, sid)
+
+    @staticmethod
+    def _older_summary_refresh(fence, turn_seq, turn_ts):
+        if fence is None:
+            return False
+        if fence["turn_seq"] is not None and turn_seq is not None:
+            return turn_seq < fence["turn_seq"]
+        if fence["turn_ts"] is not None and turn_ts is not None:
+            return turn_ts < fence["turn_ts"]
+        return fence["turn_seq"] is not None or fence["turn_ts"] is not None
 
     def save_summary(self, user_id, session_id, fields, *, window_end_turn=None,
-                     source_count=0, updated_at=None):
-        """Upsert a validated summary. Content-invalid input is a loud 400."""
+                     source_count=0, updated_at=None, expected_snapshot=None,
+                     refresh_fence=None, turn_seq=None, turn_ts=None, provenance_verified=False):
+        """Save a validated summary. A stale, retired or changed guarded refresh returns None."""
         uid = identity(user_id)
         sid = required(session_id, "session_id")
         try:
@@ -664,19 +720,30 @@ class MemoryStore:
             window_end_turn = required(window_end_turn, "window_end_turn")
         if type(source_count) is not int or source_count < 0:
             raise invalid("source_count 必须为非负整数。")
+        if turn_seq is not None and (type(turn_seq) is not int or not 0 <= turn_seq < 2**63):
+            raise invalid("turn_seq 必须为有效的非负回合序号。")
+        if turn_ts is not None and not session_summary._valid_timestamp(turn_ts):
+            raise invalid("turn_ts 必须为有限 Unix 秒数。")
+        if type(provenance_verified) is not bool:
+            raise invalid("provenance_verified 必须为布尔值。")
         now = self.clock() if updated_at is None else updated_at
         if type(now) not in (int, float) or not math.isfinite(now):
             raise invalid("updated_at 必须是有限 Unix 秒数。")
         with self._transaction(write=True) as db:
-            previous = db.execute("SELECT revision FROM conv_summaries WHERE uid=? AND sid=?",
-                                  (uid, sid)).fetchone()
+            previous, fence = self._summary_rows(db, uid, sid)
+            if refresh_fence is not None or expected_snapshot is not None:
+                if fence is not None and fence["retired"]:
+                    return None
+                if self._summary_record(previous, fence) != expected_snapshot:
+                    return None
+                if refresh_fence is not None and (
+                        refresh_fence != _SummaryRefreshFence(uid, sid)
+                        or self._older_summary_refresh(fence, turn_seq, turn_ts)):
+                    return None
             revision = (previous["revision"] + 1) if previous else 1
             # An unchanged refresh must not look like new information.
-            if previous:
-                old = db.execute("SELECT fields FROM conv_summaries WHERE uid=? AND sid=?",
-                                 (uid, sid)).fetchone()
-                if old["fields"] == encoded:
-                    revision = previous["revision"]
+            if previous and previous["fields"] == encoded:
+                revision = previous["revision"]
             db.execute("""INSERT INTO conv_summaries
                 (uid,sid,revision,fields,window_end_turn,source_count,updated_at)
                 VALUES(?,?,?,?,?,?,?)
@@ -684,16 +751,25 @@ class MemoryStore:
                 fields=excluded.fields, window_end_turn=excluded.window_end_turn,
                 source_count=excluded.source_count, updated_at=excluded.updated_at""",
                        (uid, sid, revision, encoded, window_end_turn, source_count, now))
+            db.execute("""INSERT INTO conv_summary_fences
+                (uid,sid,turn_seq,turn_ts,provenance_verified) VALUES(?,?,?,?,?)
+                ON CONFLICT(uid,sid) DO UPDATE SET
+                turn_seq=COALESCE(excluded.turn_seq,conv_summary_fences.turn_seq),
+                turn_ts=COALESCE(excluded.turn_ts,conv_summary_fences.turn_ts),
+                provenance_verified=excluded.provenance_verified""",
+                       (uid, sid, turn_seq, turn_ts, int(provenance_verified)))
         return {"session_id": sid, "revision": revision, "fields": clean,
                 "window_end_turn": window_end_turn, "source_count": source_count,
-                "updated_at": now}
+                "updated_at": now, "provenance_verified": provenance_verified}
 
     def delete_summary(self, user_id, session_id):
-        """Deletion covers the summary row; callers must also drop any cache."""
+        """Delete the row and stop automatic refreshes for this logical session."""
         uid = identity(user_id)
         sid = required(session_id, "session_id")
         with self._transaction(write=True) as db:
             db.execute("DELETE FROM conv_summaries WHERE uid=? AND sid=?", (uid, sid))
+            db.execute("""INSERT INTO conv_summary_fences(uid,sid,retired) VALUES(?,?,1)
+                ON CONFLICT(uid,sid) DO UPDATE SET retired=1,provenance_verified=0""", (uid, sid))
 
     @staticmethod
     def _load(db, uid, ident, *, draft=False):

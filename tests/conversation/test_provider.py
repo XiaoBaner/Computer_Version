@@ -12,6 +12,8 @@ from conversation import deadline, service
 from conversation.fixture_memory import DictMemoryStore
 from conversation.provider import ChatProvider, ProviderRequestCancelled, ProviderUnavailable
 
+pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
+
 
 def envelope(payload):
     return BytesIO(json.dumps({"choices": [{"message": {

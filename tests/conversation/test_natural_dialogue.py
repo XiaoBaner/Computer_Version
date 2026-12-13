@@ -7,6 +7,8 @@ import pytest
 from conversation import service
 from conversation.memory import MemoryStore
 
+pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
+
 
 TOPIC = "今天轮到我做课堂汇报。"
 QUESTION = "你想先说哪一段？"
@@ -238,7 +240,10 @@ def test_explicit_pause_leaves_room_without_invoking_the_model(run_turn, text):
 def test_wait_until_finished_blocks_interruption_in_either_order(run_turn, user_request):
     question = "那你最想说什么？"
     reply, calls, reviewed = run_turn(user_request, [question], prior=history(QUESTION))
-    assert calls and all(call["reply_style"]["max_questions"] == 0 for call in calls)
+    if "先别问" in user_request:
+        assert not calls
+    else:
+        assert calls and all(call["reply_style"]["max_questions"] == 0 for call in calls)
     assert not reviewed
     assert question not in reply["sentences"]
 

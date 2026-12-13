@@ -1,0 +1,279 @@
+{
+  "version": "2026-12-09-v0.2",
+  "techniques": [
+    {
+      "id": "reflective_listening",
+      "name_zh": "反映式倾听",
+      "name_en": "Reflective listening",
+      "tradition": "以人为中心",
+      "evidence_level": "strong",
+      "script_evidence_level": "emerging",
+      "sources": [
+        {
+          "authors": "C. R. Rogers",
+          "year": 1957,
+          "title": "The necessary and sufficient conditions of therapeutic personality change",
+          "venue": "Journal of Consulting Psychology",
+          "doi_or_url": "https://doi.org/10.1037/h0045357",
+          "claim": "以人为中心传统将共情性理解视作会谈关系的条件。"
+        },
+        {
+          "authors": "R. Elliott, A. C. Bohart, J. C. Watson, L. S. Greenberg",
+          "year": 2011,
+          "title": "Empathy",
+          "venue": "Psychotherapy",
+          "doi_or_url": "https://doi.org/10.1037/a0022187",
+          "claim": "治疗关系中的共情与结果相关。这是构念证据。"
+        }
+      ],
+      "definition": "用自己的话接住用户已表达的内容或感受。",
+      "allowed_moves": [
+        "paraphrase_content",
+        "reflect_feeling",
+        "check_accuracy"
+      ],
+      "forbidden_moves": [
+        "give_advice",
+        "diagnose",
+        "interpret_personality",
+        "false_reassurance"
+      ],
+      "scripts": [
+        "你提到，准备汇报的时候你一直有点紧张。"
+      ],
+      "fidelity_checks": [
+        "接住用户已经明说的具体经历或感受。",
+        "不添加推断、建议或人格判断。"
+      ],
+      "contraindications": [
+        "即时危险",
+        "用户明确要求不分析"
+      ],
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "approved": false,
+      "fallback": [
+        "我在听，你可以慢慢说。"
+      ]
+    },
+    {
+      "id": "open_question",
+      "name_zh": "开放式提问",
+      "name_en": "Open question",
+      "tradition": "动机式访谈",
+      "evidence_level": "moderate",
+      "script_evidence_level": "emerging",
+      "sources": [
+        {
+          "authors": "SAMHSA",
+          "year": 2019,
+          "title": "Chapter 3—Motivational Interviewing as a Counseling Style",
+          "venue": "TIP 35",
+          "doi_or_url": "https://www.ncbi.nlm.nih.gov/books/NBK571068/",
+          "claim": "OARS 区分开放问题、具体肯定和反映式倾听，并界定微技能的使用方式。"
+        },
+        {
+          "authors": "M. Magill et al.",
+          "year": 2014,
+          "title": "The technical hypothesis of motivational interviewing: A meta-analysis of MI's key causal model",
+          "venue": "Journal of Consulting and Clinical Psychology",
+          "doi_or_url": "https://doi.org/10.1037/a0036833",
+          "claim": "研究了 MI 技能组合与来访者表达过程的关系。"
+        }
+      ],
+      "definition": "用一个具体的开放问题邀请用户展开已有话题。",
+      "allowed_moves": [
+        "invite_experience",
+        "ask_one_open_question"
+      ],
+      "forbidden_moves": [
+        "interrogate",
+        "ask_multiple_questions",
+        "lead_answer"
+      ],
+      "scripts": [
+        "这件事里，哪一部分让你最难开口？"
+      ],
+      "fidelity_checks": [
+        "全轮恰好有一个具体开放问题。",
+        "允许不回答，避免责备式追问。"
+      ],
+      "contraindications": [
+        "用户想安静或明确不想被问",
+        "即时危险或明显过载"
+      ],
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "approved": false,
+      "fallback": [
+        "这件事里，你想从哪一段说起？"
+      ]
+    },
+    {
+      "id": "affirmation",
+      "name_zh": "具体肯定",
+      "name_en": "Affirmation",
+      "tradition": "动机式访谈",
+      "evidence_level": "moderate",
+      "script_evidence_level": "emerging",
+      "sources": [
+        {
+          "authors": "SAMHSA",
+          "year": 2019,
+          "title": "Chapter 3—Motivational Interviewing as a Counseling Style",
+          "venue": "TIP 35",
+          "doi_or_url": "https://www.ncbi.nlm.nih.gov/books/NBK571068/",
+          "claim": "OARS 区分开放问题、具体肯定和反映式倾听，并界定微技能的使用方式。"
+        },
+        {
+          "authors": "M. Magill et al.",
+          "year": 2014,
+          "title": "The technical hypothesis of motivational interviewing: A meta-analysis of MI's key causal model",
+          "venue": "Journal of Consulting and Clinical Psychology",
+          "doi_or_url": "https://doi.org/10.1037/a0036833",
+          "claim": "研究了 MI 技能组合与来访者表达过程的关系。"
+        }
+      ],
+      "definition": "具体指出用户已说明的努力、行为或选择。",
+      "allowed_moves": [
+        "acknowledge_effort",
+        "acknowledge_specific_action"
+      ],
+      "forbidden_moves": [
+        "generic_praise",
+        "exaggerate",
+        "pressure",
+        "endorse_harm"
+      ],
+      "scripts": [
+        "你刚说已经重新练过开场，这一步是你自己做出来的。"
+      ],
+      "fidelity_checks": [
+        "肯定锚定用户自己说过的具体行动。",
+        "避免泛化赞美、讨好和过度承诺。"
+      ],
+      "contraindications": [
+        "即时危险",
+        "无法确认具体行为"
+      ],
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "approved": false,
+      "fallback": [
+        "你刚提到自己做的那一步，我听到了。"
+      ]
+    },
+    {
+      "id": "validation",
+      "name_zh": "感受验证",
+      "name_en": "Validation",
+      "tradition": "DBT 中的验证构念",
+      "evidence_level": "moderate",
+      "script_evidence_level": "emerging",
+      "sources": [
+        {
+          "authors": "C. E. Shenk, A. E. Fruzzetti",
+          "year": 2011,
+          "title": "The Impact of Validating and Invalidating Responses on Emotional Reactivity",
+          "venue": "Journal of Social and Clinical Psychology",
+          "doi_or_url": "https://doi.org/10.1521/jscp.2011.30.2.163",
+          "claim": "实验比较了确认感受与否定感受对情绪反应的影响。"
+        },
+        {
+          "authors": "J. R. Kuo, S. Fitzpatrick, J. Ip et al.",
+          "year": 2022,
+          "title": "The who and what of validation: an experimental examination of validation and invalidation of specific emotions and the moderating effect of emotion dysregulation",
+          "venue": "Borderline Personality Disorder and Emotion Dysregulation",
+          "doi_or_url": "https://doi.org/10.1186/s40479-022-00185-x",
+          "claim": "实验显示确认感受的反应随情绪类型和个体差异变化。"
+        }
+      ],
+      "definition": "承认用户已表达的感受在其描述的情境中可以理解。仅有明显的自我否定时，可试探性描述对方当下对自己的评价，不补充情境或感受。",
+      "allowed_moves": [
+        "acknowledge_feeling",
+        "connect_to_user_context",
+        "tentatively_acknowledge_explicit_self_judgment"
+      ],
+      "forbidden_moves": [
+        "endorse_unverified_claim",
+        "diagnose",
+        "minimize",
+        "endorse_harm"
+      ],
+      "scripts": [
+        "你说临时改时间让你慌了一下，这种措手不及的感受可以理解。",
+        "听起来你现在对自己挺苛刻的。"
+      ],
+      "fidelity_checks": [
+        "核对同一条回复是否连接本轮自述的感受与情境。",
+        "仅有自我否定时，只试探性承接明确表达的自我评价，不认同负面结论，不添加感受或事实。",
+        "承认感受时保持事实判断开放。"
+      ],
+      "contraindications": [
+        "缺少感受或情境且没有明确的自我否定",
+        "即时危险"
+      ],
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "approved": false,
+      "fallback": [
+        "我听见了你刚说的感受。"
+      ]
+    },
+    {
+      "id": "autonomy_support",
+      "name_zh": "自主支持",
+      "name_en": "Autonomy support",
+      "tradition": "自我决定论",
+      "evidence_level": "moderate",
+      "script_evidence_level": "emerging",
+      "sources": [
+        {
+          "authors": "R. M. Ryan, E. L. Deci",
+          "year": 2000,
+          "title": "Self-determination theory and the facilitation of intrinsic motivation, social development, and well-being",
+          "venue": "American Psychologist",
+          "doi_or_url": "https://doi.org/10.1037/0003-066X.55.1.68",
+          "claim": "自我决定论将自主性视为基本心理需要之一。"
+        },
+        {
+          "authors": "J. Y. Y. Ng et al.",
+          "year": 2012,
+          "title": "Self-Determination Theory Applied to Health Contexts: A Meta-Analysis",
+          "venue": "Perspectives on Psychological Science",
+          "doi_or_url": "https://doi.org/10.1177/1745691612447309",
+          "claim": "在健康场景中综合考察了自主支持与相关变量及结果的关系。"
+        }
+      ],
+      "definition": "提供或承认可选路径，明确由用户决定。",
+      "allowed_moves": [
+        "offer_choice",
+        "respect_decline",
+        "preserve_agency"
+      ],
+      "forbidden_moves": [
+        "coerce",
+        "pressure",
+        "guarantee",
+        "give_directive"
+      ],
+      "scripts": [
+        "你可以先说说，也可以先停一会儿，由你决定。"
+      ],
+      "fidelity_checks": [
+        "明确给出选择或拒绝的空间。",
+        "不把推荐说成必须做的事。"
+      ],
+      "contraindications": [
+        "即时危险",
+        "用户明确拒绝建议或选择题"
+      ],
+      "reviewed_by": null,
+      "reviewed_at": null,
+      "approved": false,
+      "fallback": [
+        "你可以接着说，也可以停一会儿，由你决定。"
+      ]
+    }
+  ]
+}

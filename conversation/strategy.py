@@ -1,7 +1,10 @@
 """Server-side reply strategy and in-memory decision evidence."""
 
+import logging
 import re
 from time import monotonic
+
+logger = logging.getLogger("app.conversation")
 
 
 _SELF_REPORT = re.compile(r"我(?:现在|其实|没有|并不|有点|很|感觉|觉得|心里)*(?:平静|放松|开心|高兴|难过|紧张|担心|害怕|难受|烦躁)")
@@ -60,8 +63,25 @@ def reply_strategy(text, route, style, rate, delivery_hint=None):
     }
 
 
-def trace_decision(ctx, started, route, reason, reply, model, *, strategy=None, evidence=()):
-    """Record only references and metrics. No transcript or visual data enters the trace."""
+def trace_decision(ctx, started, route, reason, reply, model, *,
+                   strategy=None, evidence=(), technique=None, fidelity="fixed"):
+    """Record the decision without copying user text, camera data or credentials."""
+    metadata = {
+        "intent": reply["intent"],
+        "technique_id": technique.id if technique else "reflective_listening",
+        "technique_version": technique.version if technique else "builtin",
+        "technique_reason": technique.reason if technique else "fixed_route",
+        "technique_source": technique.source if technique else "rule",
+        "technique_reviewed": technique is not None and technique.card is not None,
+        "technique_confidence": None,
+        "fidelity": fidelity,
+        "reason": reason,
+    }
+    logger.info(
+        "conversation route=%s intent=%s technique=%s version=%s selection=%s fidelity=%s reason=%s",
+        route, metadata["intent"], metadata["technique_id"], metadata["technique_version"],
+        metadata["technique_reason"], fidelity, reason,
+    )
     output = ctx.get("decision_trace_sink")
     if output is None:
         return
@@ -70,6 +90,7 @@ def trace_decision(ctx, started, route, reason, reply, model, *, strategy=None, 
     }
     refs = [current, *evidence]
     output.append({
+        **metadata,
         "turn_id": ctx["turn_id"], "rule": route, "outcome": reason, "model": model,
         "elapsed_ms": round((monotonic() - started) * 1000, 2),
         "strategy": strategy or {"scene": route, "strategy": "fixed", "voice_style": reply["voice_style"]},

@@ -5,6 +5,8 @@ import pytest
 from conversation import service
 from conversation.memory import MemoryStore
 
+pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
+
 
 CUE = {"tone": "gentle", "pace": "unhurried"}
 LOST = {"event": "unavailable", "quality": "unavailable", "confidence": 0}

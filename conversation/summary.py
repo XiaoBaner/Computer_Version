@@ -30,14 +30,19 @@ MAX_ENTRIES = 3
 MAX_TEXT = 60
 MAX_TURN_IDS = 3
 MAX_JSON_BYTES = 4096
+MODEL_WINDOW = 240
+MODEL_MAX_ROWS = 48
+MODEL_MAX_INPUT_BYTES = 12000
+MODEL_MAX_TURN_BYTES = 1800
 ALLOWED_KEYS = {"role", "text", "turn_id", "ts"}
 ENTRY_KEYS = {"text", "turn_ids", "ts", "role"}
 AFFECT_VALUES = ("自述好转", "自述变差", "自述平稳", "未提及")
+_TURN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 
 # 硬规则：整轮排除，而不是只过滤命中词。宁可少记一句，也不把创伤/诊断/
 # 用药/视觉推断写进摘要。
 HARD_DENY = re.compile(
-    r"自杀|自残|轻生|不想活|想死|吞药|割伤|性侵|强奸|家暴|虐待|创伤"
+    r"自杀|自残|自伤|轻生|不想活|想死|伤害(?:我)?自己|吞药|割伤|性侵|强奸|家暴|虐待|创伤"
     r"|诊断|确诊|抑郁症|双相|焦虑症|人格障碍|精神病|强迫症"
     r"|处方|剂量|毫克|mg|吃药|服药|用药|停药|换药|加量|减量|药片|药粒"
     # “吃的药/服的药/开的药”不会被“吃药”命中；剂量单位也不止片、粒。
@@ -61,14 +66,18 @@ _PROMISE = re.compile(r"我会|答应|约好|承诺|保证|下次|明天.{0,8}(?
 _TABOO = re.compile(r"别(?:记|提|问|聊)|不要(?:记|提|问|聊)|不想(?:聊|说|提|记)|不聊|换个话题|别提")
 
 
-def _flat(text):
-    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text)))
+def _normalized_text(text):
+    value = unicodedata.normalize("NFKC", text)
+    value = re.sub(r"\s+", " ", value).strip()
+    return "".join(ch for ch in value if not unicodedata.category(ch).startswith("C"))
 
 
 def _clean(text):
-    value = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(text))).strip()
-    value = "".join(ch for ch in value if not unicodedata.category(ch).startswith("C"))
-    return value[:MAX_TEXT]
+    return _normalized_text(str(text))[:MAX_TEXT]
+
+
+def _flat(text):
+    return _normalized_text(str(text)).replace(" ", "")
 
 
 def _clauses(text):
@@ -83,7 +92,7 @@ def _entry(text, turn_id, ts, *, role=None):
     # 没有来源轮次的条目不进摘要：T6 要求“无来源句 = 0”。
     if not value or not turn_id:
         return None
-    if ts is not None and (type(ts) not in (int, float) or not math.isfinite(ts)):
+    if ts is not None and not _valid_timestamp(ts):
         ts = None
     item = {"text": value, "turn_ids": [turn_id], "ts": ts}
     if role:
@@ -204,6 +213,178 @@ def refine(previous, history, *, window_end_turn=None):
     return _trim(merged)
 
 
+def _valid_turn_id(turn_id):
+    return isinstance(turn_id, str) and bool(_TURN_ID.fullmatch(turn_id))
+
+
+def _valid_timestamp(ts):
+    if type(ts) not in (int, float):
+        return False
+    try:
+        return math.isfinite(ts)
+    except OverflowError:
+        return False
+
+
+def accepted_turn_timestamp(history, turn_id):
+    for row in reversed(history):
+        if (row.get("role") == "user" and row.get("turn_id") == turn_id
+                and _valid_timestamp(row.get("ts"))):
+            return row["ts"]
+    return None
+
+
+def _model_sentences(text):
+    parts = re.split(r"[。!?；;\n]|(?<!\d)\.|\.(?!\d)", unicodedata.normalize("NFKC", text))
+    return [normalized for part in parts if (normalized := _normalized_text(part))]
+
+
+def _model_sources(history):
+    rows = {}
+    seen = set()
+    remaining = MODEL_MAX_INPUT_BYTES
+    for item in reversed(list(history or ())[-MODEL_WINDOW:]):
+        if not isinstance(item, dict) or item.get("role") != "user":
+            continue
+        turn_id, ts = item.get("turn_id"), item.get("ts")
+        if not _valid_turn_id(turn_id) or turn_id in seen:
+            continue
+        seen.add(turn_id)
+        if not _safe_turn(item) or not _valid_timestamp(ts):
+            continue
+        if len(rows) == MODEL_MAX_ROWS:
+            continue
+        # Keep complete sentences, including qualifiers and explicit corrections.
+        parts = _model_sentences(item["text"])
+        kept = []
+        size = 0
+        for sentence in reversed(parts):
+            sentence_size = len(sentence.encode("utf-8")) + 1
+            if sentence_size <= min(MODEL_MAX_TURN_BYTES, remaining) - size:
+                kept.append(sentence)
+                size += sentence_size
+        if kept:
+            rows[turn_id] = {"turn_id": turn_id, "text": "\n".join(reversed(kept)), "ts": ts}
+            remaining -= size
+    return rows
+
+
+def grounded_fields(fields, history, *, trusted_fields=None):
+    """Recheck visible sources and reuse only exact entries from a verified snapshot."""
+    clean = sanitize_fields(fields if fields is not None else {})
+    trusted = sanitize_fields(trusted_fields if trusted_fields is not None else {})
+    keys = {turn for entries in clean.values() for item in entries for turn in item["turn_ids"]}
+    if not keys:
+        return clean
+    visible = {}
+    for row in list(history or ())[-MODEL_WINDOW:]:
+        if not isinstance(row, dict) or row.get("role") != "user":
+            continue
+        turn = row.get("turn_id")
+        if _valid_turn_id(turn) and turn in keys:
+            visible[turn] = row
+    known = {}
+    for turn, row in visible.items():
+        if _safe_turn(row) and _valid_timestamp(row.get("ts")):
+            text = row["text"]
+            phrases = {_flat(part) for part in [*_clauses(text), *_model_sentences(text)]}
+            known[turn] = (phrases, _affect(text), row["ts"])
+    for field, entries in clean.items():
+        prior_timestamps = {
+            (_flat(item["text"]), tuple(item["turn_ids"])): item["ts"]
+            for item in trusted[field] if _valid_timestamp(item["ts"])
+        }
+        verified = []
+        for item in entries:
+            ids = item["turn_ids"]
+            if (item.get("role", "user") != "user" or len(set(ids)) != len(ids)
+                    or not all(_valid_turn_id(turn) for turn in ids)):
+                continue
+            content = _flat(item["text"])
+            timestamps = []
+            for turn in ids:
+                if turn not in visible:
+                    continue
+                source = known.get(turn)
+                if source is None:
+                    break
+                phrases, affect, ts = source
+                if not (content == affect if field == "affect_trend" else content in phrases):
+                    break
+                timestamps.append(ts)
+            else:
+                timestamp = (max(timestamps) if len(timestamps) == len(ids)
+                             else prior_timestamps.get((content, tuple(ids))))
+                if timestamp is not None:
+                    verified.append({**item, "ts": timestamp})
+        clean[field] = verified
+    return clean
+
+
+def model_refine(previous, history, generator, *, window_end_turn=None, previous_verified=False):
+    """Let the configured model select and classify faithful, attributed excerpts."""
+    sources = _model_sources(history)
+    previous_fields = grounded_fields(previous, history, trusted_fields=previous if previous_verified else None)
+    if not sources:
+        return previous_fields
+    known_texts = {turn: {_flat(sentence) for sentence in _model_sentences(row["text"])}
+                   for turn, row in sources.items()}
+    retained = {
+        name: {(_flat(item["text"]), tuple(item["turn_ids"])): item["ts"] for item in entries}
+        for name, entries in previous_fields.items()
+    }
+    history_for_model = [dict(sources[turn]) for turn in reversed(sources)]
+    last_turn = window_end_turn if _valid_turn_id(window_end_turn) and window_end_turn in sources else None
+    result = generator(previous_fields, history_for_model, window_end_turn=last_turn)
+    if isinstance(result, dict) and set(result) == {"fields"}:
+        result = result["fields"]
+    if not isinstance(result, dict) or set(result) - set(FIELDS):
+        raise ValueError("摘要模型没有返回合法的字段对象。")
+    checked = {}
+    for name in FIELDS:
+        entries = result.get(name, [])
+        if not isinstance(entries, list) or len(entries) > (1 if name == "last_stop" else MAX_ENTRIES):
+            raise ValueError("摘要模型返回的条目数超出上限。")
+        confirmed = []
+        for item in entries:
+            if not isinstance(item, dict) or set(item) - {"text", "turn_ids", "ts"}:
+                raise ValueError("摘要模型返回的条目格式不合法。")
+            if item.get("ts") is not None and not _valid_timestamp(item["ts"]):
+                raise ValueError("摘要模型返回的时间戳格式不合法。")
+            raw_text, ids = item.get("text"), item.get("turn_ids")
+            if (not isinstance(raw_text, str) or not 1 <= len(raw_text) <= MAX_TEXT
+                    or FORBIDDEN_ENTRY.search(_flat(raw_text))):
+                raise ValueError("摘要模型返回了无效、超长或禁用的正文。")
+            if (not isinstance(ids, list) or not 1 <= len(ids) <= MAX_TURN_IDS
+                    or not all(_valid_turn_id(turn) for turn in ids) or len(set(ids)) != len(ids)):
+                raise ValueError("摘要模型返回的来源轮次不合法。")
+            ts = retained[name].get((_flat(raw_text), tuple(ids)))
+            if ts is None and len(ids) == 1 and ids[0] in sources:
+                source = sources[ids[0]]
+                if name == "affect_trend":
+                    matches = raw_text in AFFECT_VALUES and raw_text == _affect(source["text"])
+                else:
+                    matches = _flat(raw_text) in known_texts[ids[0]]
+                if matches:
+                    ts = source["ts"]
+            if ts is None:
+                raise ValueError("摘要模型返回的正文与来源不匹配。")
+            confirmed.append({"text": raw_text, "turn_ids": ids, "ts": ts})
+        checked[name] = sorted(confirmed, key=lambda item: item["ts"])
+    if not any(checked.values()):
+        raise ValueError("摘要模型没有返回可用条目。")
+    return sanitize_fields(checked)
+
+
+def retain_unselected_goals(fields, local_fields):
+    """Keep grounded goals available for historical recall within the field budget."""
+    selected = {turn_id for item in fields["goals"] for turn_id in item["turn_ids"]}
+    retained = [item for item in local_fields["goals"] if selected.isdisjoint(item["turn_ids"])]
+    goals = sorted([*retained, *fields["goals"]],
+                   key=lambda item: item["ts"] if _valid_timestamp(item["ts"]) else -math.inf)
+    return _trim({**fields, "goals": goals})
+
+
 def sanitize_fields(fields):
     """Write-boundary validator: exact keys, short text, provenance, no denylist."""
     if not isinstance(fields, dict) or set(fields) - set(FIELDS):
@@ -217,17 +398,18 @@ def sanitize_fields(fields):
         for item in entries:
             if not isinstance(item, dict) or set(item) - ENTRY_KEYS:
                 raise ValueError("摘要条目格式不合法。")
-            text = _clean(item.get("text", ""))
-            if not text:
+            raw_text = item.get("text")
+            if not isinstance(raw_text, str) or not _flat(raw_text):
                 raise ValueError("摘要条目缺少正文。")
-            if FORBIDDEN_ENTRY.search(_flat(text)):
+            if FORBIDDEN_ENTRY.search(_flat(raw_text)):
                 raise ValueError("摘要不得包含创伤、诊断、用药或视觉推断。")
+            text = _clean(raw_text)
             turn_ids = item.get("turn_ids", [])
             if (not isinstance(turn_ids, list) or not 1 <= len(turn_ids) <= MAX_TURN_IDS
                     or any(not isinstance(t, str) or not t.strip() for t in turn_ids)):
                 raise ValueError("摘要条目缺少来源轮次。")
             ts = item.get("ts")
-            if ts is not None and (type(ts) not in (int, float) or not math.isfinite(ts)):
+            if ts is not None and not _valid_timestamp(ts):
                 raise ValueError("摘要时间戳不合法。")
             entry = {"text": text, "turn_ids": turn_ids[:MAX_TURN_IDS], "ts": ts}
             if item.get("role"):

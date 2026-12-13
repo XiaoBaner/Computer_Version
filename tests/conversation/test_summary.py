@@ -1,10 +1,12 @@
 """Seven-field summary: provenance, bounds, tiering and a hard privacy denylist."""
+import io
 import json
 
 import pytest
 
 from conversation import summary
 from conversation.memory import DomainError, MemoryStore
+from conversation.provider import ChatProvider
 
 
 def turn(text, turn_id, ts):
@@ -100,6 +102,121 @@ def test_sanitize_rejects_bad_keys_empty_provenance_and_forbidden_text():
         summary.sanitize_fields({"people": [{"text": "朋友", "turn_ids": [], "ts": 1.0}]})
     with pytest.raises(ValueError):
         summary.sanitize_fields({"people": [{"text": "我确诊抑郁症", "turn_ids": ["T1"], "ts": 1.0}]})
+    with pytest.raises(ValueError):
+        summary.sanitize_fields({"people": [{"text": "同学" * 40 + "用\u200b药", "turn_ids": ["T1"], "ts": 1.0}]})
+
+
+def test_model_summary_only_sends_accepted_safe_turns_and_preserves_provenance():
+    previous = {"goals": [{"text": "我想准备答辩开场", "turn_ids": ["T1"], "ts": 1.0}]}
+    history = [
+        turn("我确诊了，想换一个话题。", "T2", 2.0),
+        {"role": "assistant", "text": "这是一条助手答复。", "turn_id": "T3", "ts": 3.0},
+        {**turn("这条含视觉字段。", "T4", 4.0), "vision": True},
+        turn("我改主意了，想先准备答辩结尾。", "T5", 5.0),
+        turn("原来一直想开场，但最近好一点了。", "T6", 6.0),
+    ]
+
+    def generate(old_fields, rows, *, window_end_turn):
+        assert [row["turn_id"] for row in rows] == ["T5", "T6"]
+        assert window_end_turn is None
+        assert old_fields["goals"] == previous["goals"]
+        return {
+            "goals": [{"text": rows[0]["text"], "turn_ids": ["T5"], "ts": 99.0},
+                      {"text": "我想准备答辩开场", "turn_ids": ["T1"], "ts": 99.0}],
+            "affect_trend": [{"text": "自述好转", "turn_ids": ["T6"]}],
+        }
+
+    fields = summary.model_refine(previous, history, generate, window_end_turn="T2", previous_verified=True)
+    assert [(entry["turn_ids"], entry["ts"]) for entry in fields["goals"]] == [(["T1"], 1.0), (["T5"], 5.0)]
+    assert fields["affect_trend"] == [{"text": "自述好转", "turn_ids": ["T6"], "ts": 6.0}]
+
+
+def test_legacy_summary_source_requires_matching_accepted_text_and_uses_its_time():
+    fields = {"goals": [
+        {"text": "我想准备答辩开场", "turn_ids": ["T1"], "ts": 99.0},
+        {"text": "我想写小说", "turn_ids": ["T1"], "ts": 1.0},
+        {"text": "我想搬去外地", "turn_ids": ["T999"], "ts": 999.0},
+    ]}
+    rows = [turn("我想准备答辩开场。", "T1", 1.0)]
+    real = summary.grounded_fields(fields, rows)
+    assert real["goals"] == [{"text": "我想准备答辩开场", "turn_ids": ["T1"], "ts": 1.0}]
+    assert summary.grounded_fields(fields, [], trusted_fields=real)["goals"] == real["goals"]
+    assert not summary.grounded_fields(real, [turn("文字已更正。", "T1", 1.0)],
+                                       trusted_fields=real)["goals"]
+
+
+def test_model_cannot_retain_an_unverified_legacy_reference():
+    entry = {"text": "我想搬去外地", "turn_ids": ["T999"], "ts": 999.0}
+    rows = [turn("我想准备答辩开场。", "T10", 10.0)]
+
+    def generate(previous, _rows, *, window_end_turn):
+        assert previous["goals"] == []
+        return {"goals": [entry]}
+
+    with pytest.raises(ValueError, match="正文与来源不匹配"):
+        summary.model_refine({"goals": [entry]}, rows, generate)
+
+
+@pytest.mark.parametrize("candidate", [
+    {},
+    {"goals": [{"text": "我不想去公园", "turn_ids": ["T1", "missing"]}]},
+    {"goals": [{"text": "我想去公园", "turn_ids": ["T1"]}]},
+    {"goals": [{"text": "想去公园", "turn_ids": ["T1"]}]},
+    {"goals": [{"text": "我不想去公园", "turn_ids": ["T2"]}]},
+    {"goals": [{"text": "我不想去公园", "turn_ids": ["T1"]}] * 4},
+    {"goals": [{"text": "想" * 70 + "用\u200b药", "turn_ids": ["T1"]}]},
+    {"affect_trend": [{"text": "自述好转", "turn_ids": ["T1"]}]},
+])
+def test_model_rejects_invented_edited_or_excess_output(candidate):
+    history = [
+        turn("我不想去公园。", "T1", 1.0),
+        turn("我想去爬山。", "T2", 2.0),
+    ]
+    with pytest.raises(ValueError):
+        summary.model_refine(None, history, lambda *args, **kwargs: candidate)
+
+
+def test_model_input_is_bounded_and_keeps_complete_latest_sentences():
+    history = [
+        turn(f"第{i}次汇报正待整理。" + ("说明文字比较长。" * 200), f"T{i}", float(i))
+        for i in range(1, 105)
+    ]
+
+    def generate(_old, rows, *, window_end_turn):
+        assert 0 < len(rows) <= summary.MODEL_MAX_ROWS
+        assert sum(len(row["text"].encode("utf-8")) for row in rows) <= summary.MODEL_MAX_INPUT_BYTES
+        assert all(len(row["text"].encode("utf-8")) <= summary.MODEL_MAX_TURN_BYTES for row in rows)
+        assert rows[-1]["turn_id"] == window_end_turn == "T104"
+        assert set(rows[-1]["text"].splitlines()) == {"说明文字比较长"}
+        return {"last_stop": [{"text": "说明文字比较长", "turn_ids": ["T104"]}]}
+
+    assert summary.model_refine(None, history, generate, window_end_turn="T104")["last_stop"][0]["ts"] == 104.0
+
+
+def test_model_skips_call_when_no_user_text_survives_privacy_filter():
+    def generate(*args, **kwargs):
+        pytest.fail("没有可用用户原话时不应请求模型")
+
+    fields = summary.model_refine(None, [turn("我想伤害自己。", "T1", 1.0)], generate)
+    assert not any(fields.values())
+
+
+def test_summary_adapter_uses_existing_model_transport_with_short_timeout():
+    recorded = []
+
+    def transport(request, *, timeout):
+        recorded.append((json.loads(request.data), timeout))
+        body = {"choices": [{"message": {"content": '{"goals": []}'}}]}
+        return io.BytesIO(json.dumps(body).encode("utf-8"))
+
+    provider = ChatProvider("http://127.0.0.1/chat/completions", "test-model", timeout=20, transport=transport)
+    result = provider.summarize({}, [], window_end_turn=None)
+    assert result == {"goals": []}
+    (payload, timeout), = recorded
+    assert payload["model"] == "test-model"
+    assert "turn_ids" in payload["messages"][0]["content"]
+    assert json.loads(payload["messages"][1]["content"]) == {"previous": {}, "history": [], "window_end_turn": None}
+    assert 0 < timeout <= 4
 
 
 def test_tier_boundaries_pin_turn_seq_not_message_count():

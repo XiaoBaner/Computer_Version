@@ -11,6 +11,8 @@ import pytest
 from conversation import service
 from conversation.memory import DomainError, MemoryStore
 
+pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
+
 
 INTENTS = {"listen", "reflect", "clarify", "offer_option", "practice"}
 STYLES = {"neutral", "gentle", "practice", "check_in"}

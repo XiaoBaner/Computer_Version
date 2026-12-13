@@ -46,7 +46,7 @@
 node --test vision/tests/*.test.mjs      # 163 passed / 0 failed
 python -m pytest vision/tests -q         # 35 passed
 python tools/replay_contract.py          # 5 场景 OK
-node vision/tools/build_worker.mjs --check  # 生成物与源一致
+node vision/tools/build_worker.mjs  # 重新生成 worker.classic.js（当时分支还没有 --check）
 ```
 
 ## 6. 日志与证据
@@ -57,7 +57,7 @@ node vision/tools/build_worker.mjs --check  # 生成物与源一致
 
 ## 7. 已知问题
 
-- 真机录像里微笑帧仅约 2.4%，弱表情召回绝对值仍低（14.3%）；
+- 真机录像里微笑帧仅约 2.4%，pilot 弱表情召回绝对值仍低（14.3%，未入库、不可复现）；
 - 摄像头人工验证未做；
 - 12 类扩类未做（等训练侧）。
 

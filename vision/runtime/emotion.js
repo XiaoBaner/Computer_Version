@@ -133,21 +133,32 @@ export function createEmotionTracker({
   /** 异步标签回来得太晚（超过这个毫秒数）就不再用，避免贴旧标签 */
   lateMaxAgeMs = 400,
   /** top1 与 top2 的最小分差；低于它说明"两类差不多"，按未确定处理，不硬给标签 */
-  top2Margin = 0.08,
+  top2Margin = 0,
   /** 同一个 top1 至少连续出现几帧才允许发出（时间窗，压住来回抖） */
-  stableFrames = 2,
+  stableFrames = 1,
   /** 是否用个人基线做动作单元归一（默认开；关闭用于对比实验） */
-  useBaseline = true,
+  useBaseline = false,
   /** 两次有效观测的最大间隔；超过就把"稳定候选"清零，避免沿用十秒前的计数 */
   candidateResetMs = 1000,
   /** 中性先验斜率：越大越不容易被中性吞掉（默认 8.0，实测对比见 docs/neutral-bias-comparison.md） */
-  neutralSlope = 8.0,
+  neutralSlope = 1.7,
   /** softmax 温度：越低越果断（默认 0.16） */
   temperature = 0.16,
 } = {}) {
   let baselineValues = null;
+  // 非默认配置（中性斜率/基线/margin/时间窗）会改变输出分布；
+  // 在 model_version 上加后缀，避免新旧 model_result 混在一起无法区分。
+  const customCalibration =
+    top2Margin !== 0 ||
+    stableFrames !== 1 ||
+    useBaseline ||
+    neutralSlope !== 1.7 ||
+    temperature !== 0.16;
+  const defaultModelVersion = customCalibration
+    ? `${EMOTION_MODEL_VERSION}+calib`
+    : EMOTION_MODEL_VERSION;
   const active = classifier ?? {
-    modelVersion: EMOTION_MODEL_VERSION,
+    modelVersion: defaultModelVersion,
     labelVersion: "blendshape-au",
     labelIds: EMOTION_LABEL_IDS,
     predict: ({ blendshapes }) => scoreEmotions(blendshapes, {

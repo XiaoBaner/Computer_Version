@@ -83,10 +83,10 @@ export const DEFAULT_OPTIONS = {
   /** 非中性标签低于该概率就不发，避免噪声被当成情绪 */
   emotionMinScore: 0.4,
   /** 中性偏置/稳定性参数（默认新行为；调用方可显式传旧值复现旧配置） */
-  emotionTop2Margin: 0.08,
-  emotionStableFrames: 2,
-  emotionUseBaseline: true,
-  emotionNeutralSlope: 8.0,
+  emotionTop2Margin: 0,
+  emotionStableFrames: 1,
+  emotionUseBaseline: false,
+  emotionNeutralSlope: 1.7,
   emotionTemperature: 0.16,
   /** 观测间隔超过它（毫秒）就重置稳定候选 */
   emotionCandidateResetMs: 1000,

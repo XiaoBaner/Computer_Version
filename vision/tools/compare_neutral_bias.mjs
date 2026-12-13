@@ -30,7 +30,7 @@ function replay(frames, trackerOptions) {
   const tracker = createEmotionTracker({
     intervalMs: 250,
     stateIntervalMs: 83,
-    onlyOnChange: false,
+    onlyOnChange: true, // 与运行时默认一致
     ...trackerOptions,
   });
   const calibration = createCalibration({ durationMs: 1500 });
@@ -87,12 +87,19 @@ function summarize(states) {
   const durationMs = states.length ? states[states.length - 1].t_ms - states[0].t_ms : 0;
   const flipsPer2s = durationMs > 0 ? (changes.length / durationMs) * 2000 : 0;
   const events = states.flatMap((state) => (state.events ?? []).map((event) => ({ ...event, t_ms: state.t_ms })));
+  const allNeutral = states.filter((state) => (state.labels?.[0]?.label_id ?? "") === "neutral").length;
+  const undetermined = states.length - labeled.length;
   return {
     states: states.length,
     labeled: labeled.length,
+    undetermined,
+    // 全 states 口径：分母是每一次过程量输出（更接近"系统此刻有没有给结论"）
+    neutralShareAll: states.length ? allNeutral / states.length : 0,
+    undeterminedRate: states.length ? undetermined / states.length : 0,
+    // 仅有标签帧口径：方便和旧报告对照
+    neutralShare: labeled.length ? neutral / labeled.length : 0,
     weakSmileRecall: weakRecall(states, "happiness", (state) => state.smile ?? 0),
     weakBrowRecall: weakRecall(states, "*", (state) => state.brow ?? 0),
-    neutralShare: labeled.length ? neutral / labeled.length : 0,
     flipsPer2s: Math.round(flipsPer2s * 100) / 100,
     smileEvents: events.filter((event) => event.kind === "smile_onset" && event.state === "start").length,
     browEvents: events.filter((event) => event.kind === "brow_flash" && event.state === "start").length,
@@ -151,7 +158,9 @@ function recallBySegment(states, summary) {
 
 const args = process.argv.slice(2);
 const inputIndex = args.indexOf("--input");
-const input = resolve(inputIndex !== -1 ? args[inputIndex + 1] : "vision/recordings/synthetic-10min.jsonl");
+const input = resolve(inputIndex !== -1
+  ? args[inputIndex + 1]
+  : "vision/tests/fixtures/weak-expression.jsonl");
 const frames = readFrames(input);
 
 const configs = {
@@ -179,7 +188,9 @@ console.log("| 指标 | " + Object.keys(configs).join(" | ") + " |");
 console.log("| --- | " + Object.keys(configs).map(() => "---").join(" | ") + " |");
 const rows = [
   ["有标签的帧数", (name) => results[name].summary.labeled],
-  ["中性占比", (name) => pct(results[name].summary.neutralShare)],
+  ["中性率（全 states）", (name) => pct(results[name].summary.neutralShareAll)],
+  ["未确定率（无标签）", (name) => pct(results[name].summary.undeterminedRate)],
+  ["中性率（仅有标签帧）", (name) => pct(results[name].summary.neutralShare)],
   ["弱微笑帧召回（AU 0.2–0.5）", (name) => pct(results[name].summary.weakSmileRecall ?? null)],
   ["弱抬眉帧非中性占比（AU 0.2–0.5）", (name) => pct(results[name].summary.weakBrowRecall ?? null)],
   ["微笑段召回（合成真值）", (name) => pct(results[name].recall.smileRecall)],

@@ -57,7 +57,7 @@ test("useBaseline=false 可关闭基线归一（对比实验用）", () => {
   const face = blend([["mouthSmileLeft", 0.85], ["mouthSmileRight", 0.85]]);
   const baseline = { regions: {}, values: { mouthSmileLeft: 0.80, mouthSmileRight: 0.80 } };
 
-  const on = createEmotionTracker({ intervalMs: 0, stateIntervalMs: 0, minScore: 0.1, stableFrames: 1 });
+  const on = createEmotionTracker({ intervalMs: 0, stateIntervalMs: 0, minScore: 0.1, stableFrames: 1, useBaseline: true });
   on.setBaseline(baseline);
   const withBaseline = on.update(face, 0, "good");
 

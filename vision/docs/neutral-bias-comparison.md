@@ -60,6 +60,15 @@ node vision/tools/compare_neutral_bias.mjs
 - 只说明"值得进一步验证"，不写进标题/摘要；
 - 若要复现，请用上面的 fixture，或自备录像后运行同一命令。
 
+
+### 3.2 对照配置的已知风险
+
+- `neutral = clamp01(1 − neutralSlope × peak)`：斜率 8 时，`peak ≥ 0.125` 就会把中性压到 **0**，
+  意味着该配置下**不会输出中性**；这是它能把中性率降下来的直接原因，也是它不能做默认值的原因。
+- `temperature=0.16` 下，`jawOpen≈0.6` 可让 surprise 证据约 0.3，softmax 后可能越过 `minScore=0.4`；
+  说话时持续中等张嘴存在被标成 surprise 的路径。
+- 因此：**默认保持旧配置**；需要对照实验时显式传参，并用 `model_version` 的 `+calib` 后缀区分结果。
+
 ## 4. 合成 10 分钟（本地生成，未入库）
 
 用 `node vision/tools/make_long_recording.mjs --minutes 10` 可在本地重新生成；

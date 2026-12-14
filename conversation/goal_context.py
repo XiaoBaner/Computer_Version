@@ -5,7 +5,7 @@ import re
 import unicodedata
 from os.path import commonprefix
 
-from .summary import HARD_DENY
+from .summary_privacy import HARD_DENY
 
 
 _REVISION_LEAD = r"(?P<lead>(?:我(?:们)?|刚才|现在|目前|这会儿){0,2})"
@@ -35,7 +35,8 @@ _QUOTED = re.compile(r'“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|
 
 
 def _text(value):
-    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", value))
+    return "".join(character for character in unicodedata.normalize("NFKC", value)
+                   if not character.isspace() and not unicodedata.category(character).startswith("C"))
 
 
 def _key(value):
@@ -116,13 +117,20 @@ def current_reply_text(update):
 
 
 def revision(history, text, fields, *, turn_id=None):
-    """Find a direct revision and the verified goal that preceded it."""
+    """Find a direct revision, including a verified correction outside the raw window."""
     old = ""
     current = ""
     last = ""
     source = None
     user_turns = [item for item in history if isinstance(item, dict) and item.get("role") == "user"]
-    for item in [*user_turns, {"text": text, "turn_id": turn_id}]:
+    recent_ids = {item.get("turn_id") for item in user_turns}
+    goals = (fields or {}).get("goals", [])
+    earlier_goals = [
+        {"text": item["text"], "turn_id": item["turn_ids"][-1]}
+        for item in sorted(goals, key=lambda item: item["ts"])
+        if recent_ids.isdisjoint(item["turn_ids"])
+    ]
+    for item in [*earlier_goals, *user_turns, {"text": text, "turn_id": turn_id}]:
         spoken = item.get("text")
         if not isinstance(spoken, str):
             continue
@@ -130,7 +138,7 @@ def revision(history, text, fields, *, turn_id=None):
         if not plan:
             continue
         if changed:
-            earlier = prior or current or last
+            earlier = current or prior or last
             if _key(earlier) != _key(plan):
                 old = earlier
             current = plan
@@ -143,7 +151,7 @@ def revision(history, text, fields, *, turn_id=None):
     if not current:
         return None
     if not old:
-        for item in reversed((fields or {}).get("goals", [])):
+        for item in reversed(goals):
             plan, prior, _ = _turn_goal(item["text"])
             earlier = prior or plan
             if earlier and _key(earlier) != _key(current):

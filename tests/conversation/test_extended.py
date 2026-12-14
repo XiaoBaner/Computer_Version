@@ -1,11 +1,12 @@
 """T7: brief 默认、extended 显式，两种模式共用出口校验。"""
 import json
 from io import BytesIO
+from math import nextafter
 from pathlib import Path
 
 import pytest
 
-from conversation import service
+from conversation import deadline, service
 from conversation.memory import MemoryStore
 from conversation.provider import ChatProvider
 
@@ -46,11 +47,24 @@ def test_policy_declares_brief_and_extended_limits():
     ("教我怎么练开场。", service.EXTENDED),
     ("带我练一下开场。", service.EXTENDED),
     ("我该怎么调整睡前节奏？", service.EXTENDED),
+    ("可以怎么做？", service.EXTENDED),
+    ("怎么开始？", service.EXTENDED),
     ("啊" * service.EXTENDED_MIN_USER_CHARS, service.EXTENDED),
     # 陈述句里碰巧出现“怎么调整/教我/给我建议”，不能拉成长回复。
     ("我最近怎么调整都睡不好。", service.BRIEF),
     ("妈妈教我要坚强，可我真的撑不住了。", service.BRIEF),
     ("他给我建议的时候总是很强势。", service.BRIEF),
+    ("他刚才说“帮我总结一下”。", service.BRIEF),
+    ("老师说可以帮我整理，我打算自己写。", service.BRIEF),
+    ("我不想让你帮我总结，我就想接着说。", service.BRIEF),
+    ("我不想从头讲。", service.BRIEF),
+    ("我从头讲过一遍。", service.BRIEF),
+    ("我还在想我该怎么开始，但先听我说。", service.BRIEF),
+    ("帮我总结一下，不用了，先听我说完。", service.BRIEF),
+    ("我希望你分步骤说。", service.EXTENDED),
+    ("今天特别乱，能不能帮我梳理一下？", service.EXTENDED),
+    ("不用总结，但是请你帮我整理一下。", service.EXTENDED),
+    ("啊" * service.EXTENDED_MIN_USER_CHARS + "。先听我说完。", service.BRIEF),
 ])
 def test_reply_mode_is_explicit_not_length_by_default(text, mode):
     assert service.reply_mode(text) == mode
@@ -76,7 +90,7 @@ def test_two_questions_still_fail_in_extended():
     assert service._invalid_candidate(candidate, limits)
 
 
-def test_extended_request_reaches_generator_with_mode_and_is_approved(sandbox, provider_contract_fixture):
+def test_extended_request_reaches_generator_with_mode_and_is_approved(sandbox):
     seen, decisions = {}, []
     candidate = {"intent": "listen", "voice_style": "gentle",
                  "sentences": EXTENDED_SENTENCES, "memory_draft": None}
@@ -93,7 +107,7 @@ def test_extended_request_reaches_generator_with_mode_and_is_approved(sandbox, p
     assert decisions == ["approved"]
 
 
-def test_short_candidate_in_extended_falls_back_to_brief_not_long_text(sandbox, provider_contract_fixture):
+def test_short_candidate_in_extended_falls_back_to_brief_not_long_text(sandbox):
     decisions = []
     brief = {"intent": "listen", "voice_style": "gentle",
              "sentences": ["我在听。", "你想从哪里说起？"], "memory_draft": None}
@@ -105,7 +119,7 @@ def test_short_candidate_in_extended_falls_back_to_brief_not_long_text(sandbox, 
     assert sum(map(len, reply["sentences"])) <= 180
 
 
-def test_assistant_sentences_merge_into_one_history_turn(sandbox, provider_contract_fixture):
+def test_assistant_sentences_merge_into_one_history_turn(sandbox):
     seen = {}
 
     def generator(ctx):
@@ -150,8 +164,11 @@ def test_provider_uses_a_larger_token_budget_only_for_extended():
     assert [payload["max_tokens"] for payload in payloads] == [600, 2000]
 
 
-def test_extended_review_gets_the_extended_timeout():
+def test_extended_review_gets_the_extended_timeout(monkeypatch):
     timeouts = []
+    # Addition rounds upward here, so subtracting the clock alone can
+    # report slightly more time than the original request budget.
+    monkeypatch.setattr(deadline, "monotonic", lambda: nextafter(4096, 0))
 
     class Response(BytesIO):
         def __init__(self):

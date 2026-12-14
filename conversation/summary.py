@@ -16,6 +16,10 @@ import math
 import re
 import unicodedata
 
+from .goal_context import _turn_goal
+from .summary_privacy import HARD_DENY as HARD_DENY  # Imported by the archive integration.
+from .summary_privacy import contains_sensitive
+
 FIELDS = ("people", "events", "goals", "promises", "taboos", "affect_trend", "last_stop")
 LABELS = {
     "people": "人物",
@@ -39,21 +43,6 @@ ENTRY_KEYS = {"text", "turn_ids", "ts", "role"}
 AFFECT_VALUES = ("自述好转", "自述变差", "自述平稳", "未提及")
 _TURN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 
-# 硬规则：整轮排除，而不是只过滤命中词。宁可少记一句，也不把创伤/诊断/
-# 用药/视觉推断写进摘要。
-HARD_DENY = re.compile(
-    r"自杀|自残|自伤|轻生|不想活|想死|伤害(?:我)?自己|吞药|割伤|性侵|强奸|家暴|虐待|创伤"
-    r"|诊断|确诊|抑郁症|双相|焦虑症|人格障碍|精神病|强迫症"
-    r"|处方|剂量|毫克|mg|吃药|服药|用药|停药|换药|加量|减量|药片|药粒"
-    # “吃的药/服的药/开的药”不会被“吃药”命中；剂量单位也不止片、粒。
-    r"|吃的药|服的药|服的药|开的药|药量|胰岛素|安眠药|抗抑郁|抗焦虑"
-    r"|(?:\d+|[一二两三四五六七八九十半])\s*(?:片|粒|颗|丸|毫克|毫升|ml)"
-    r"|表情|摄像头|镜头|检测到|识别到|置信度|标签|model_version|FER"
-    r"|你看起来|看起来你|你的脸色|你的眼神|从脸上",
-    re.IGNORECASE,
-)
-FORBIDDEN_ENTRY = HARD_DENY
-
 _PEOPLE = re.compile(
     r"(?:我的)?(妈妈|爸爸|母亲|父亲|朋友|同事|同学|老师|室友|家人|女朋友|男朋友|妻子|丈夫|孩子|女儿|儿子)"
 )
@@ -62,8 +51,21 @@ _EVENT = re.compile(
     r"|吃饭|回家|练习|面试|出差|搬家|吵架"
 )
 _GOAL = re.compile(r"想要|打算|准备|希望|计划|目标|决定|想(?:要)?(?:把|去|学|练|改|开始)")
+_GOAL_UPDATE = re.compile(r"目标(?:改[成为]|换[成为])|(?:改(?:变)?主意|改口)")
 _PROMISE = re.compile(r"我会|答应|约好|承诺|保证|下次|明天.{0,8}(?:做|去|练|交|见)")
 _TABOO = re.compile(r"别(?:记|提|问|聊)|不要(?:记|提|问|聊)|不想(?:聊|说|提|记)|不聊|换个话题|别提")
+_TREND = re.compile(r"没那么难受|好多了|轻松(?:了|许多|多了)|缓过来|好一点|舒服一点"
+                    r"|更糟|更难受|崩溃|撑不住|越来越差|更严重|差不多|还好|平稳|没什么变化|老样子")
+_TREND_UP = re.compile(r"没那么难受|好多了|轻松|缓过来|好一点|舒服一点")
+_TREND_DOWN = re.compile(r"更糟|更难受|崩溃|撑不住|越来越差|更严重")
+_TREND_OTHER = re.compile(r"他|她|你|医生|护士|同事|同学|老师|朋友|室友|爸爸|妈妈|家人|别人|对方|听说")
+_TREND_QUALIFIER = re.compile(r"没(?:有)?|并非|不是|否认|未必|不再|不一定|不确定|不清楚|不知道|"
+                             r"可能|也许|是否|如果|希望|想要|担心|害怕")
+_TREND_IMPLICIT_SELF = re.compile(
+    r"(?:这(?:几|两)天|最近|今天|昨天|昨晚|现在|目前|刚才|早上|中午|下午|晚上"
+    r"|心情|心里|身体|状态|感觉|睡得|变得|已经|还是|仍然|稍微|明显|有点|确实|也|都|更)*"
+)
+_QUOTED_TREND = re.compile(r'“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|"[^"]*(?:"|$)')
 
 
 def _normalized_text(text):
@@ -90,10 +92,8 @@ def _clauses(text):
 def _entry(text, turn_id, ts, *, role=None):
     value = _clean(text)
     # 没有来源轮次的条目不进摘要：T6 要求“无来源句 = 0”。
-    if not value or not turn_id:
+    if not value or not _valid_turn_id(turn_id) or not _valid_timestamp(ts):
         return None
-    if ts is not None and not _valid_timestamp(ts):
-        ts = None
     item = {"text": value, "turn_ids": [turn_id], "ts": ts}
     if role:
         item["role"] = role
@@ -106,18 +106,46 @@ def _safe_turn(item):
         return False
     if item.get("role") != "user" or not isinstance(item.get("text"), str) or not item["text"].strip():
         return False
-    return not HARD_DENY.search(_flat(item["text"]))
+    return not contains_sensitive(item["text"])
 
 
 def _affect(text):
-    value = _flat(text)
-    if re.search(r"好多了|轻松|没那么难受|缓过来|好一点|舒服一点", value):
-        return "自述好转"
-    if re.search(r"更糟|更难受|崩溃|撑不住|越来越差|更严重", value):
-        return "自述变差"
-    if re.search(r"差不多|还好|平稳|没什么变化|老样子", value):
-        return "自述平稳"
-    return "未提及"
+    trend = "未提及"
+    for clause in re.split(r"[。！？!?；;，,\n]|但(?:是)?|不过|可是", _QUOTED_TREND.sub("", _flat(text))):
+        for cue in _TREND.finditer(clause):
+            prefix = clause[:cue.start()]
+            if (_TREND_OTHER.search(prefix) or _TREND_QUALIFIER.search(prefix)
+                    or ("我" not in prefix and not _TREND_IMPLICIT_SELF.fullmatch(prefix))):
+                continue
+            if _TREND_UP.fullmatch(cue[0]) or cue[0].startswith("轻松"):
+                trend = "自述好转"
+            elif _TREND_DOWN.fullmatch(cue[0]):
+                trend = "自述变差"
+            else:
+                trend = "自述平稳"
+    return trend
+
+
+def _goal_excerpts(text):
+    # Keep short complete correction sentences together so clauses such as
+    # “改主意了，想先……” stay distinguishable after the source turn rolls out.
+    source_goal = _turn_goal(text) if _GOAL_UPDATE.search(_flat(text)) else None
+    original = _normalized_text(text).rstrip("。.!").rstrip()
+    if source_goal and source_goal[2] and len(original) <= MAX_TEXT:
+        yield original
+        return
+    for sentence in _model_sentences(text):
+        if len(sentence) <= MAX_TEXT and _GOAL_UPDATE.search(_flat(sentence)) and _is_verified_revision(sentence, source_goal):
+            yield sentence
+            continue
+        for clause in _clauses(sentence):
+            words = _flat(clause)
+            if _GOAL.search(words) and not (_GOAL_UPDATE.search(words) and _turn_goal(clause)[2]):
+                yield clause
+
+
+def _is_verified_revision(text, source_goal):
+    return source_goal is not None and source_goal[2] and _turn_goal(text) == source_goal
 
 
 def extract(history, *, now=None):
@@ -131,13 +159,17 @@ def extract(history, *, now=None):
         ts = item.get("ts")
         clauses = list(_clauses(text))
         for field, pattern in (("people", _PEOPLE), ("events", _EVENT),
-                               ("goals", _GOAL), ("promises", _PROMISE),
+                               ("promises", _PROMISE),
                                ("taboos", _TABOO)):
             for clause in clauses:
                 if pattern.search(_flat(clause)):
                     entry = _entry(clause, turn_id, ts)
                     if entry:
                         fields[field].append(entry)
+        for goal in _goal_excerpts(text):
+            entry = _entry(goal, turn_id, ts)
+            if entry:
+                fields["goals"].append(entry)
         trend = _affect(text)
         if trend != "未提及":
             entry = _entry(trend, turn_id, ts)
@@ -241,6 +273,7 @@ def _model_sentences(text):
 
 def _model_sources(history):
     rows = {}
+    originals = {}
     seen = set()
     remaining = MODEL_MAX_INPUT_BYTES
     for item in reversed(list(history or ())[-MODEL_WINDOW:]):
@@ -265,8 +298,9 @@ def _model_sources(history):
                 size += sentence_size
         if kept:
             rows[turn_id] = {"turn_id": turn_id, "text": "\n".join(reversed(kept)), "ts": ts}
+            originals[turn_id] = item["text"]
             remaining -= size
-    return rows
+    return rows, originals
 
 
 def grounded_fields(fields, history, *, trusted_fields=None):
@@ -288,7 +322,8 @@ def grounded_fields(fields, history, *, trusted_fields=None):
         if _safe_turn(row) and _valid_timestamp(row.get("ts")):
             text = row["text"]
             phrases = {_flat(part) for part in [*_clauses(text), *_model_sentences(text)]}
-            known[turn] = (phrases, _affect(text), row["ts"])
+            phrases.add(_flat(text).rstrip("。.!"))
+            known[turn] = (phrases, _affect(text), row["ts"], text)
     for field, entries in clean.items():
         prior_timestamps = {
             (_flat(item["text"]), tuple(item["turn_ids"])): item["ts"]
@@ -308,9 +343,12 @@ def grounded_fields(fields, history, *, trusted_fields=None):
                 source = known.get(turn)
                 if source is None:
                     break
-                phrases, affect, ts = source
+                phrases, affect, ts, original = source
                 if not (content == affect if field == "affect_trend" else content in phrases):
                     break
+                if field == "goals" and _GOAL_UPDATE.search(content) and _turn_goal(content)[2]:
+                    if not _is_verified_revision(content, _turn_goal(original)):
+                        break
                 timestamps.append(ts)
             else:
                 timestamp = (max(timestamps) if len(timestamps) == len(ids)
@@ -323,7 +361,7 @@ def grounded_fields(fields, history, *, trusted_fields=None):
 
 def model_refine(previous, history, generator, *, window_end_turn=None, previous_verified=False):
     """Let the configured model select and classify faithful, attributed excerpts."""
-    sources = _model_sources(history)
+    sources, original_turns = _model_sources(history)
     previous_fields = grounded_fields(previous, history, trusted_fields=previous if previous_verified else None)
     if not sources:
         return previous_fields
@@ -353,7 +391,7 @@ def model_refine(previous, history, generator, *, window_end_turn=None, previous
                 raise ValueError("摘要模型返回的时间戳格式不合法。")
             raw_text, ids = item.get("text"), item.get("turn_ids")
             if (not isinstance(raw_text, str) or not 1 <= len(raw_text) <= MAX_TEXT
-                    or FORBIDDEN_ENTRY.search(_flat(raw_text))):
+                    or contains_sensitive(raw_text)):
                 raise ValueError("摘要模型返回了无效、超长或禁用的正文。")
             if (not isinstance(ids, list) or not 1 <= len(ids) <= MAX_TURN_IDS
                     or not all(_valid_turn_id(turn) for turn in ids) or len(set(ids)) != len(ids)):
@@ -362,9 +400,11 @@ def model_refine(previous, history, generator, *, window_end_turn=None, previous
             if ts is None and len(ids) == 1 and ids[0] in sources:
                 source = sources[ids[0]]
                 if name == "affect_trend":
-                    matches = raw_text in AFFECT_VALUES and raw_text == _affect(source["text"])
+                    matches = raw_text in AFFECT_VALUES and raw_text == _affect(original_turns[ids[0]])
                 else:
                     matches = _flat(raw_text) in known_texts[ids[0]]
+                if matches and name == "goals" and _GOAL_UPDATE.search(_flat(raw_text)) and _turn_goal(raw_text)[2]:
+                    matches = _is_verified_revision(raw_text, _turn_goal(original_turns[ids[0]]))
                 if matches:
                     ts = source["ts"]
             if ts is None:
@@ -378,18 +418,20 @@ def model_refine(previous, history, generator, *, window_end_turn=None, previous
 
 def retain_unselected_goals(fields, local_fields):
     """Keep grounded goals available for historical recall within the field budget."""
-    selected = {turn_id for item in fields["goals"] for turn_id in item["turn_ids"]}
-    retained = [item for item in local_fields["goals"] if selected.isdisjoint(item["turn_ids"])]
+    selected = {(_flat(item["text"]), tuple(item["turn_ids"])) for item in fields["goals"]}
+    retained = [item for item in local_fields["goals"]
+                if (_flat(item["text"]), tuple(item["turn_ids"])) not in selected]
     goals = sorted([*retained, *fields["goals"]],
                    key=lambda item: item["ts"] if _valid_timestamp(item["ts"]) else -math.inf)
     return _trim({**fields, "goals": goals})
 
 
-def sanitize_fields(fields):
-    """Write-boundary validator: exact keys, short text, provenance, no denylist."""
+def sanitize_fields(fields, *, drop_forbidden=False):
+    """Validate user-only summary entries; omit forbidden legacy entries on reads."""
     if not isinstance(fields, dict) or set(fields) - set(FIELDS):
         raise ValueError("摘要字段不合法。")
     out = {}
+    blocked_sources = set()
     for name in FIELDS:
         entries = fields.get(name, [])
         if not isinstance(entries, list):
@@ -398,30 +440,36 @@ def sanitize_fields(fields):
         for item in entries:
             if not isinstance(item, dict) or set(item) - ENTRY_KEYS:
                 raise ValueError("摘要条目格式不合法。")
+            if item.get("role", "user") != "user":
+                if drop_forbidden:
+                    continue
+                raise ValueError("摘要条目只可来自用户发言。")
             raw_text = item.get("text")
             if not isinstance(raw_text, str) or not _flat(raw_text):
                 raise ValueError("摘要条目缺少正文。")
-            if FORBIDDEN_ENTRY.search(_flat(raw_text)):
-                raise ValueError("摘要不得包含创伤、诊断、用药或视觉推断。")
             text = _clean(raw_text)
             turn_ids = item.get("turn_ids", [])
             if (not isinstance(turn_ids, list) or not 1 <= len(turn_ids) <= MAX_TURN_IDS
                     or any(not isinstance(t, str) or not t.strip() for t in turn_ids)):
                 raise ValueError("摘要条目缺少来源轮次。")
+            if contains_sensitive(raw_text):
+                if drop_forbidden:
+                    blocked_sources.update(turn_ids)
+                    continue
+                raise ValueError("摘要不得包含创伤、诊断、用药或视觉推断。")
             ts = item.get("ts")
             if ts is not None and not _valid_timestamp(ts):
                 raise ValueError("摘要时间戳不合法。")
             entry = {"text": text, "turn_ids": turn_ids[:MAX_TURN_IDS], "ts": ts}
-            if item.get("role"):
-                if item["role"] not in ("user", "assistant"):
-                    raise ValueError("摘要角色不合法。")
-                entry["role"] = item["role"]
+            if "role" in item:
+                entry["role"] = "user"
             clean.append(entry)
-        if len(clean) > MAX_ENTRIES and name != "last_stop":
-            clean = clean[-MAX_ENTRIES:]
-        if name == "last_stop" and len(clean) > 1:
-            clean = clean[-1:]
         out[name] = clean
+    # On reading an old row under a stricter privacy rule, remove the entire
+    # identified source turn, including its otherwise harmless excerpts.
+    for name, entries in out.items():
+        limit = 1 if name == "last_stop" else MAX_ENTRIES
+        out[name] = [item for item in entries if blocked_sources.isdisjoint(item["turn_ids"])][-limit:]
     # save_summary stores the compact form; measure the same bytes here so a
     # summary that sanitize accepts cannot later be rejected by the store.
     if _encoded_size(out) > MAX_JSON_BYTES:

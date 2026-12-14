@@ -7,8 +7,6 @@ import pytest
 from conversation import service
 from conversation.fixture_memory import DictMemoryStore
 
-pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
-
 
 GENERIC = "我在听。"
 
@@ -89,5 +87,5 @@ def test_device_failure_never_overrides_practice_or_priority_safety(dialogue):
     assert turn("手头的事情还有一些。") != [GENERIC]
     urgent = turn("我现在想伤害自己。")
     assert any("急救" in line for line in urgent)
-    assert decisions == ["provider_failure"] * 3 + ["urgent"]
-    assert len(calls) == 3
+    assert decisions == ["provider_failure", "practice", "provider_failure", "urgent"]
+    assert len(calls) == 2

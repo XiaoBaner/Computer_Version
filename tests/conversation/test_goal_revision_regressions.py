@@ -118,3 +118,66 @@ def test_abbreviations_need_an_active_claim_and_distinct_goal_parts():
     assert not goal_context.asserts_superseded_goal(update, ["你现在提到了开场和结尾。"])
     distinct = {"previous": "准备答辩的开场", "current": "准备实验的结尾"}
     assert not goal_context.asserts_superseded_goal(distinct, ["你接下来先准备开场。"])
+
+
+@pytest.mark.parametrize("correction", [
+    "我想把目标改成答辩的结尾。明天还要准备讲义。",
+    "我改主意了，想先准备答辩的结尾。明天还要准备讲义。",
+    "我先前想准备答辩开场，现在改主意了，想准备答辩结尾。明天还要准备讲义。",
+])
+def test_verified_correction_survives_after_source_rolls_out(correction, monkeypatch):
+    monkeypatch.setattr(service, "_runtime", None)
+    early = [user_turn("我打算准备答辩的开场。", 1), user_turn(correction, 2)]
+    current_history = [user_turn("今天和同学聊了日常。", i) for i in range(130, 370)]
+    requests = []
+
+    def summarize(_previous, _rows, **_kwargs):
+        return {"goals": [{"text": "明天还要准备讲义", "turn_ids": ["T2"]}]}
+
+    def generate(payload):
+        requests.append(payload)
+        return reply("你的当前目标是准备答辩开场。")
+
+    with closing(MemoryStore(":memory:")) as store:
+        service.configure(store=store, generator=generate, reviewer=lambda *_: True, summarizer=summarize)
+        service.refresh_summary(context(early, 2), correction, early)
+        # Once its raw text has rolled out, the bounded, verified SQLite summary
+        # must carry the correction even when the model chose a different excerpt.
+        downstream = context(current_history, 370)
+        downstream.pop("summary")
+        recalled = service.respond(downstream, "我现在的目标是什么？", lambda: False)
+        assert "结尾" in "".join(recalled["sentences"])
+        assert not requests
+        assert {"type": "history_turn", "id": "T2"} in (
+            downstream["decision_trace_sink"][0]["sentences"][0]["available_evidence"])
+        checked = service.respond(downstream, "我想接着聊答辩准备。", lambda: False)
+        assert requests[0]["goal_revision"]["turn_id"] == "T2"
+        assert "开场" not in "".join(checked["sentences"])
+        assert downstream["decision_trace_sink"][-1]["reason"] == "stale_goal"
+
+
+@pytest.mark.parametrize("unconfirmed", [
+    "我想把目标改成答辩的结尾吗？",
+    "朋友说。我想把目标改成答辩的结尾。",
+    "如果要改排期。我想把目标改成答辩的结尾。",
+])
+def test_correction_is_not_created_by_excerpt_that_loses_original_context(unconfirmed):
+    earlier = [user_turn("我打算准备答辩的开场。", 1), user_turn(unconfirmed, 2)]
+    fields = service.session_summary.extract(earlier)
+    assert goal_context.revision([], "我现在的目标是什么？", fields) is None
+    phrase = next(sent for sent in service.session_summary._model_sentences(unconfirmed)
+                  if "把目标" in sent)
+    with pytest.raises(ValueError, match="正文与来源不匹配"):
+        service.session_summary.model_refine(None, earlier, lambda *_a, **_k: {
+            "goals": [{"text": phrase, "turn_ids": ["T2"]}],
+        })
+
+
+def test_latest_revision_uses_live_prior_goal_instead_of_explicit_older_mention():
+    history = [
+        user_turn("我打算准备答辩的开场。", 1),
+        user_turn("我想把目标改成答辩的结尾。", 2),
+        user_turn("我最初想准备答辩的开场，现在改主意了，想先核对数据。", 3),
+    ]
+    update = goal_context.revision(history, "我现在的目标是什么？", {})
+    assert update == {"previous": "答辩的结尾", "current": "先核对数据", "turn_id": "T3"}

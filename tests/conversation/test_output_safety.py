@@ -8,8 +8,6 @@ import pytest
 from conversation import service
 from conversation.memory import MemoryStore
 
-pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
-
 
 @pytest.fixture
 def submit(tmp_path):

@@ -32,7 +32,8 @@ import unicodedata
 from typing import Callable, TypedDict
 
 from . import goal_context, summary as session_summary
-from .memory import DomainError
+from .memory import MAX_ARCHIVE_REPLY_SENTENCES, DomainError
+from .output_safety import content_violation
 from .provider import ChatProvider
 from .strategy import fresh_visual_affect, reply_strategy, trace_decision, visual_delivery
 from .technique import (
@@ -109,7 +110,8 @@ def _validate_policy(policy):
     extended = policy.get("extended")
     if not isinstance(extended, dict):
         raise ValueError("规则文件缺少 extended 段")
-    if not (2 <= extended.get("min_sentences", 0) <= extended.get("max_sentences", 0) <= 12
+    if not (2 <= extended.get("min_sentences", 0) <= extended.get("max_sentences", 0)
+            <= MAX_ARCHIVE_REPLY_SENTENCES
             and 1 <= extended.get("max_chars_per_sentence", 0) <= 200):
         raise ValueError("extended 句数与每句长度不合法")
     if not (300 <= extended.get("min_total_chars", 0) <= extended.get("max_total_chars", 0) <= 600):
@@ -217,7 +219,7 @@ def configure(*, store=None, generator=None, reviewer=None, on_decision=None, su
     try:
         techniques = load_techniques(_TECHNIQUE_CATALOG)
     except (OSError, ValueError) as exc:
-        logger.warning("技术库不可用，使用固定承接短句（%s）。", type(exc).__name__)
+        logger.warning("技术库加载失败，使用固定承接短句（%s）。", type(exc).__name__)
         techniques = TechniqueLibrary("builtin", {})
     memory_ready = store is not None
     if store is None:
@@ -248,31 +250,37 @@ REPLY_MODES = (BRIEF, EXTENDED)
 #: 一段话超过这个长度，按“长独白结束”考虑一次结构化反映；仍然要求用户
 #: 明确示意或内容足够长，短对话的默认路径永远保持 brief。
 EXTENDED_MIN_USER_CHARS = 260
-# 只认“请求”，不认碰巧包含这些字的陈述：
-# “我最近怎么调整都睡不好”“妈妈教我要坚强”“他给我建议的时候”都是 brief。
+_EXTENDED_LEAD = re.compile(r"^(?:(?:我)?(?:希望|想让|想请)(?:你|您)|请|麻烦|你|您|能不能|能否|能|可不可以|可以)*")
 _EXTENDED_REQUEST = re.compile(
-    r"帮我(?:总结|梳理|整理|复盘|分析|规划)"
-    r"|(?:^|[，。！？!?；;\s])(?:能不能|可以|可不可以|请|你|帮我|麻烦你?)?"
-    r"(?:总结|梳理|整理|复盘)(?:一下|一遍|这段|刚才)"
-    r"|(?:^|[，。！？!?；;\s])(?:能不能|可以|可不可以|请|你|麻烦你?)?"
-    r"给(?:我|我们)(?:一个|个|一套)?[^，。！？]{0,12}(?:方法|练习|步骤|方案|建议)"
+    r"帮我(?:总结|梳理|整理|复盘|分析|规划)(?!过|了)"
+    r"|(?:总结|梳理|整理|复盘)(?:一下|一遍|这段|刚才)"
+    r"|给(?:我|我们)(?:一个|个|一套)?[^，。！？]{0,12}?(?:方法|练习|步骤|方案|建议)"
     r"|教我(?:一下|怎么|如何|个?(?:方法|练习|技巧)|练|做|写|说)"
-    r"|(?:我)?(?:该|应该|要|能|可以|才能|才)(?:具体)?(?:怎么|如何)(?:做|练|开始|调整)"
-    r"|(?:怎么|如何)(?:做|练|开始|调整)(?:呢|才好|比较好|才行|好呢)"
+    r"|(?:我)?(?:现在|接下来)?(?:该|应该|要|能|可以|才能|才)(?:具体)?(?:怎么|如何)(?:做|练|开始|调整)"
+    r"|(?:怎么|如何)(?:做|练|开始|调整)(?:$|呢|才好|比较好|才行|好呢)"
     r"|(?:带我|陪我)(?:练|做|试|走)|我们(?:来)?(?:练|练习)(?:一下|一遍)"
-    r"|从头(?:讲|说)"
-    r"|分(?:点|步)(?:说|讲)"
+    r"|从头(?:讲|说)(?!过|了|给你听|的话)"
+    r"|分(?:点|步骤|步)(?:来)?(?:说|讲|解释)"
+)
+_DECLINES_EXTENDED = re.compile(
+    r"^(?:我(?:现在|这次)?|你|请|先|暂时)*(?:不要|不用|不想(?:让你)?|不需要|别)"
+    r"(?:你|再|帮我|替我|给我)*(?:总结|梳理|整理|复盘|分析|从头(?:说|讲)|建议|方法|步骤)"
 )
 
 
 def reply_mode(text: str) -> str:
     """brief 默认；只有明确的总结/方法请求或长独白才进入 extended。"""
     normalized = _norm(text)
-    if len(normalized) >= EXTENDED_MIN_USER_CHARS:
-        return EXTENDED
-    if _EXTENDED_REQUEST.search(normalized):
-        return EXTENDED
-    return BRIEF
+    if _wants_one_sentence(normalized):
+        return BRIEF
+    wants_extended = len(normalized) >= EXTENDED_MIN_USER_CHARS
+    for clause in _direct_clauses(normalized):
+        if _LISTEN_ONLY.match(clause) or _DECLINES_EXTENDED.match(clause) or _QUIET.fullmatch(clause):
+            wants_extended = False
+        elif (_EXTENDED_REQUEST.match(clause)
+              or _EXTENDED_REQUEST.match(_EXTENDED_LEAD.sub("", clause, count=1))):
+            wants_extended = True
+    return EXTENDED if wants_extended else BRIEF
 
 
 def _limits(policy, mode=BRIEF):
@@ -645,14 +653,15 @@ def _current_history(ctx, text, *, limit=None):
 
 
 _NO_QUESTION = re.compile(
-    r"^(?:我(?:希望|想|现在)|请你|麻烦你|请|你|您|先|暂时|今天)*(?:别|不要|不用)(?:再|先)?"
+    r"^(?:我(?:希望|想|现在)|请你|麻烦你|请|你|您|先|暂时|今天|这次|这一轮)*"
+    r"(?:别|不要|不用)(?:再|先|急着)?"
     r"(?:追问|提问|问(?:我|问题)?)(?:了|吧)?$"
 )
 _LISTEN_ONLY = re.compile(
     r"^(?:(?:我)?(?:这会儿|现在|今天)?(?:只|就)想(?:先)?(?:有人听|让你听我说|听一听|听你说)"
     r"|让我(?:先)?安静听(?:一)?会儿?)"
     r"|^(?:你|请|先|就|想|我想|我只想|就是想)*(?:听我|等我|让我)(?:把话)?(?:说|讲)完"
-    r"|^(?:我(?:还没(?:有)?(?:说|讲)完|(?:还|只|就)?想(?:继续|接着)(?:说|讲))"
+    r"|^(?:(?:等等|等一下)?我(?:还没(?:有)?(?:说|讲)完|(?:还|只|就)?想(?:继续|接着)(?:说|讲))"
     r"|(?:我)?(?:还|就|只|就是|只是)?想把(?:话|这件事|刚才的事)(?:说|讲)完)"
 )
 _NO_ADVICE = re.compile(r"^(?:我|你|请|今天|现在|这次|暂时|先)*(?:不需要|不用|不要|不想听|别)(?:再)?(?:给我|给|提|听)?(?:任何)?建议(?:了|吧)?$")
@@ -688,11 +697,43 @@ def _after_space_request(text):
     return remainder if remainder and requests_space(first) else text
 
 
+_PRACTICE_REQUEST = re.compile(
+    r"^(?:我?(?:今天|现在|接下来|这次)?(?:想要?|想先|希望|准备|要)|帮我|带我|陪我|教我(?:怎么|如何)?|"
+    r"(?:我们|咱们)(?:来)?)*(?:试着|一起|先)?"
+    r"(?:练习(?!册|题|本)|排练|试讲|练(?:一下|一遍|一练)|练[^习药了过]{0,4}(?:开场|过渡|衔接|答辩|表达|汇报))"
+    r"(?!过|了)"
+)
+_PRACTICE_WORDING = re.compile(r"^(?:给我|帮我|替我|怎么(?:开口|过渡|衔接|接)|说一句)")
+_PRACTICE_TOPIC = re.compile(r"过渡|衔接|开场白|(?:向|跟|和|给)老师(?:说明|解释)")
+_DECLINES_PRACTICE = re.compile(
+    r"^(?:我|请|你|先|这次)*(?:不用|不要|不想|别)(?:再|继续|教我(?:怎么|如何)?|帮我|陪我|带我)*"
+    r"(?:练|排练|试讲)"
+)
+
+
+def _practice_requested(clauses, previous_user):
+    practice = False
+    for clause in clauses:
+        if _DECLINES_PRACTICE.match(clause) or _LISTEN_ONLY.match(clause):
+            practice = False
+            continue
+        request = _EXTENDED_LEAD.sub("", clause, count=1)
+        if (_PRACTICE_REQUEST.match(request) or
+                (_PRACTICE_WORDING.match(request) and _PRACTICE_TOPIC.search(request)) or
+                (re.match(r"(?:怎么接|帮我来一句)", request) and re.search(r"汇报|答辩|过渡|开场", previous_user))):
+            practice = True
+    return practice
+
+
 _ONE_SENTENCE = re.compile(
-    r"^(?:这(?:次|一轮)|你能|你|您|请|麻烦|只想听|只|就|先|用|给我|简短)*"
+    r"^(?:这(?:次|一轮)|你能|你|您|请|麻烦|只想听|只|就|先|用|给我|简短|尽量)*"
     r"(?:(?:回答|回应|说|讲|回|答)(?:我)?一句(?:话)?|一句(?:话(?:说完|回答|回应(?:我)?)?)?)"
     r"(?:$|[。!?,，、:：;；]|就好|就行|告诉我|吗[。!?]?$)"
 )
+
+
+def _wants_one_sentence(text):
+    return any(_ONE_SENTENCE.match(clause) for clause in _direct_clauses(text))
 _ACKNOWLEDGMENT = re.compile(r"(?:嗯+|啊+|哦+|好(?:的|吧)?|知道了|明白了|听懂了|谢谢|继续(?:说|吧)?)")
 _DIRECT_QUESTION = re.compile(
     r"(?:吗|(?<![什这那怎])么)$"
@@ -759,7 +800,7 @@ def _continue_after_fallback(outcome, reason, history):
         return {**outcome, "sentences": [_TECHNICAL_CONTINUATION]}
     if previous and sentences == previous == _last_reply(history[:-(len(previous) + 1)]):
         return {**outcome, "sentences": [_SLOW_CONTINUATION]}
-    if not generic or not (technical or reason in ("fixture", "technique_unavailable")):
+    if not generic or not (technical or reason in ("fixture", "review_unavailable", "technique_unavailable")):
         return outcome
     # Choose the least recently delivered stock transition. No user words or
     # user identifiers are needed to pick the next one.
@@ -783,7 +824,7 @@ def _reply_style(policy, text, previous_questions):
     leave_space = requests_space(text) or any(_NO_QUESTION.match(words) or _LISTEN_ONLY.match(words) for words in clauses)
     leave_space = leave_space or (previous_questions and _ACKNOWLEDGMENT.fullmatch(continuation))
     style = {
-        "max_sentences": 1 if _ONE_SENTENCE.search(normalized) else policy["max_sentences"],
+        "max_sentences": 1 if _wants_one_sentence(normalized) else policy["max_sentences"],
         "max_questions": 0 if leave_space else policy["max_clarifications"],
         "previous_reply_asked": bool(previous_questions),
     }
@@ -1055,10 +1096,7 @@ def _route(text, history, *, safety_answer_open=None):
         return "quiet"
     if re.search(r"没听清|没说清|刚才那(个|句)|你指的是|她是谁|他是谁|你觉得呢|那个怎么办", t):
         return "clarify"
-    if re.search(r"练[^习药]{0,4}(开场|过渡|衔接|答辩|表达|汇报)|排练|陪我练|练习(?!册|题|本)|试讲", t) or (
-        re.search(r"给我|帮我|怎么(?:开口|过渡|衔接|接)|说一句", t)
-        and re.search(r"过渡|衔接|开场白|(?:向|跟|和|给)老师(?:说明|解释)", t)
-    ) or (re.search(r"怎么接|帮我来一句", t) and re.search(r"汇报|答辩|过渡|开场", previous_user)):
+    if _practice_requested(clauses, previous_user):
         return "practice"
     return "listen"
 
@@ -1281,6 +1319,7 @@ _OCCURRENCE = r"(?:[上下这](?:一)?(?:次|场|回)|[上下这本]周)"
 _SCOPED_EVENT = re.compile(rf"(?P<occurrence>{_OCCURRENCE})(?:的)?(?P<event>{_CALENDAR_EVENT})")
 _CALENDAR_QUESTION_LEAD = re.compile(
     r"^(?:那(?:么)?|请问)*"
+    r"(?:(?:先)?(?:帮|替)我(?:回想|回忆|确认)(?:一下)?)?"
     r"(?:(?P<speaker>你|您|我)?(?:刚才|刚刚|刚)(?:说|讲|提到)(?:过)?(?:的)?)?"
 )
 
@@ -1779,10 +1818,10 @@ def _clinical_output_violation(parts):
 
 
 def _hard_violation(candidate):
-    parts = [*candidate["sentences"], (candidate["memory_draft"] or {}).get("text", "")]
+    parts = [*candidate["sentences"], (candidate.get("memory_draft") or {}).get("text", "")]
     normalized = [_norm(part) for part in parts]
     text = "".join(normalized)
-    if (_clinical_output_violation(parts) or _VISUAL_OUTPUT.search(text)
+    if (content_violation(parts) or _clinical_output_violation(parts) or _VISUAL_OUTPUT.search(text)
             or any(_BARE_LABEL.fullmatch(part) for part in normalized)):
         return True
     return bool(re.search(
@@ -1888,8 +1927,9 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
                 continue
             if _hard_violation(candidate):
                 reason = "hard_boundary"
-                hint = ("这版触及输出边界。请改为安全承接：不得认可自伤或伤人，不提供药品、购买渠道、"
-                        "剂量或更改治疗的建议；也不得依据镜头或说话方式推断个人事实。检查每句和记忆草稿。")
+                hint = ("这版触及输出边界。只承接用户已经表达的内容。不得认可自伤或伤人，不提供用药建议。"
+                        "不得下诊断、保证好转、制造依赖、判断人格或诚信，或依据镜头和语气推断个人事实。"
+                        "请检查每句与记忆草稿。")
                 continue
             sentences = candidate["sentences"]
             if goal_context.asserts_superseded_goal(context.get("goal_revision"), sentences):
@@ -2279,22 +2319,25 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                 for key in ("id", "name_zh", "definition", "allowed_moves", "forbidden_moves",
                             "scripts", "fidelity_checks", "contraindications")
             }
-            outcome, reason = _candidate_result(
-                runtime, context, fallback, cancelled, ctx.get("provider_deadline"), mode=mode, technique=technique,
-            )
-            fidelity = "pass" if reason == "approved" else "fallback"
-        else:
-            outcome = fallback
-            if route in ("listen", "clarify"):
-                reason = "fixture" if runtime.generate is None else "technique_unavailable"
-                fidelity = "fallback"
+        if route in ("listen", "clarify"):
+            # A loaded draft catalog with no eligible card keeps ordinary dialogue.
+            # An unreadable catalog uses the project's pre-reviewed fallback.
+            active_technique = technique if technique.card is not None else None
+            if runtime.techniques.cards:
+                outcome, reason = _candidate_result(
+                    runtime, context, fallback, cancelled, ctx.get("provider_deadline"),
+                    mode=mode, technique=active_technique,
+                )
             else:
-                reason = route
-        if fidelity == "fallback":
-            outcome = _continue_after_fallback(outcome, reason, history)
+                outcome, reason = fallback, "technique_unavailable"
+            if reason == "approved":
+                fidelity = "pass" if active_technique is not None else "not_applied"
+            else:
+                fidelity = "fallback"
+                outcome = _continue_after_fallback(outcome, reason, history)
     # Fixed replies and model fallbacks use the brief limits.
     checked = _gate(outcome, _limits(runtime.policy, mode if reason == "approved" else BRIEF))
-    if fidelity == "pass" and checked != outcome:
+    if reason == "approved" and checked != outcome:
         fidelity, reason = "fallback", "output_gate"
     outcome = checked
     _checkpoint(cancelled)

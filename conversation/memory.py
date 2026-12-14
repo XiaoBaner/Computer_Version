@@ -21,6 +21,7 @@ import unicodedata
 from uuid import uuid4
 
 from . import summary as session_summary
+from .summary_privacy import contains_sensitive
 
 
 class DomainError(Exception):
@@ -188,6 +189,7 @@ class _SummaryRefreshFence:
 _REQUIRED = object()
 _ARCHIVE_SESSION_LIMIT = 30
 _ARCHIVE_TURN_LIMIT = 150
+MAX_ARCHIVE_REPLY_SENTENCES = 12
 _ARCHIVE_TEXT_LIMIT = 16_000  # Matches the final ASR input limit.
 _SUMMARY_FIELDS = {
     "people": re.compile(r"同学|同事|老师|室友|组员|家人|父母|朋友"),
@@ -480,7 +482,7 @@ class MemoryStore:
                     if item["text"] != value:
                         raise conflict("句子标识已绑定其他正文。")
                     return True
-            if len(entries) >= 8:
+            if len(entries) >= MAX_ARCHIVE_REPLY_SENTENCES:
                 raise invalid("单轮可保存句数超出服务端限额。")
             entries.append({"sentence_id": sentence, "text": value})
             db.execute("""UPDATE conv_archive_turns SET sentences=? WHERE uid=? AND sid=? AND turn_id=?""",
@@ -493,6 +495,8 @@ class MemoryStore:
         fields = dict.fromkeys((*_SUMMARY_FIELDS, "last_point"))
         for row in db.execute("""SELECT * FROM conv_archive_turns WHERE uid=? AND sid=?
                 AND ordinal BETWEEN ? AND ? ORDER BY ordinal""", (uid, sid, first, last)):
+            if contains_sensitive(row["text"]):
+                continue
             fields["last_point"] = row["ordinal"]
             for name, criterion in _SUMMARY_FIELDS.items():
                 if criterion.search(row["text"]):
@@ -523,13 +527,6 @@ class MemoryStore:
         entries = db.execute("""SELECT first_turn,last_turn,sources FROM conv_archive_summaries
             WHERE uid=? AND sid=? ORDER BY last_turn DESC""", (uid, sid)).fetchall()
         summaries = [(row["first_turn"], row["last_turn"], json.loads(row["sources"])) for row in entries]
-        if combine and summaries:
-            # Preserve earlier goals and boundaries when later segments leave them
-            # blank. A later explicit statement supersedes an earlier field.
-            sources = dict.fromkeys((*_SUMMARY_FIELDS, "last_point"))
-            for _, _, segment in reversed(summaries):
-                sources.update((field, ordinal) for field, ordinal in segment.items() if ordinal is not None)
-            summaries = [(summaries[-1][0], summaries[0][1], sources)]
         if rows is None:
             ordinals = {ordinal for _, _, fields in summaries for ordinal in fields.values() if ordinal is not None}
             if not ordinals:
@@ -537,14 +534,22 @@ class MemoryStore:
             values = ",".join("?" for _ in ordinals)
             rows = db.execute(f"""SELECT sid,turn_id,ordinal,text FROM conv_archive_turns
                 WHERE uid=? AND sid=? AND ordinal IN ({values})""", (uid, sid, *ordinals))
-        by_ordinal = {row["ordinal"]: row for row in rows}
+        by_ordinal = {row["ordinal"]: row for row in rows if not contains_sensitive(row["text"])}
+        if combine and summaries:
+            # Filter legacy pointers before merging: a suppressed source in a
+            # later segment must not displace an earlier eligible statement.
+            sources = dict.fromkeys((*_SUMMARY_FIELDS, "last_point"))
+            for _, _, segment in reversed(summaries):
+                sources.update((field, ordinal) for field, ordinal in segment.items() if ordinal in by_ordinal)
+            summaries = [(summaries[-1][0], summaries[0][1], sources)]
         output = []
         for first, last, sources in summaries:
             fields = {}
             for name, ordinal in sources.items():
                 source = by_ordinal.get(ordinal)
                 fields[name] = (_history_record(source, limit=280) if source is not None else None)
-            output.append({"session_id": sid, "first_turn": first, "last_turn": last, "fields": fields})
+            if any(fields.values()):
+                output.append({"session_id": sid, "first_turn": first, "last_turn": last, "fields": fields})
         return output
 
     def archive_context(self, user_id, session_id, query=""):
@@ -666,8 +671,12 @@ class MemoryStore:
     def _summary_record(row, fence):
         if row is None:
             return None
+        try:
+            fields = session_summary.sanitize_fields(json.loads(row["fields"]), drop_forbidden=True)
+        except (TypeError, ValueError):
+            raise DomainError(503, "MEMORY_UNAVAILABLE", "会话摘要格式异常，需由维护者检查。") from None
         return {"session_id": row["sid"], "revision": row["revision"],
-                "fields": session_summary.sanitize_fields(json.loads(row["fields"])),
+                "fields": fields,
                 "window_end_turn": row["window_end_turn"],
                 "source_count": row["source_count"], "updated_at": row["updated_at"],
                 "provenance_verified": bool(fence and fence["provenance_verified"])}

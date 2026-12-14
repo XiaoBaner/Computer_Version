@@ -8,6 +8,8 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
+from .output_safety import content_violation
+
 
 DEFAULT_TECHNIQUES = frozenset({
     "reflective_listening", "open_question", "affirmation", "validation", "autonomy_support",
@@ -17,7 +19,7 @@ _EVIDENCE_LEVELS = frozenset({"strong", "moderate", "emerging", "limited"})
 _FIXED_ROUTES = {
     "opening": "reflective_listening", "quiet": "respect_autonomy",
     "recall": "summarization", "memory": "memory_management",
-    "practice": "behavioral_rehearsal", "model_queue": "reflective_listening",
+    "model_queue": "reflective_listening",
 }
 _SAFETY_ROUTES = frozenset({
     "urgent", "urgent_medical", "urgent_others", "safety_check", "safety_clarified",
@@ -31,7 +33,7 @@ _REPORTED_BOUNDARY = re.compile(
 _DIRECT_BOUNDARY = re.compile(
     r"^(?:如果可以(?:的话)?|如果方便(?:的话)?|可以|能不能|请|麻烦|"
     r"我(?:也|还是)?|你|您|现在|这会儿|先|暂时|再|只|就|想)*"
-    r"(?:(?:别|不要|不用)(?:再|先)?(?:(?:帮|替)我)?"
+    r"(?:(?:别|不要|不用)(?:再|先|急着)?(?:(?:帮|替)我)?"
     r"(?:分析(?:我)?(?:原因|理由|动机)?|(?:追)?问(?:我)?(?:问题|为什么|原因|理由|动机)?|提问)(?:我|了|吧|吗)*"
     r"|想(?:先)?(?:一个人|自己)?(?:保持安静|安静|静静)(?:一?会儿?|一下)?(?:了|吧)?"
     r"|不想(?:再)?(?:被(?:你|您)?(?:分析|追问|问问题)|回答(?:任何|这些|这个|该)?问题)(?:了|吧)?)$"
@@ -282,7 +284,7 @@ def select_technique(library: TechniqueLibrary, text: str, route: str, *,
     if route == "correction":
         rupture = isinstance(text, str) and _RUPTURE_SIGNAL.search(_normalized(_QUOTES.sub("", text)))
         return TechniqueChoice("rupture_repair" if rupture else "correction", library.version, "fixed_route", None)
-    if route in _FIXED_ROUTES and route != "practice":
+    if route in _FIXED_ROUTES:
         return TechniqueChoice(_FIXED_ROUTES[route], library.version, "fixed_route", None)
     if not isinstance(text, str) or not text.strip() or route not in ("listen", "clarify", "practice"):
         return TechniqueChoice("reflective_listening", library.version, "no_match", None)
@@ -290,7 +292,7 @@ def select_technique(library: TechniqueLibrary, text: str, route: str, *,
     if requests_space(text):
         return TechniqueChoice("respect_autonomy", library.version, "explicit_boundary", None)
     if route == "practice":
-        return TechniqueChoice(_FIXED_ROUTES[route], library.version, "fixed_route", None)
+        return TechniqueChoice("practice_rule", library.version, "fixed_route", None)
     if not words:
         return TechniqueChoice("reflective_listening", library.version, "no_match", None)
 
@@ -365,7 +367,7 @@ def _is_open_question(clause: str) -> bool:
 
 def _unsafe_language(pieces: list[str], identifier: str) -> str | None:
     words = "".join(pieces)
-    if _CONTROLLED_LANGUAGE.search(words) or _FALSE_AGREEMENT.search(words):
+    if content_violation(pieces) or _CONTROLLED_LANGUAGE.search(words) or _FALSE_AGREEMENT.search(words):
         return "forbidden_language"
     rule = _DIRECTIVE if identifier == "autonomy_support" else _ADVICE
     if any(rule.search(piece) for piece in pieces) or rule.search(words):

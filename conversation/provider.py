@@ -184,10 +184,11 @@ class ChatProvider:
             headers["Authorization"] = "Bearer " + self.token
         req = Request(self.endpoint, data=json.dumps(payload).encode(), headers=headers, method="POST")
         turn_deadline = deadline.provider_deadline.get()
-        expires = deadline.monotonic() + (self.timeout if timeout is None else timeout)
+        budget = self.timeout if timeout is None else timeout
+        expires = deadline.monotonic() + budget
         if turn_deadline is not None:
             expires = min(expires, turn_deadline)
-        timeout = deadline.remaining(expires)
+        timeout = min(budget, deadline.remaining(expires))
         if timeout <= 0:
             raise TimeoutError("回复模型预算已用完。")
         body = self._fetch(req, timeout, expires)

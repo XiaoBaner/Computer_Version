@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-09-v0.2",
+  "version": "2026-12-14-v0.3",
   "techniques": [
     {
       "id": "reflective_listening",
@@ -7,7 +7,9 @@
       "name_en": "Reflective listening",
       "tradition": "以人为中心",
       "evidence_level": "strong",
+      "evidence_scope": "共情理解与会谈联盟",
       "script_evidence_level": "emerging",
+      "script_pilot_status": "未小试",
       "sources": [
         {
           "authors": "C. R. Rogers",
@@ -24,6 +26,14 @@
           "venue": "Psychotherapy",
           "doi_or_url": "https://doi.org/10.1037/a0022187",
           "claim": "治疗关系中的共情与结果相关。这是构念证据。"
+        },
+        {
+          "authors": "J. C. Norcross, M. J. Lambert",
+          "year": 2018,
+          "title": "Psychotherapy relationships that work III",
+          "venue": "Psychotherapy",
+          "doi_or_url": "https://doi.org/10.1037/pst0000193",
+          "claim": "综述心理治疗关系要素与结局的研究，为重视共情理解和会谈关系提供背景。"
         }
       ],
       "definition": "用自己的话接住用户已表达的内容或感受。",
@@ -62,23 +72,25 @@
       "name_en": "Open question",
       "tradition": "动机式访谈",
       "evidence_level": "moderate",
+      "evidence_scope": "动机式访谈的帮助技能",
       "script_evidence_level": "emerging",
+      "script_pilot_status": "未小试",
       "sources": [
         {
           "authors": "SAMHSA",
           "year": 2019,
           "title": "Chapter 3—Motivational Interviewing as a Counseling Style",
           "venue": "TIP 35",
-          "doi_or_url": "https://www.ncbi.nlm.nih.gov/books/NBK571068/",
-          "claim": "OARS 区分开放问题、具体肯定和反映式倾听，并界定微技能的使用方式。"
+          "doi_or_url": "https://www.ncbi.nlm.nih.gov/sites/books/NBK571068/",
+          "claim": "OARS 的开放提问用于邀请来访者用自己的话展开经历。本卡据此围绕用户已经提到的情境提一个开放问题。"
         },
         {
-          "authors": "M. Magill et al.",
-          "year": 2014,
-          "title": "The technical hypothesis of motivational interviewing: A meta-analysis of MI's key causal model",
-          "venue": "Journal of Consulting and Clinical Psychology",
-          "doi_or_url": "https://doi.org/10.1037/a0036833",
-          "claim": "研究了 MI 技能组合与来访者表达过程的关系。"
+          "authors": "T. R. Apodaca, K. M. Jackson et al.",
+          "year": 2016,
+          "title": "Which Individual Therapist Behaviors Elicit Client Change Talk and Sustain Talk in Motivational Interviewing?",
+          "venue": "Journal of Substance Abuse Treatment",
+          "doi_or_url": "https://doi.org/10.1016/j.jsat.2015.09.001",
+          "claim": "会谈编码研究中，开放问题后可出现支持改变和维持现状两种表达。本卡用提问让用户展开自己的经历，并给不同回答留出空间。"
         }
       ],
       "definition": "用一个具体的开放问题邀请用户展开已有话题。",
@@ -115,15 +127,17 @@
       "name_en": "Affirmation",
       "tradition": "动机式访谈",
       "evidence_level": "moderate",
+      "evidence_scope": "动机式访谈中的具体肯定技能",
       "script_evidence_level": "emerging",
+      "script_pilot_status": "未小试",
       "sources": [
         {
           "authors": "SAMHSA",
           "year": 2019,
           "title": "Chapter 3—Motivational Interviewing as a Counseling Style",
           "venue": "TIP 35",
-          "doi_or_url": "https://www.ncbi.nlm.nih.gov/books/NBK571068/",
-          "claim": "OARS 区分开放问题、具体肯定和反映式倾听，并界定微技能的使用方式。"
+          "doi_or_url": "https://www.ncbi.nlm.nih.gov/sites/books/NBK571068/",
+          "claim": "OARS 的肯定关注来访者已经表现出的具体行动、努力或长处。本卡示例把肯定落在用户提到的重新练习开场。"
         },
         {
           "authors": "M. Magill et al.",
@@ -131,7 +145,7 @@
           "title": "The technical hypothesis of motivational interviewing: A meta-analysis of MI's key causal model",
           "venue": "Journal of Consulting and Clinical Psychology",
           "doi_or_url": "https://doi.org/10.1037/a0036833",
-          "claim": "研究了 MI 技能组合与来访者表达过程的关系。"
+          "claim": "元分析考察肯定等多项动机式访谈技能的合并结果与来访者表达的关系，为本卡的具体肯定提供技能类别背景。具体中文句式仍待小试。"
         }
       ],
       "definition": "具体指出用户已说明的努力、行为或选择。",
@@ -169,15 +183,25 @@
       "name_en": "Validation",
       "tradition": "DBT 中的验证构念",
       "evidence_level": "moderate",
+      "evidence_scope": "整套辩证行为疗法（DBT）的证据等级为 moderate。感受验证作为单独成分的直接证据为 emerging。",
       "script_evidence_level": "emerging",
+      "script_pilot_status": "未小试",
       "sources": [
+        {
+          "authors": "M. M. Linehan, K. A. Comtois, A. M. Murray et al.",
+          "year": 2006,
+          "title": "Two-Year Randomized Controlled Trial and Follow-up of Dialectical Behavior Therapy vs Therapy by Experts for Suicidal Behaviors and Borderline Personality Disorder",
+          "venue": "Archives of General Psychiatry",
+          "doi_or_url": "https://doi.org/10.1001/archpsyc.63.7.757",
+          "claim": "随机对照研究比较整套 DBT 与专家治疗，为整套方案的证据评级提供来源。"
+        },
         {
           "authors": "C. E. Shenk, A. E. Fruzzetti",
           "year": 2011,
           "title": "The Impact of Validating and Invalidating Responses on Emotional Reactivity",
           "venue": "Journal of Social and Clinical Psychology",
           "doi_or_url": "https://doi.org/10.1521/jscp.2011.30.2.163",
-          "claim": "实验比较了确认感受与否定感受对情绪反应的影响。"
+          "claim": "实验比较验证和无效化回应后的情绪反应，为单独验证成分提供初步证据。"
         },
         {
           "authors": "J. R. Kuo, S. Fitzpatrick, J. Ip et al.",
@@ -185,7 +209,7 @@
           "title": "The who and what of validation: an experimental examination of validation and invalidation of specific emotions and the moderating effect of emotion dysregulation",
           "venue": "Borderline Personality Disorder and Emotion Dysregulation",
           "doi_or_url": "https://doi.org/10.1186/s40479-022-00185-x",
-          "claim": "实验显示确认感受的反应随情绪类型和个体差异变化。"
+          "claim": "实验显示验证回应的作用会随情绪类型和个体差异而变。项目话术仍待小试。"
         }
       ],
       "definition": "承认用户已表达的感受在其描述的情境中可以理解。仅有明显的自我否定时，可试探性描述对方当下对自己的评价，不补充情境或感受。",
@@ -226,7 +250,9 @@
       "name_en": "Autonomy support",
       "tradition": "自我决定论",
       "evidence_level": "moderate",
+      "evidence_scope": "自我决定论中的自主支持构念和健康场景研究",
       "script_evidence_level": "emerging",
+      "script_pilot_status": "未小试",
       "sources": [
         {
           "authors": "R. M. Ryan, E. L. Deci",

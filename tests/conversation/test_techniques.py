@@ -95,7 +95,7 @@ def test_loader_rejects_unsafe_or_over_budget_fallback(signed, tmp_path, fallbac
     ("你能不能别分析我了？", "listen", "respect_autonomy"),
     ("我想安静一下，帮我练习开场。", "practice", "respect_autonomy"),
     ("朋友说：别分析了。", "listen", "reflective_listening"),
-    ("帮我练习开场。", "practice", "behavioral_rehearsal"),
+    ("帮我练习开场。", "practice", "practice_rule"),
     ("我想安静一下。", "urgent", "safety_policy"),
     ("我想安静一下。", "correction", "correction"),
     ("我说错了，应该是周五。", "correction", "correction"),
@@ -152,39 +152,67 @@ def test_harness_adversarial_cases(signed, text, lines, expected):
     assert fidelity_failure(choice, text, lines) == expected
 
 
-def test_unsigned_or_unreadable_catalog_uses_auditable_local_reply(runtime, monkeypatch, tmp_path):
+def test_unsigned_catalog_keeps_generic_model_review(runtime):
     calls = []
-    for path in (CATALOG, tmp_path / "missing.yml"):
-        monkeypatch.setattr(service, "_TECHNIQUE_CATALOG", path)
-        runtime(generator=lambda *args: calls.append(args), reviewer=lambda *args: calls.append(args))
-        first = context()
-        text = "我今天收拾了书桌。"
-        initial = service.respond(first, text, lambda: False)
-        previous = [
-            {"role": "user", "text": text},
-            *({"role": "assistant", "text": line} for line in initial["sentences"]),
-            {"role": "user", "text": "刚才我又擦了桌面。"},
-            *({"role": "assistant", "text": line} for line in initial["sentences"]),
-        ]
-        second = context()
-        second["history"] = previous
-        another = service.respond(second, "资料已经整理好了。", lambda: False)
-        assert service.health()["techniques_reviewed"] is False
-        assert service.health()["fidelity_enforced"] is False
-        assert set(initial) == set(another) == REPLY_FIELDS
-        assert initial["sentences"] and another["sentences"] != initial["sentences"]
-        for ctx in (first, second):
-            trace, = ctx["decision_trace_sink"]
-            assert trace["technique_id"] == "reflective_listening"
-            assert trace["technique_version"] in (load_techniques(CATALOG).version, "builtin")
-            assert trace["intent"] == "listen"
-            assert trace["fidelity"] == "fallback"
-            assert trace["technique_source"] == "fallback"
-            assert trace["technique_reviewed"] is False
-            assert trace["technique_confidence"] is None
-            assert trace["reason"] == "technique_unavailable"
-            assert text not in json.dumps(trace, ensure_ascii=False)
-        assert "审核" not in "".join(another["sentences"])
+
+    def generator(request):
+        assert "technique" not in request
+        calls.append("generate")
+        return candidate("今天把书桌收拾好了。")
+
+    def reviewer(request, reply):
+        assert "technique" not in request
+        calls.append("review")
+        return True
+
+    runtime(generator=generator, reviewer=reviewer)
+    ctx = context()
+    text = "我今天收拾了书桌。"
+    result = service.respond(ctx, text, lambda: False)
+    assert service.health()["techniques_reviewed"] is False
+    assert service.health()["fidelity_enforced"] is False
+    assert set(result) == REPLY_FIELDS
+    assert result["sentences"] == ["今天把书桌收拾好了。"]
+    assert calls == ["generate", "review"]
+    trace, = ctx["decision_trace_sink"]
+    assert trace["technique_id"] == "reflective_listening"
+    assert trace["technique_source"] == "fallback"
+    assert trace["technique_reviewed"] is False
+    assert trace["fidelity"] == "not_applied"
+    assert trace["reason"] == "approved"
+    assert text not in json.dumps(trace, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("contents", [None, "{", '{"version": "1.0", "techniques": []}'])
+def test_catalog_load_error_keeps_fixed_reflective_reply(runtime, monkeypatch, tmp_path, contents):
+    path = tmp_path / "catalog.yml"
+    if contents is not None:
+        path.write_text(contents, encoding="utf-8")
+    monkeypatch.setattr(service, "_TECHNIQUE_CATALOG", path)
+    runtime(generator=lambda *_: pytest.fail("加载失败仍调用生成"),
+            reviewer=lambda *_: pytest.fail("加载失败仍调用审核"))
+    ctx = context()
+    result = service.respond(ctx, "我今天收拾了书桌。", lambda: False)
+    trace, = ctx["decision_trace_sink"]
+    assert result["sentences"] == ["我在听。"]
+    assert trace["reason"] == "technique_unavailable"
+    assert trace["technique_id"] == "reflective_listening"
+    assert trace["technique_reviewed"] is False
+    assert trace["fidelity"] == "fallback"
+    assert service.health()["techniques_reviewed"] is False
+
+
+def test_practice_uses_fixed_reply_without_candidate_card(signed, runtime):
+    calls = []
+    runtime(generator=lambda request: calls.append(request), reviewer=lambda *_: True)
+    ctx = context()
+    result = service.respond(ctx, "帮我练习汇报的开场。", lambda: False)
+    assert result["intent"] == "practice"
+    assert result["sentences"] == ["大家好，今天我想从一个具体的问题说起。"]
+    trace, = ctx["decision_trace_sink"]
+    assert trace["technique_id"] == "practice_rule"
+    assert trace["technique_reviewed"] is False
+    assert trace["fidelity"] == "fixed"
     assert not calls
 
 

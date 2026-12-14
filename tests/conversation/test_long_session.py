@@ -57,7 +57,7 @@ def store(tmp_path):
     db.close()
 
 
-def test_turn15_still_carries_the_opening(store, provider_contract_fixture):
+def test_turn15_still_carries_the_opening(store):
     seen = {}
     history = [row(f"第{i}轮聊今天的小事。", f"T{i}", i) for i in range(1, 15)]
 
@@ -84,7 +84,7 @@ def test_history_is_grouped_before_applying_model_tiers(seq, count, first):
     assert res[-1]["text"] == "助手的一句。" * 8
 
 
-def test_turn50_keeps_turn5_goal_with_provenance(store, provider_contract_fixture):
+def test_turn50_keeps_turn5_goal_with_provenance(store):
     history, seen = [], {}
     for i in range(1, 51):
         text = ("下周五我要答辩，想准备一下开场。" if i == 5
@@ -106,7 +106,26 @@ def test_turn50_keeps_turn5_goal_with_provenance(store, provider_contract_fixtur
     assert any(item["turn_ids"] == ["T5"] for item in seen["summary"]["goals"])
 
 
-def test_supplied_summary_is_used_and_invalid_snapshot_falls_back_to_store(store, provider_contract_fixture):
+@pytest.mark.parametrize("damaged_fields", ["{", '{"goals": "旧格式"}'])
+def test_unreadable_stored_summary_does_not_block_model_reply(store, damaged_fields):
+    owner = ("user-a", "session-1")
+    store.save_summary(*owner, {})
+    with store._transaction(write=True) as db:
+        db.execute("UPDATE conv_summaries SET fields=? WHERE uid=? AND sid=?",
+                   (damaged_fields, *owner))
+    generated = []
+
+    def generator(context):
+        generated.append(context)
+        return reply("我听到了。")
+
+    service.configure(store=store, generator=generator, reviewer=lambda *_: True)
+    response = service.respond(ctx(50, "T50"), "今天想找人聊聊工作的事情。", lambda: False)
+    assert response["sentences"] == ["我听到了。"]
+    assert len(generated) == 1 and generated[0]["summary"] is None
+
+
+def test_supplied_summary_is_used_and_invalid_snapshot_falls_back_to_store(store):
     seen = []
     live_history = [row("我计划准备答辩结尾。", "T45", 45)]
     live = service.session_summary.extract(live_history)
@@ -127,7 +146,7 @@ def test_supplied_summary_is_used_and_invalid_snapshot_falls_back_to_store(store
     assert seen == [live, saved, saved]
 
 
-def test_legacy_summary_is_only_reused_for_verified_accepted_sources(store, provider_contract_fixture):
+def test_legacy_summary_is_only_reused_for_verified_accepted_sources(store):
     history = [row("我计划准备答辩开场。", "T1", 1)]
     saved = service.session_summary.extract(history)
     legacy = {"text": "我计划取消答辩", "turn_ids": ["T999"], "ts": 999.0}
@@ -156,7 +175,7 @@ def test_legacy_summary_is_only_reused_for_verified_accepted_sources(store, prov
     ("我想接着聊这件事。", "你当前优先准备答辩开场，也可以看一看答辩结尾。", "我在听。", False),
     ("我想接着聊一下当时是怎么准备的。", "你之前想准备答辩开场，现在想先准备答辩结尾。", "你之前想准备答辩开场，现在想先准备答辩结尾。", True),
 ])
-def test_only_latest_goal_is_current_on_later_turns(store, provider_contract_fixture, utterance, candidate, expected, reviewed):
+def test_only_latest_goal_is_current_on_later_turns(store, utterance, candidate, expected, reviewed):
     history = [row("原先要答辩，想准备一下开场。", "T1", 1),
                row("我打算准备答辩开场。", "T5", 5),
                row("我改主意了，想先准备答辩的结尾。", "T45", 45)]

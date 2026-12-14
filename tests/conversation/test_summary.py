@@ -1,4 +1,5 @@
 """Seven-field summary: provenance, bounds, tiering and a hard privacy denylist."""
+from contextlib import closing
 import io
 import json
 
@@ -11,6 +12,11 @@ from conversation.provider import ChatProvider
 
 def turn(text, turn_id, ts):
     return {"role": "user", "text": text, "turn_id": turn_id, "ts": ts}
+
+
+def test_archive_transport_can_import_the_shared_privacy_pattern():
+    assert summary.HARD_DENY.search("20mg")
+    assert summary.HARD_DENY.search("FER+")
 
 
 def test_seven_fields_keep_turn_and_time_provenance():
@@ -57,6 +63,118 @@ def test_medication_denylist_is_case_insensitive_and_covers_common_forms():
     with pytest.raises(ValueError):
         summary.sanitize_fields(
             {"people": [{"text": "每天5MG", "turn_ids": ["T1"], "ts": 1.0}]})
+
+
+@pytest.mark.parametrize("sensitive", [
+    "按医嘱服用舍曲林。",
+    "医生说可能是躁郁症。",
+    "他目光躲闪肯定心虚。",
+    "屏幕写着 sadness 0.92。",
+    "记录里显示 20mg daily。",
+    "我把 FER+ 的结果写出来了。",
+])
+def test_sensitive_turn_never_supplies_clauses_or_model_sources(sensitive):
+    rows = [turn(f"我今天安排好了工作。{sensitive}", "T1", 1.0),
+            turn("我明天准备答辩。", "T2", 2.0)]
+    extracted = summary.extract(rows)
+    assert all(item["turn_ids"] == ["T2"] for entries in extracted.values() for item in entries)
+
+    def summarize(_previous, sources, **_kwargs):
+        assert [source["turn_id"] for source in sources] == ["T2"]
+        return {"goals": [{"text": "我明天准备答辩", "turn_ids": ["T2"]}]}
+
+    assert summary.model_refine(None, rows, summarize)["goals"] == extracted["goals"]
+
+
+def test_short_english_privacy_terms_do_not_block_ordinary_words():
+    rows = [turn("OMG，今天收到工作 offer。", "T1", 1.0)]
+    assert summary.extract(rows)["last_stop"][0]["text"] == "今天收到工作 offer"
+
+
+def test_legacy_sensitive_sources_are_removed_across_summary_fields(tmp_path):
+    with closing(MemoryStore(tmp_path / "legacy.sqlite")) as store:
+        safe = {"text": "我明天准备答辩", "turn_ids": ["T2"], "ts": 2.0}
+        prior = store.save_summary("user", "chat", {"goals": [safe]})
+        legacy = {"goals": [safe], "events": [
+            {"text": "今天安排好了工作", "turn_ids": ["T1"], "ts": 1.0},
+        ], "last_stop": [{"text": "按医嘱服用舍曲林", "turn_ids": ["T1"], "ts": 1.0}]}
+        with store._transaction(write=True) as db:
+            db.execute("UPDATE conv_summaries SET fields=? WHERE uid=? AND sid=?",
+                       (json.dumps(legacy), "user", "chat"))
+        snapshot, fence = store.begin_summary_refresh("user", "chat")
+        assert snapshot == prior
+        assert store.read_summary("user", "chat") == prior
+        with pytest.raises(DomainError):
+            store.save_summary("user", "chat", legacy)
+        refreshed = store.save_summary("user", "chat", snapshot["fields"],
+                                       expected_snapshot=snapshot, refresh_fence=fence)
+        assert refreshed
+
+
+def test_summary_store_rejects_assistant_entries_and_keeps_legacy_user_sources(tmp_path):
+    with closing(MemoryStore(tmp_path / "legacy-roles.sqlite")) as store:
+        user_entry = {"text": "我明天准备答辩", "turn_ids": ["T1"], "ts": 1.0, "role": "user"}
+        assistant_entry = {"text": "明天继续练习", "turn_ids": ["T1"], "ts": 1.0, "role": "assistant"}
+        original = store.save_summary("user", "chat", {"goals": [user_entry]})
+        legacy = {"goals": [user_entry], "events": [assistant_entry]}
+
+        with pytest.raises(DomainError, match="只可来自用户"):
+            store.save_summary("user", "chat", legacy)
+        assert store.read_summary("user", "chat") == original
+
+        with store._transaction(write=True) as db:
+            db.execute("UPDATE conv_summaries SET fields=? WHERE uid=? AND sid=?",
+                       (json.dumps(legacy), "user", "chat"))
+        snapshot, fence = store.begin_summary_refresh("user", "chat")
+        assert snapshot == store.read_summary("user", "chat") == original
+        refreshed = store.save_summary("user", "chat", snapshot["fields"],
+                                       expected_snapshot=snapshot, refresh_fence=fence)
+        assert refreshed["fields"]["goals"] == [user_entry]
+        assert refreshed["fields"]["events"] == []
+
+
+def test_archive_summary_filters_legacy_source_without_deleting_consented_transcript(tmp_path):
+    with closing(MemoryStore(tmp_path / "archive.sqlite")) as store:
+        store.set_archive_consent("user", True)
+        store.start_archive_session("user", "chat")
+        earlier = "我打算准备答辩。"
+        later = "我打算周五开会，按医嘱服用舍曲林。"
+        for i, text in enumerate([earlier, *["今天聊日常。"] * 9, later], 1):
+            assert store.archive_turn("user", "chat", f"T{i}", text)
+        assert store.close_archive_session("user", "chat")
+        with store._transaction(write=True) as db:
+            ending = db.execute("SELECT sources FROM conv_archive_summaries WHERE last_turn=11").fetchone()
+            assert all(value is None for value in json.loads(ending["sources"]).values())
+            # A pre-upgrade pointer would otherwise replace the earlier allowed
+            # goal when the two segments were merged for generation.
+            db.execute("UPDATE conv_archive_summaries SET sources=? WHERE last_turn=11",
+                       (json.dumps({"goals": 11, "events": 11, "last_point": 11}),))
+
+        matches = store.archive_context("user", "chat", "周五开会")
+        assert matches["summary"][0]["fields"]["goals"]["text"] == earlier
+        assert matches["summary"][0]["fields"]["events"]["text"] == earlier
+        assert matches["history"][0]["text"] == later
+        exported = store.export_archive("user", "chat")
+        assert exported["turns"][-1]["text"] == later
+        assert "舍曲林" not in json.dumps(exported["summary"], ensure_ascii=False)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("她好多了，我今天开会。", []),
+    ("我并没有感觉好一点，今天开会。", []),
+    ("同事说“好多了”，我今天开会。", []),
+    ("项目进度还好，我今天开会。", []),
+    ("我不知道是不是更难受了。", []),
+    ("刚才觉得好多了，不过我现在更难受。", ["自述变差"]),
+    ("我虽然还是不舒服，但没那么难受了。", ["自述好转"]),
+])
+def test_affect_trend_tracks_self_report_and_latest_explicit_change(text, expected):
+    assert [item["text"] for item in summary.extract([turn(text, "T1", 1.0)])["affect_trend"]] == expected
+
+
+def test_summary_extraction_rejects_missing_timestamp_and_malformed_source_id():
+    history = [turn("我明天准备答辩。", "T1", None), turn("明天参加组会。", "??", 2.0)]
+    assert not any(summary.extract(history).values())
 
 
 def test_extractor_output_always_fits_the_write_bound():

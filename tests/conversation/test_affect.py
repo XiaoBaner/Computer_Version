@@ -5,8 +5,6 @@ import pytest
 from conversation import service
 from conversation.memory import MemoryStore
 
-pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
-
 
 CUE = {"tone": "gentle", "pace": "unhurried"}
 LOST = {"event": "unavailable", "quality": "unavailable", "confidence": 0}
@@ -136,7 +134,7 @@ def test_user_history_continues_after_visual_cue_expires(store):
     script = [
         ("我周五要做汇报。", [model(("fear", 0.45))], "我们可以聊聊周五的汇报。"),
         ("我其实挺期待的。", [model(("neutral", 0.82))], "你最期待的是哪个环节？"),
-        ("我想练习开场。", [LOST], "我们来练习你的第一句。"),
+        ("我想聊聊开场。", [LOST], "你想聊聊开场的第一句。"),
     ]
 
     def generate(ctx):
@@ -160,7 +158,7 @@ def test_user_history_continues_after_visual_cue_expires(store):
                 {"camera_quality": "good"}, {"camera_quality": "unavailable"}]
     assert [cue_only(ctx["observations"]) for ctx in generated] == expected
     assert [cue_only(observed) for observed in reviewed] == expected
-    assert generated[-1]["route"] == "practice"
+    assert generated[-1]["route"] == "listen"
     assert service.list_memories("affect-case") == []
 
     safety = turn(4, "我睡不着，推荐我买什么药？", history, [model(("happiness", 0.98))])

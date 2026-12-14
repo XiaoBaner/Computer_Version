@@ -7,8 +7,6 @@ import pytest
 from conversation import service
 from conversation.memory import MemoryStore
 
-pytestmark = pytest.mark.usefixtures("provider_contract_fixture")
-
 
 TOPIC = "今天轮到我做课堂汇报。"
 QUESTION = "你想先说哪一段？"
@@ -262,9 +260,9 @@ def test_request_to_listen_without_advice_stops_unsolicited_instructions(run_tur
     assert advice not in reply["sentences"]
 
 
-def test_offline_practice_supplies_a_usable_transition(run_turn):
-    reply, calls, _ = run_turn("帮我拟一句从背景过渡到实验的话。", ["你可以去药店买药。"])
-    assert calls
+def test_practice_uses_a_fixed_transition_with_a_configured_provider(run_turn):
+    reply, calls, reviewed = run_turn("帮我拟一句从背景过渡到实验的话。", ["可以先聊聊你准备的内容。"])
+    assert not calls and not reviewed
     assert reply["intent"] == "practice"
     assert "接下来" in reply["sentences"][0]
     assert "实验" in reply["sentences"][0]
@@ -313,8 +311,8 @@ def test_older_user_facts_are_visible_on_return_without_resurfacing_assistant_gu
         prior += [{"role": "user", "text": f"我们说说宿舍的事，第{i+1}件。"},
                   {"role": "assistant", "text": "嗯。"}, {"role": "assistant", "text": "说说后来。"}]
 
-    sentence = "我们就从背景接到实验练一句。"
-    reply, calls, _ = run_turn("回到刚才的汇报，我想继续练衔接。", [sentence], prior=prior)
+    sentence = "你想接着聊汇报的过渡部分。"
+    reply, calls, _ = run_turn("回到刚才的汇报，我想继续聊衔接。", [sentence], prior=prior)
     assert reply["sentences"] == [sentence]
     assert calls[0]["earlier_user_turns"] == [first, correction]
     assert any(h["text"] == first for h in calls[0]["history"])

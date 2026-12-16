@@ -76,6 +76,15 @@ function weakRecall(states, wantLabel, pickAu) {
   return hit / band.length;
 }
 
+function weakBandCoverage(states, pickAu, lo = 0.2, hi = 0.5) {
+  const band = states.filter((state) => {
+    const value = pickAu(state);
+    return value >= lo && value < hi;
+  });
+  const labeled = band.filter((state) => state.labels && state.labels.length > 0).length;
+  return { frames: band.length, labeled, coverage: band.length ? labeled / band.length : 0 };
+}
+
 function summarize(states) {
   const labeled = states.filter((state) => state.labels && state.labels.length > 0);
   const top = (state) => state.labels?.[0]?.label_id ?? "none";
@@ -99,6 +108,9 @@ function summarize(states) {
     // 仅有标签帧口径：方便和旧报告对照
     neutralShare: labeled.length ? neutral / labeled.length : 0,
     weakSmileRecall: weakRecall(states, "happiness", (state) => state.smile ?? 0),
+    // 弱动作召回必须和"覆盖率"一起报：没标签的帧不能算没漏检
+    weakSmileCoverage: weakBandCoverage(states, (state) => state.smile ?? 0),
+    weakBrowCoverage: weakBandCoverage(states, (state) => state.brow ?? 0),
     weakBrowRecall: weakRecall(states, "*", (state) => state.brow ?? 0),
     flipsPer2s: Math.round(flipsPer2s * 100) / 100,
     smileEvents: events.filter((event) => event.kind === "smile_onset" && event.state === "start").length,
@@ -192,6 +204,7 @@ const rows = [
   ["未确定率（无标签）", (name) => pct(results[name].summary.undeterminedRate)],
   ["中性率（仅有标签帧）", (name) => pct(results[name].summary.neutralShare)],
   ["弱微笑帧召回（AU 0.2–0.5）", (name) => pct(results[name].summary.weakSmileRecall ?? null)],
+  ["弱微笑帧覆盖率（有标签/弱动作帧）", (name) => pct(results[name].summary.weakSmileCoverage?.coverage ?? null)],
   ["弱抬眉帧非中性占比（AU 0.2–0.5）", (name) => pct(results[name].summary.weakBrowRecall ?? null)],
   ["微笑段召回（合成真值）", (name) => pct(results[name].recall.smileRecall)],
   ["抬眉段召回", (name) => pct(results[name].recall.browRecall)],

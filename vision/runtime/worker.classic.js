@@ -1708,7 +1708,7 @@ function createEmotionTracker({
   useBaseline = false,
   /** 两次有效观测的最大间隔；超过就把"稳定候选"清零，避免沿用十秒前的计数 */
   candidateResetMs = 1000,
-  /** 中性先验斜率：越大越不容易被中性吞掉（默认 8.0，实测对比见 docs/neutral-bias-comparison.md） */
+  /** 中性先验斜率：越大越不容易被中性吞掉（默认 1.7；对照值 8.0 只能显式传，见 docs/neutral-bias-comparison.md） */
   neutralSlope = 1.7,
   /** softmax 温度：越低越果断（默认 0.16） */
   temperature = 0.16,
@@ -1721,6 +1721,7 @@ function createEmotionTracker({
     stableFrames !== 1 ||
     useBaseline ||
     neutralSlope !== 1.7 ||
+    candidateResetMs !== 1000 ||
     temperature !== 0.16;
   const defaultModelVersion = customCalibration
     ? `${EMOTION_MODEL_VERSION}+calib`

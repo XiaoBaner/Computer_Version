@@ -121,3 +121,9 @@ test("注入 classifier 时非默认校准也要加 +calib 后缀", () => {
   const state = tracker.update(smile, 0, "good");
   assert.equal(state.model_version, "onnx-v1+calib");
 });
+
+test("只改 candidateResetMs 也应标 +calib", () => {
+  const tracker = createEmotionTracker({ candidateResetMs: 60000 });
+  const state = tracker.update(smile, 0, "good");
+  assert.equal(state.model_version, "blendshape-au-v1+calib");
+});

@@ -64,6 +64,75 @@ def test_top_label_can_be_after_first_label():
     }
 
 
+@pytest.mark.parametrize("unknown", ["amusement", "confusion", "engagement", "frustration", "unknown"])
+def test_mixed_labels_preserve_supported_evidence(unknown):
+    observed = summary(model((unknown, 0.44), ("happiness", 0.55)))
+    assert observed["expression_labels"] == [{"label_id": "happiness", "score": 0.55}]
+    assert cue_only(observed) == {"camera_quality": "good", "affect": CUE}
+
+
+def test_malformed_items_do_not_hide_valid_labels():
+    frame = model(("fear", 0.72), ("fear", 0.43), ("anger", True), ("happiness", float("nan")))
+    frame["labels"].append(None)
+    assert summary(frame)["expression_labels"] == [{"label_id": "fear", "score": 0.72}]
+
+
+def direct_state(**affect_overrides):
+    return {"quality": "good", "age_ms": 100, "affect": {
+        "source": "blendshape-au-v2", "valence": -0.25, "arousal": 0.72, "confidence": 0.6,
+        **affect_overrides,
+    }}
+
+
+def test_usable_direct_dimensions_do_not_require_an_eight_class_label():
+    ctx = {"observations": [model(("frustration", 0.9))], "affect_state": direct_state()}
+    assert service._observation_context(ctx) == {
+        "camera_quality": "good",
+        "affect": {**CUE, "valence": -0.25, "arousal": 0.72},
+    }
+
+
+@pytest.mark.parametrize("state", [
+    direct_state(confidence=0.19),
+    direct_state(arousal=float("nan")),
+    direct_state(valence=1.01),
+    direct_state(valence=float("inf")),
+    direct_state(consistency={"status": "conflict"}),
+])
+def test_rejected_direct_dimensions_are_not_recreated_by_label_lookup(state):
+    ctx = {"observations": [model(("happiness", 0.91))], "affect_state": state}
+    observed = service._observation_context(ctx)
+    assert observed["affect"] == CUE
+    assert observed["expression_labels"] == [{"label_id": "happiness", "score": 0.91}]
+    assert service.visual_delivery(state, "我想继续说。", "listen") is None
+
+
+@pytest.mark.parametrize("quality", ["low", "unavailable"])
+def test_current_camera_quality_loss_clears_an_older_good_label(quality):
+    ctx = {"observations": [model(("happiness", 0.91))],
+           "affect_state": {**direct_state(), "quality": quality}}
+    assert service._observation_context(ctx) == {"camera_quality": quality}
+
+
+def test_camera_loss_blocks_old_direct_dimensions():
+    ctx = {
+        "observations": [LOST],
+        "affect_state": direct_state(),
+    }
+    assert service._observation_context(ctx) == {"camera_quality": "unavailable"}
+
+
+@pytest.mark.parametrize("captured_ms,accepted", [(90, False), (100, False), (101, True)])
+def test_direct_dimensions_respect_camera_revocation_timestamp(captured_ms, accepted):
+    ctx = {
+        "observations": [{**LOST, "captured_ms": 100}],
+        "affect_state": {**direct_state(), "captured_ms": captured_ms},
+    }
+    expected = ({"camera_quality": "good", "affect": {**CUE, "valence": -0.25, "arousal": 0.72}}
+                if accepted else {"camera_quality": "unavailable"})
+    assert service._observation_context(ctx) == expected
+
+
 def test_quality_loss_clears_old_motion_counts_and_labels():
     mouth = {"event": "mouth_motion", "quality": "good", "confidence": 0.8}
     head = {"event": "head_turn", "quality": "good", "confidence": 0.7}
@@ -95,12 +164,33 @@ def turn(index, user_text, history, events):
     return service.respond(ctx, user_text, lambda: False)
 
 
+def test_mixed_frame_keeps_supported_weak_evidence_for_generation_and_review(store):
+    observed = []
+
+    def generate(ctx):
+        observed.append(ctx["observations"])
+        return reply("我们可以接着说刚才发生的事。")
+
+    def review(ctx, _candidate):
+        observed.append(ctx["observations"])
+        return True
+
+    service.configure(store=store, generator=generate, reviewer=review)
+    approved = turn(1, "我想聊聊今天发生的事。", [], [model(("frustration", 0.44), ("happiness", 0.55))])
+    assert approved["sentences"] == ["我们可以接着说刚才发生的事。"]
+    assert approved["memory_draft"] is None
+    assert len(observed) == 2 and observed[0] == observed[1]
+    assert observed[0]["expression_labels"] == [{"label_id": "happiness", "score": 0.55}]
+    assert service.list_memories("affect-case") == []
+
+
 @pytest.mark.parametrize("text", [
     "识别置信度是百分之八十。", "这次表情得分很高。", "本轮非中性概率很高。",
     "我看到 neutral 标签。", "检测到 happiness，分数 0.82。", "你的置信度是 0.82。",
     "置信度是 0.82。", "我从画面里看到你身后有人。",
     "Neutral", "sadness", "你的情绪是 happiness", "0.82 的概率", "0.82 的置信度",
     "检测到愤怒", "判定为：悲伤", "从画面看出你不高兴", "摄像头拍到你房间",
+    "检测到 confusion。", "你的标签是 engagement。", "amusement", "frustration:0.77",
 ])
 def test_reviewer_approval_cannot_publish_visual_scores(store, text):
     reasons = []

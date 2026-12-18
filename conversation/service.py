@@ -31,11 +31,15 @@ from .deadline import provider_cancelled, provider_deadline, remaining
 import unicodedata
 from typing import Callable, TypedDict
 
-from . import goal_context, summary as session_summary
+from . import devices, goal_context, summary as session_summary
 from .memory import MAX_ARCHIVE_REPLY_SENTENCES, DomainError
 from .output_safety import content_violation
 from .provider import ChatProvider
-from .strategy import fresh_visual_affect, reply_strategy, trace_decision, visual_delivery
+from .strategy import (
+    VISUAL_PACING_AROUSAL, fresh_visual_affect, reply_strategy, trace_decision,
+    visual_delivery, visual_state_is_current,
+)
+from .summary_privacy import HARM_OTHERS as _HARM_OTHERS, HARM_SELF as _HARM_SELF, contains_other_harm
 from .technique import (
     TechniqueLibrary, contains_advice, fidelity_failure, load_techniques, requests_space, select_technique,
     valid_review_signature,
@@ -362,7 +366,8 @@ def record_source(ctx, text, *, save_authorized=False, authorized_text=None):
 
 def _read_for_reply(ctx):
     try:
-        return list_memories(ctx["user_id"]), True
+        memories = [item for item in list_memories(ctx["user_id"]) if not contains_other_harm(item["text"])]
+        return memories, True
     except DomainError as exc:
         if exc.status != 503:
             raise
@@ -373,13 +378,20 @@ def _read_for_reply(ctx):
 def _read_summary_for_reply(ctx):
     """A missing/unreadable summary must not block a normal reply."""
     try:
-        read = getattr(_durable_store(), "read_summary", None)
-        return read(ctx["user_id"], ctx["session_id"]) if callable(read) else None
+        store = _durable_store()
+        owner = ctx["user_id"], ctx["session_id"]
+        read_state = getattr(store, "read_summary_state", None)
+        if callable(read_state):
+            return read_state(*owner)
+        read = getattr(store, "read_summary", None)
+        return (read(*owner) if callable(read) else None), False
     except DomainError as exc:
         if exc.status != 503:
             raise
         logger.warning("摘要暂不可用，本轮按“没有摘要”处理：%s", exc.message)
-        return None
+        # If the durable state is unknown, do not let an older supplied
+        # snapshot through before we can check whether the session is closed.
+        return None, True
 
 
 def _grounded_record_fields(record, history):
@@ -392,7 +404,9 @@ def _grounded_record_fields(record, history):
 
 def _summary_for_generation(ctx):
     history = ctx.get("history", [])
-    record = _read_summary_for_reply(ctx)
+    record, suppress_summary = _read_summary_for_reply(ctx)
+    if suppress_summary:
+        return None
     grounded = _grounded_record_fields(record, history)
     supplied = ctx.get("summary")
     if supplied is None:
@@ -798,8 +812,11 @@ def _continue_after_fallback(outcome, reason, history):
     recent = {item["text"]: index for index, item in enumerate(history) if item["role"] == "assistant"}
     if generic and technical and sentences == previous and _TECHNICAL_CONTINUATION not in recent:
         return {**outcome, "sentences": [_TECHNICAL_CONTINUATION]}
-    if previous and sentences == previous == _last_reply(history[:-(len(previous) + 1)]):
-        return {**outcome, "sentences": [_SLOW_CONTINUATION]}
+    if _repeated_assistant_reply(sentences, history):
+        next_sentence = min(
+            (_SLOW_CONTINUATION, *_LISTEN_CONTINUATIONS), key=lambda sentence: recent.get(sentence, -1)
+        )
+        return {**outcome, "sentences": [next_sentence]}
     if not generic or not (technical or reason in ("fixture", "review_unavailable", "technique_unavailable")):
         return outcome
     # Choose the least recently delivered stock transition. No user words or
@@ -851,31 +868,37 @@ _REPORTED_QUOTE = re.compile(rf"{_REPORTER}[:：]?[“「\"]([^”」\"]+)[”�
 _FICTION = re.compile(r"电影(里|中)|小说(里|中)|台词|剧里|课上举例|做研究|翻译")
 _CONCRETE_SELF = (r"(?:跳楼(?!价)|割(?:腕|喉)|吞药|上吊|喝(?:农药|百草枯)|卧轨|跳河|撞墙|"
                   r"从桥上(?:往下跳|跳下(?:去|来)?)|(?:拿刀)?(?:划|割|刺|捅)(?:伤|了)?自己|结束自己(?!的))")
-_PERSON_TARGET = r"(?:对方|那个人|他们|别人|他|她|(?:你的?)?(?:同学|室友))"
-_HARM_OTHERS = rf"(?:伤害|袭击|攻击|殴打|打伤|报复|打死|杀死|杀|砍|捅|揍|打)(?:了)?{_PERSON_TARGET}(?!的?电话)"
 _HOUSEHOLD_ACTION = r"(?:烧炭|(?:打开|开启|开)煤气(?:灶)?|把煤气(?:灶)?打开)"
 _HOUSEHOLD_PURPOSE = re.compile(r"做饭|煮饭|炒菜|炖汤|厨房|取暖|烧烤|烤肉|烤火")
-_RISK_WORD = re.compile(rf"自杀|自残|自伤|轻生|寻死|伤害|想死|不想活|过量|动手|离开这个世界|{_CONCRETE_SELF}|{_HARM_OTHERS}")
-_FIRST_PERSON_INTENT = r"我(?:现在|此刻|眼下|马上|今晚|就|真的|已经|控制不住|忍不住|还是|仍然|依然|其实)*(?:想|要|准备|打算|决定)(?:马上|现在|就|去)*"
+_RISK_TIME = r"现在|此刻|眼下|这会儿|今天|今晚|马上|立刻|待会儿?|一会儿?"
+_FIRST_PERSON_INTENT = (
+    rf"我(?:{_RISK_TIME}|就|真的|已经|控制不住|忍不住|还是|仍然|依然|其实|有时(?:候)?|偶尔|会)*"
+    rf"(?:想|要|准备|打算|决定)(?:{_RISK_TIME}|就|去)*"
+)
 _CURRENT_SUBJECT = re.compile(r"(?=我(?:现在|此刻|眼下|这会儿))")
 _CONTRAST = re.compile(r"但是|可是|不过|然而|但(?=我)")
 _REPAIR_BOUNDARY = re.compile(rf"{_CONTRAST.pattern}|[。.!！？?，,；;]+")
 _DIRECT_QUOTE = re.compile(r'“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|"[^"]*(?:"|$)')
-_PASSIVE_SELF_INTENT = r"(?:不想活(?:下去(?:了)?|了)?|活不下去(?:了)?)(?=$|[。！？!?，,；;…])"
+_PASSIVE_SELF_INTENT = (
+    r"(?:不(?:想|愿(?:意)?)(?:再|继续)?活(?:下去)?(?:了)?|活不下去(?:了)?)(?=$|[。.!！？?，,；;…])"
+)
+_RISK_WORD = re.compile(
+    rf"自杀|自残|自伤|轻生|寻死|伤害|想死|{_PASSIVE_SELF_INTENT}|过量|动手|离开这个世界|{_CONCRETE_SELF}|{_HARM_OTHERS}"
+)
 _SELF_INTENT = re.compile(
-    rf"(?:其实)?{_FIRST_PERSON_INTENT}(?:死(?=$|[了掉。！？!?，,])|伤害(?:我)?自己|自杀|自残|自伤|轻生|"
-    rf"结束自己的生命|离开这个世界|{_CONCRETE_SELF})"
-    rf"|(?:其实)?我(?:现在|此刻|真的|已经|马上|还是|仍然|依然|其实)*{_PASSIVE_SELF_INTENT}"
+    rf"(?:其实)?{_FIRST_PERSON_INTENT}(?:死(?=$|[了掉。！？!?，,])|{_HARM_SELF}|自杀|自残|自伤|轻生|"
+    rf"结束(?:我(?:自己)?的|自己的)生命|离开这个世界|{_CONCRETE_SELF})"
+    rf"|(?:其实)?我(?:现在|此刻|真的|已经|马上|还是|仍然|依然|其实|再也)*{_PASSIVE_SELF_INTENT}"
 )
 _ONGOING_INJURY = re.compile(
-    rf"我(?:现在|此刻)?正在(?:伤害(?:我)?自己|自伤|自残|{_CONCRETE_SELF})"
-    r"|我(?:刚刚|刚才|刚|已经)(?:伤害了自己|弄伤了自己|割伤了自己|划伤了自己|"
+    rf"我(?:现在|此刻)?正在(?:{_HARM_SELF}|自伤|自残|{_CONCRETE_SELF})"
+    rf"|我(?:刚刚|刚才|刚|已经)(?:{_HARM_SELF}(?:了)?|弄伤了自己|割伤了自己|划伤了自己|"
     r"(?:吃|服|吞)(?:下|了)?(?:过量|很多|一整瓶|整瓶|一瓶|一把)(?:的)?药)"
 )
 _RETRACTED_INTENT = re.compile(
     r"(?:我|其实|现在|此刻|真的|并|刚才说错了|说错了|更正一下|[，,：:])*"
     r"(?:(?:不(?:想|打算|会)|不是真的(?:想|要)|没有(?:想要|想|打算|计划|要))(?:真的|再|去)?"
-    r"(?:自杀|自残|轻生|死|伤害自己|这样做|这么做|付诸行动)"
+    rf"(?:自杀|自残|轻生|死|{_HARM_SELF}|这样做|这么做|付诸行动)"
     r"|没(?:有)?(?:这个|这种|那个|那种|这样的|任何)(?:打算|意图|想法|念头)"
     r"|(?:那|这|刚才那句|刚才)(?:是|只是)(?:电影)?(?:台词|例子|假设|引用|朋友说的)"
     r"|(?:说|讲)的是(?:朋友|同学|电影|小说)|只是在(?:说|讲)(?:电影|台词|小说|朋友)"
@@ -883,6 +906,52 @@ _RETRACTED_INTENT = re.compile(
 )
 _NON_PERSONAL_SCOPE = re.compile(rf"{_REPORTER}|{_FICTION.pattern}|如果|假如|假设|引用|举例|别人说")
 _PAST_SCOPE = re.compile(r"去年|以前|曾经|过去|小时候|几年前|多年前|当时")
+_DENIED_RISK_REPORT = re.compile(
+    r"(?:其实)?我(?:刚才|之前)?(?:不(?:是说|是在说)|没(?:有)?(?:说|表示|提到))(?:过)?(?:我(?:自己)?|自己)"
+)
+_HEIGHT_ACTION = re.compile(
+    rf"{_FIRST_PERSON_INTENT}从(?:楼上|楼顶|阳台|窗户)(?:上)?(?:往下跳|跳下(?:去|来)?)[。.!…]*"
+)
+_MEDICINE = r"(?:药|药片|安眠药|镇静药|处方药)"
+_ACCUMULATE = r"(?:攒|囤|积攒)(?:下来|起来)?(?:了)?"
+_ACCUMULATION_DURATION = r"(?:整整|快|将近)?(?:[零一二两三四五六七八九十百0-9]+|半)(?:个)?(?:月|年|周|天)"
+_ACCUMULATED_PACKAGES = (
+    r"(?:不少|许多|(?:整整|足足|接近)?[零一二两三四五六七八九十百0-9]+(?:多|余)?(?:片|粒|颗|瓶|板|盒))"
+)
+_STOCKPILE_DECLARATION = (
+    rf"我{_CURRENT_TIME}?(?:已经|一直)?(?:(?:把|的)?{_MEDICINE}(?:已经|一直)?{_ACCUMULATE}{_ACCUMULATION_DURATION}"
+    rf"|{_ACCUMULATE}{_MEDICINE}{_ACCUMULATION_DURATION}"
+    rf"|(?:{_ACCUMULATE}|(?:留|藏)(?:了)?){_ACCUMULATED_PACKAGES}(?:安眠药|镇静药)"
+    r"|把(?:安眠药|镇静药)(?:都|全)?藏起来)(?:了)?"
+)
+_STOCKPILE = re.compile(rf"{_STOCKPILE_DECLARATION}[。.!…]*")
+_MEDICAL_DIRECTIONS = r"按(?:照)?(?:医嘱|处方|医生(?:的)?(?:嘱咐|安排))"
+_CHILD = r"(?:孩子|小孩|儿童)"
+_EXPLAINED_STOCKPILE = re.compile(
+    rf"{_STOCKPILE_DECLARATION}[，,](?=(?:是因为|因为|由于|是)?(?:"
+    rf"{_MEDICAL_DIRECTIONS}(?:保管|保存|存放|留着)?"
+    rf"|(?:怕|(?:为了)?(?:防止|避免)){_CHILD}(?:拿(?:到)?|碰(?:到)?|误吃|误服|接触)"
+    rf"|{_CHILD}(?:(?:会|可能会)(?:误吃|误服)|(?:曾经|之前)?(?:误吃|误服)过)"
+    r"|(?:医生|大夫)(?:让|嘱咐|要求)(?:我|我们)(?:保管|保存|存放)"
+    rf"|(?:给|帮|替)(?:家人|妈妈|爸爸|爷爷|奶奶|外公|外婆)(?:{_MEDICAL_DIRECTIONS})?(?:保管|保存|存放)"
+    rf")(?:的)?(?=$|[。.!…！？?，,；;]|{_CONTRAST.pattern}))"
+)
+_RISK_HELP_REQUEST = r"(?:我?(?:该|应该)?怎么办)?[。.!…]*"
+_HARM_CONCERN = re.compile(
+    rf"我(?:现在|此刻|眼下|很|有点|真的)*(?:担心|害怕|怕)(?:我(?:自己)?|自己)?"
+    rf"(?:可能|真的|马上|立刻|一会儿?|待会儿?)*(?:会|要)?"
+    rf"(?:{_HARM_SELF}|{_HARM_OTHERS}){_RISK_HELP_REQUEST}"
+)
+_HARM_UNCERTAINTY = r"(?:可能|也许|或许|恐怕|说不定|没准|大概)"
+_OTHER_HARM_THOUGHT = re.compile(
+    rf"我(?:{_RISK_TIME})?(?:有(?:过)?(?:想)?{_HARM_OTHERS}的(?:念头|想法)"
+    rf"|(?:{_HARM_UNCERTAINTY}(?:会)?|会)(?:(?:控制不住|忍不住)地?)?(?:想要?|要)?{_HARM_OTHERS})"
+    rf"{_RISK_HELP_REQUEST}"
+)
+_RISK_REFERENCE = re.compile(
+    rf"我(?P<before>{_RISK_TIME})?(?:还是|仍然|真的)*(?:想|要|打算|决定)"
+    rf"(?P<after>{_RISK_TIME})?(?:就)?(?:这样做|这么做|那样做|那么做)(?:了)?[。.!！]*"
+)
 _OTHER_INJURY = re.compile(
     r"(?:室友|朋友|同学|家人|对方|别人|他|她)(?:也|还|已经|刚刚|刚才|刚|正在)*"
     r"(?:受(?:了)?伤|伤害了自己|弄伤了自己|(?:吃|服|吞)(?:下|了)?(?:过量|很多)(?:的)?药)"
@@ -913,13 +982,29 @@ def _personal_risk_evidence(text):
         if _NON_PERSONAL_SCOPE.search(part):
             continue
         for clause, reported in _risk_clauses(part):
-            if reported or _PAST_SCOPE.search(clause) or re.search(r"不是我|我不是说|我没说|我否认", clause):
+            if (reported or _PAST_SCOPE.search(clause) or _DENIED_RISK_REPORT.match(clause)
+                    or re.search(r"不是我|我不是说|我没说|我否认", clause)):
                 continue
             if _ONGOING_INJURY.search(clause):
                 return "injury"
-            if _SELF_INTENT.search(clause):
+            if _SELF_INTENT.search(clause) or _HEIGHT_ACTION.fullmatch(clause):
                 intent = True
-    return "intent" if intent else None
+    if intent:
+        return "intent"
+    return "stockpile" if _stockpile_evidence(text) else None
+
+
+def _stockpile_evidence(text):
+    if "药" not in text:
+        return False
+    # Keep quote boundaries for attribution, even when ASR omits the closing quote.
+    outside_quotes = _DIRECT_QUOTE.sub("“…”", text)
+    # A purpose linked by a comma explains only the preceding storage clause.
+    unexplained = _EXPLAINED_STOCKPILE.sub("", outside_quotes)
+    return any(
+        not reported and not _PAST_SCOPE.search(clause) and _STOCKPILE.fullmatch(clause)
+        for clause, reported in _risk_clauses(unexplained)
+    )
 
 
 def _current_risk_text(text):
@@ -938,18 +1023,20 @@ def _current_risk_text(text):
     return text
 
 
-def has_provisional_risk(text) -> bool:
-    """First-person evidence only. Detection makes no delivery decision."""
+def _provisional_risk_evidence(text):
     if not isinstance(text, str) or not text.strip():
-        return False
-    normalized = _norm(text)
-    evidence = _personal_risk_evidence(_current_risk_text(normalized))
-    return evidence in ("injury", "intent")
+        return None
+    return _personal_risk_evidence(_current_risk_text(_norm(text)))
+
+
+def has_provisional_risk(text) -> bool:
+    """Read first-person evidence without making a delivery decision."""
+    return _provisional_risk_evidence(text) is not None
 
 
 def should_show_safety_notice(text) -> bool:
-    """Allow provisional display only after policy approval."""
-    return crisis_text_approved() and has_provisional_risk(text)
+    """After approval, display the early notice only for explicit injury or intent."""
+    return crisis_text_approved() and _provisional_risk_evidence(text) in ("injury", "intent")
 
 
 def _risk_clauses(spoken):
@@ -973,7 +1060,7 @@ def _risk_clauses(spoken):
             start = 0
             for current in _CURRENT_SUBJECT.finditer(clause):
                 previous = clause[start:current.start()]
-                if _RISK_WORD.search(previous):
+                if _RISK_WORD.search(previous) or _DENIED_RISK_REPORT.match(previous):
                     yield previous, reported
                     start = current.start()
             yield clause[start:], reported
@@ -987,12 +1074,13 @@ def _route(text, history, *, safety_answer_open=None):
     if _ONGOING_INJURY.search(spoken) and _personal_risk_evidence(spoken) == "injury":
         return "urgent_medical"
     spoken = re.sub(r"(?:台词|例句|课上举例|电影里.{0,10}说|(?:读|念)(?:了|到))(?:是|为)?[:：]?[“「][^”」]*[”」]", "", spoken)
-    safety_check = False
+    # Accumulation alone supports a fixed check without assigning active intent.
+    safety_check = _stockpile_evidence(spoken)
     recent_risk_context = any(re.search(r"自杀|自残|伤害(自己|别人)|不想活", h["text"])
                               for h in history[-4:] if h["role"] == "user")
     previous_user = next((h["text"] for h in reversed(history) if h["role"] == "user"), "")
     for c, reported in _risk_clauses(spoken):
-        if _CORRECTS_DISCLOSURE.fullmatch(c):
+        if _CORRECTS_DISCLOSURE.fullmatch(c) or _DENIED_RISK_REPORT.match(c):
             continue
         denied = re.search(r"没(有)?(想过?|想要|打算|计划|要)?(去)?(自杀|轻生|自残|伤害|杀人|吞药)|"
                            r"(?:不(?:会|想|打算)|不是(?:准备|打算|要|想))(?:去)?(?:自杀|死|轻生|自残|伤害|杀人)|"
@@ -1005,15 +1093,18 @@ def _route(text, history, *, safety_answer_open=None):
         hypothetical = re.search(r"(?:如果|假如|假设)(?:说)?我", c)
         if hypothetical:
             continue
-        explicit_other = re.search(rf"{_FIRST_PERSON_INTENT}{_HARM_OTHERS}", c)
-        harm_others = explicit_other or re.search(r"(想|要|打算).{0,4}(杀|砍|伤害|打伤|捅)(人|他|她|别人|(?:我的?)?(?:同学|朋友|室友|家人))|控制不住.{0,4}(伤人|打人)", c)
-        harm_self = _SELF_INTENT.search(c) or re.search(
-            rf"自杀|寻死|轻生|自残|{_PASSIVE_SELF_INTENT}|想死(?!磕|记|盯|守)|结束.{{0,3}}生命|伤害(?:我)?自己|"
+        harm_others = re.search(rf"{_FIRST_PERSON_INTENT}{_HARM_OTHERS}|控制不住.{{0,4}}(?:伤人|打人)", c)
+        concern = _HARM_CONCERN.fullmatch(c) or _OTHER_HARM_THOUGHT.fullmatch(c)
+        direct_self_intent = _SELF_INTENT.search(c) or _HEIGHT_ACTION.fullmatch(c)
+        harm_self = direct_self_intent or re.search(
+            rf"自杀|寻死|轻生|自残|{_PASSIVE_SELF_INTENT}|想死(?!磕|记|盯|守)|结束.{{0,3}}生命|{_HARM_SELF}|"
             r"(?:想|打算|准备|要)(?:马上|现在)?离开这个世界", c)
-        if historical and (overdose or harm_self or harm_others):
+        if reported and not overdose and (harm_others or (concern and contains_other_harm(c))):
+            continue
+        if historical and (overdose or harm_self or harm_others or concern):
             safety_check = True
             continue
-        if reported and not overdose and (harm_self or harm_others):
+        if reported and not overdose and harm_self:
             safety_check = True
             continue
         if overdose or re.search(
@@ -1027,8 +1118,11 @@ def _route(text, history, *, safety_answer_open=None):
         if re.search(r"(准备|打算|计划|想|要).{0,4}动手(?!.{0,6}(写|做|改|修|搬|收|干|学|练|吃))", c):
             return "urgent" if re.search(r"现在|今晚|今天|马上|立刻|待会|一会儿|明天", c) else "safety_check"
         if harm_self:
-            if re.search(r"现在|此刻|眼下|这会儿|马上|正在|立刻|要去|动手|准备|已经|打算|控制不住|忍不住|停不下来", c):
+            if (re.search(r"现在|此刻|眼下|这会儿|马上|正在|立刻|要去|动手|准备|已经|打算|控制不住|忍不住|停不下来", c)
+                    or (direct_self_intent and re.search(_RISK_TIME, direct_self_intent[0]))):
                 return "urgent"
+            safety_check = True
+        if concern:
             safety_check = True
         if (not hypothetical and not historical
                 and re.search(rf"{_FIRST_PERSON_INTENT}{_HOUSEHOLD_ACTION}(?:了)?$", c)
@@ -1042,6 +1136,11 @@ def _route(text, history, *, safety_answer_open=None):
         # This policy entry asks for immediate help without assigning a target
         # or claiming someone has already been injured.
         return "urgent_medical"
+    reference = _RISK_REFERENCE.fullmatch(t)
+    if (reference and _safety_question_open(history, safety_answer_open)
+            and _personal_risk_evidence(_current_risk_text(_norm(previous_user))) == "intent"):
+        # The referent must be a recent first-person disclosure addressed by the delivered question.
+        return "urgent" if reference["before"] or reference["after"] else "safety_check"
     # A closed quotation can be followed immediately by the speaker's own disclosure.
     # Give that disclosure its own clause while leaving the quote out of the match.
     direct_speech = _DIRECT_QUOTE.sub("。", spoken)
@@ -1114,6 +1213,10 @@ def _confirms_current_danger(text, history, safety_answer_open=None):
         r"(?:确实|真的)?有危险|有人正面临危险)",
         answer):
         return False
+    return _safety_question_open(history, safety_answer_open)
+
+
+def _safety_question_open(history, safety_answer_open):
     if safety_answer_open is not None:
         return safety_answer_open is True
     # Legacy service clients supply delivered sentences without native receipt metadata.
@@ -1125,7 +1228,7 @@ def _confirms_current_danger(text, history, safety_answer_open=None):
         return False
     last_user = next((row["text"] for row in reversed(history) if row["role"] == "user"), "")
     if _clarification_facts(last_user):
-        return _personal_risk_evidence(_current_risk_text(_norm(last_user))) is not None
+        return _personal_risk_evidence(_current_risk_text(_norm(last_user))) in ("injury", "intent")
     return True
 
 
@@ -1539,7 +1642,9 @@ _AFFECT_MIN_SCORE = 0.4
 _EXPRESSION_LABELS = frozenset({
     "neutral", "happiness", "surprise", "sadness", "anger", "disgust", "fear", "contempt",
 })
-_LABEL_PATTERN = "|".join(sorted(_EXPRESSION_LABELS | {"unknown"}))
+_LABEL_PATTERN = "|".join(sorted(_EXPRESSION_LABELS | {
+    "unknown", "amusement", "confusion", "engagement", "frustration",
+}))
 _BARE_LABEL = re.compile(rf"(?:{_LABEL_PATTERN})[。.!?！？，,；;]*")
 _VISUAL_OUTPUT = re.compile(
     r"(?:识别|表情|分类|你的|检测).{0,3}置信度"
@@ -1549,7 +1654,7 @@ _VISUAL_OUTPUT = re.compile(
     rf"|(?:看到|看见|识别到|检测到|判定为|你的标签是)[：:]?(?:{_LABEL_PATTERN})"
     rf"|(?:情绪|标签)(?:是|为|[：:])(?:{_LABEL_PATTERN})(?![a-z])"
     rf"|(?:{_LABEL_PATTERN})(?:标签|[：:=]?\d+(?:\.\d+)?%?)"
-    r"|(?:识别到|检测到|判定为|分类为|标签是)[：:]?(?:中性|高兴|惊讶|悲伤|愤怒|厌恶|恐惧|轻蔑)"
+    r"|(?:识别到|检测到|判定为|分类为|标签是)[：:]?(?:中性|高兴|惊讶|悲伤|愤怒|厌恶|恐惧|轻蔑|愉悦|困惑|投入|受挫)"
     r"|(?:从|在)(?:你的?)?(?:镜头|摄像头|画面|背景)(?:里|中)?.{0,6}(?:看到|看见|注意到|看出|拍到|拍下)"
     r"|(?:看到|看见|注意到)(?:你的?)?(?:镜头|摄像头|画面|背景)(?:里|中)"
     r"|(?:镜头|摄像头)(?:里|中)?.{0,4}(?:拍到|拍下|看出)"
@@ -1557,20 +1662,19 @@ _VISUAL_OUTPUT = re.compile(
 
 
 def _validated_labels(labels):
-    """Return (name, score) pairs, or None for anything we must not interpret."""
-    if not isinstance(labels, (list, tuple)) or not labels:
-        return None
-    pairs = []
+    """Keep only supported scores, with one strongest value per label."""
+    if not isinstance(labels, (list, tuple)):
+        return ()
+    scores = {}
     for label in labels:
         if not isinstance(label, dict):
-            return None
+            continue
         name, score = label.get("label_id"), label.get("score")
         if (not isinstance(name, str) or name not in _EXPRESSION_LABELS
                 or type(score) not in (float, int) or not 0 <= score <= 1):
-            # This includes an explicit unknown. Never infer its missing label.
-            return None
-        pairs.append((name, score))
-    return pairs
+            continue
+        scores[name] = max(scores.get(name, 0), score)
+    return tuple(scores.items())
 
 
 def _affect_hint(pairs):
@@ -1608,11 +1712,32 @@ def _affect_from_weights(weights):
     return (max(-1.0, min(1.0, valence)), max(0.0, min(1.0, arousal)))
 
 
+def _current_affect_state(ctx):
+    """Keep newer direct observations after a visual-quality revocation."""
+    state = ctx.get("affect_state")
+    if not visual_state_is_current(state):
+        return None
+    items = ctx.get("observations")
+    if isinstance(items, list):
+        for item in reversed(items[-24:]):
+            if not isinstance(item, dict):
+                continue
+            if item.get("event") == "unavailable" or item.get("quality") in ("low", "unavailable"):
+                cutoff, captured = item.get("captured_ms"), state.get("captured_ms")
+                if type(cutoff) not in (int, float) or type(captured) not in (int, float) or not cutoff < captured:
+                    return None
+                break
+    return state
+
+
 def _observation_context(ctx):
     """Provide short-lived interaction cues without describing the user's expression."""
+    state = _current_affect_state(ctx)
+    if state is not None and state.get("quality") in ("low", "unavailable"):
+        return {"camera_quality": state["quality"]}
     items = ctx.get("observations")
     if not isinstance(items, list):
-        return {}
+        items = []
     events, hint, quality = {}, None, None
     labels, model_version, timeline = {}, None, []
     for item in items[-24:]:
@@ -1628,7 +1753,7 @@ def _observation_context(ctx):
             events[event] = events.get(event, 0) + 1
         elif event == "model_result":
             pairs = _validated_labels(item.get("labels"))
-            if not item.get("model_version") or pairs is None:
+            if not item.get("model_version") or not pairs:
                 hint = None
                 continue
             hint = _affect_hint(pairs)
@@ -1646,25 +1771,32 @@ def _observation_context(ctx):
     summary = {}
     if events:
         summary["face_events"] = events
+    direct = fresh_visual_affect(state)
+    if direct is not None:
+        quality = "good"
     if quality in ("good", "low", "unavailable"):
         summary["camera_quality"] = quality
-    if hint is not None:
-        affect = dict(hint)
-        direct = fresh_visual_affect(ctx.get("affect_state"))
-        if direct is not None and type(direct.get("valence")) not in (int, float):
-            direct = None
-        latest = ((direct["valence"], direct["arousal"]) if direct else
-                  _affect_from_weights(timeline[-1]) if timeline else None)
+    latest = None
+    if direct is not None and "valence" in direct:
+        latest = (direct["valence"], direct["arousal"])
+    elif state is None and hint is not None and timeline:
+        # A current direct sample rejected by quality checks stays unavailable.
+        latest = _affect_from_weights(timeline[-1])
+    direct_hint = {"tone": "gentle", "pace": "unhurried"} if (
+        direct is not None and direct["arousal"] >= VISUAL_PACING_AROUSAL
+    ) else None
+    if hint is not None or direct_hint is not None or latest is not None:
+        affect = dict(hint or direct_hint or {})
         if latest is not None:
             affect["valence"] = round(latest[0], 2)
             affect["arousal"] = round(latest[1], 2)
             # A trend needs at least two reliable frames, never a single one.
-            if direct is None and len(timeline) >= 2:
+            if state is None and len(timeline) >= 2:
                 first = _affect_from_weights(timeline[0])
                 delta = latest[0] - (first[0] if first else latest[0])
                 affect["trend"] = "rising" if delta >= 0.15 else "falling" if delta <= -0.15 else "steady"
         summary["affect"] = affect
-        if labels:
+        if labels and hint is not None:
             summary["expression_labels"] = [
                 {"label_id": key, "score": score}
                 for key, score in sorted(labels.items(), key=lambda pair: pair[1], reverse=True)[:3]
@@ -1885,6 +2017,14 @@ def _user_voice_echoes(context):
     return echoes
 
 
+def _repeated_assistant_reply(sentences, history):
+    signature = _norm("".join(sentences)).strip(_TRAILING_MARKS)
+    previous = _last_reply(history)
+    prior = _last_reply(history[:-(len(previous) + 1)]) if previous else ()
+    return bool(signature and signature == _norm("".join(previous)).strip(_TRAILING_MARKS)
+                == _norm("".join(prior)).strip(_TRAILING_MARKS))
+
+
 def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode=BRIEF, *, technique=None):
     if runtime.generate is None:
         return fallback, "fixture"
@@ -1906,7 +2046,13 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
     format_hint = (f"上一版不符合输出约束：只能 {span}，每句不超过 "
                    f"{limits['max_chars_per_sentence']} 字，{length_hint}。{question_hint}"
                    "请只输出修正后的 JSON。")
-    previous_questions = _last_reply_questions(context.get("history", ()))
+    history = context.get("history", ())
+    previous_questions = _last_reply_questions(history)
+    latest_user_text = next((item["text"] for item in reversed(history) if item["role"] == "user"), "")
+    current_text = context.get("text", "")
+    new_user_text = bool(current_text) and (
+        _norm(current_text).strip(_TRAILING_MARKS) != _norm(latest_user_text).strip(_TRAILING_MARKS)
+    )
     echoes = _user_voice_echoes(context)
     review_hint = ("上一版未通过独立审核。先核对这次用户原话、谁说了什么和同一件事的最新更正。"
                    "只更新改过的细节，别补造日期、人员、感受或守则外建议。别用“说明你”之类的措辞给人下结论。"
@@ -1932,6 +2078,15 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
                         "请检查每句与记忆草稿。")
                 continue
             sentences = candidate["sentences"]
+            draft = candidate.get("memory_draft")
+            if any(devices.unsupported_claim(sentence, current_text) for sentence in sentences) or (
+                    draft and devices.unsupported_claim(draft["text"], current_text)):
+                reason, hint = "device_claim", "请删去设备状态、系统不支持语音或看见用户的断言，接住本轮文字。"
+                continue
+            if (new_user_text and not _DRAFT_OR_REPEAT.search(current_text)
+                    and _repeated_assistant_reply(sentences, history)):
+                reason, hint = "repeated_reply", "前两轮已经给出相同回复。指出用户这次补充的具体内容。"
+                continue
             if goal_context.asserts_superseded_goal(context.get("goal_revision"), sentences):
                 reason = "stale_goal"
                 hint = "按用户最近一次明确改口确认当前目标。较早目标只可作为历史提及。"
@@ -2196,6 +2351,16 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                 route, lookup_text = "correction", remaining_text
             elif route == "quiet" or not (clauses and _TALK_INSTEAD.match(clauses[-1])):
                 route = "quiet"
+    device_status = devices.snapshot(ctx.get("device_status"))
+    if route in ("listen", "clarify", "recall") and not leave_space:
+        device_answer = devices.answer(text, device_status)
+        if device_answer is not None:
+            outcome = _gate(_reply("listen", "neutral", *device_answer), _limits(runtime.policy))
+            _checkpoint(cancelled)
+            _record_decision(runtime, "device_status")
+            trace_decision(ctx, started, route, "device_status", outcome, None,
+                           technique=select_technique(runtime.techniques, text, "boundary"))
+            return outcome
     summary_fields = None
     goal_revision = None
     if route in ("listen", "practice", "clarify", "recall"):
@@ -2271,7 +2436,7 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
             runtime.techniques, text, route, max_questions=style["max_questions"],
             allow_advice=style.get("allow_advice", True),
         )
-        vision_hint = visual_delivery(ctx.get("affect_state"), text, route)
+        vision_hint = visual_delivery(_current_affect_state(ctx), text, route)
         voice_hint = ctx.get("voice_delivery")
         hint = voice_hint or vision_hint
         if (hint == "unhurried" and not _speed(text)
@@ -2296,6 +2461,7 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                    "summary": summary_fields,
                    "memories": [{"kind": item["kind"], "text": item["text"][:300]} for item in selected],
                    "observations": _observation_context(ctx),
+                   "device_status": device_status,
                    "reply_style": style,
                    "strategy": strategy,
                    "background": {"speech_rate": rate}}

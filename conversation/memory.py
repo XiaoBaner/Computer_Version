@@ -21,7 +21,7 @@ import unicodedata
 from uuid import uuid4
 
 from . import summary as session_summary
-from .summary_privacy import contains_sensitive
+from .summary_privacy import contains_other_harm, contains_sensitive
 
 
 class DomainError(Exception):
@@ -56,6 +56,8 @@ def body(value):
     text = required(value, "value")
     if len(text) > 300 or any(unicodedata.category(ch).startswith("C") for ch in text):
         raise invalid("记忆正文必须为 1–300 字且不含控制字符。")
+    if contains_other_harm(text):
+        raise invalid("涉及伤害他人的内容不能保存为长期记忆。")
     return text
 
 
@@ -440,6 +442,8 @@ class MemoryStore:
         turn, text = required(turn_id, "turn_id"), _archive_text(user_text)
         if turn == "R0":
             raise invalid("欢迎回合没有用户原文。")
+        if contains_other_harm(text):
+            return False
         with self._transaction(write=True) as db:
             session = self._archive_session(db, uid, sid)
             if session is None or session["closed_at"] is not None:
@@ -568,7 +572,7 @@ class MemoryStore:
                     rows = db.execute("""SELECT t.sid,t.turn_id,t.ordinal,t.text,s.rowid AS session_order
                         FROM conv_archive_turns t JOIN conv_archive_sessions s ON (s.uid,s.sid)=(t.uid,t.sid)
                         WHERE t.uid=? AND t.sid=? ORDER BY t.ordinal DESC""", (uid, session["sid"])).fetchall()
-                    searchable.extend(rows)
+                    searchable.extend(row for row in rows if not contains_other_harm(row["text"]))
                 summary.extend(self._archive_summaries(db, uid, session["sid"], rows, combine=True))
         history = [_history_record(row, limit=1000) for row in _archive_matches(searchable, query, sid)]
         return {"summary": summary, "history": history}
@@ -637,6 +641,8 @@ class MemoryStore:
             # the very thing the user refused be stored verbatim.
             if re.search(r"(别|不要|不用|无需|不需要|不准)(?:再)?(?:记|保存|存|写)", squash(grant)):
                 raise invalid("授权片段不能是用户要求排除的内容。")
+            if contains_other_harm(grant):
+                save_authorized, grant = False, None
         fingerprint = digest(original)
         with self._transaction(write=True) as db:
             existing = db.execute("""SELECT * FROM conv_sources WHERE uid=? AND sid=?
@@ -669,7 +675,7 @@ class MemoryStore:
 
     @staticmethod
     def _summary_record(row, fence):
-        if row is None:
+        if row is None or (fence is not None and fence["retired"]):
             return None
         try:
             fields = session_summary.sanitize_fields(json.loads(row["fields"]), drop_forbidden=True)
@@ -687,13 +693,18 @@ class MemoryStore:
         fence = db.execute("SELECT * FROM conv_summary_fences WHERE uid=? AND sid=?", (uid, sid)).fetchone()
         return row, fence
 
-    def read_summary(self, user_id, session_id):
-        """Return this user's summary for the given session, or None."""
+    def read_summary_state(self, user_id, session_id):
+        """Read the summary and retirement flag from the same snapshot."""
         uid = identity(user_id)
         sid = required(session_id, "session_id")
         with self._transaction() as db:
             row, fence = self._summary_rows(db, uid, sid)
-        return self._summary_record(row, fence)
+        retired = bool(fence and fence["retired"])
+        return self._summary_record(row, fence), retired
+
+    def read_summary(self, user_id, session_id):
+        """Return this user's summary for the given session, or None."""
+        return self.read_summary_state(user_id, session_id)[0]
 
     def begin_summary_refresh(self, user_id, session_id):
         """Read the snapshot, including its absence, for a guarded refresh."""
@@ -715,7 +726,7 @@ class MemoryStore:
     def save_summary(self, user_id, session_id, fields, *, window_end_turn=None,
                      source_count=0, updated_at=None, expected_snapshot=None,
                      refresh_fence=None, turn_seq=None, turn_ts=None, provenance_verified=False):
-        """Save a validated summary. A stale, retired or changed guarded refresh returns None."""
+        """Save a validated summary. A retired session or stale guarded refresh returns None."""
         uid = identity(user_id)
         sid = required(session_id, "session_id")
         try:
@@ -740,9 +751,9 @@ class MemoryStore:
             raise invalid("updated_at 必须是有限 Unix 秒数。")
         with self._transaction(write=True) as db:
             previous, fence = self._summary_rows(db, uid, sid)
+            if fence is not None and fence["retired"]:
+                return None
             if refresh_fence is not None or expected_snapshot is not None:
-                if fence is not None and fence["retired"]:
-                    return None
                 if self._summary_record(previous, fence) != expected_snapshot:
                     return None
                 if refresh_fence is not None and (

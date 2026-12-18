@@ -41,9 +41,12 @@ class DictMemoryStore:
         with self._for_user(user_id) as store:
             return store.list_memories(user_id)
 
-    def read_summary(self, user_id, session_id):
+    def read_summary_state(self, user_id, session_id):
         with self._for_user(user_id) as store:
-            return store.read_summary(user_id, session_id)
+            return store.read_summary_state(user_id, session_id)
+
+    def read_summary(self, user_id, session_id):
+        return self.read_summary_state(user_id, session_id)[0]
 
     def begin_summary_refresh(self, user_id, session_id):
         with self._for_user(user_id) as store:

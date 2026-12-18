@@ -8,28 +8,40 @@ logger = logging.getLogger("app.conversation")
 
 
 _SELF_REPORT = re.compile(r"我(?:现在|其实|没有|并不|有点|很|感觉|觉得|心里)*(?:平静|放松|开心|高兴|难过|紧张|担心|害怕|难受|烦躁)")
+VISUAL_PACING_AROUSAL = .65
 
 
-def fresh_visual_affect(state):
-    """Accept only a fresh, high-quality state from the server's visual pipeline."""
-    if not isinstance(state, dict) or state.get("quality") != "good":
-        return None
+def visual_state_is_current(state):
+    """Check freshness separately from measurement quality."""
+    if not isinstance(state, dict):
+        return False
     received_at = state.get("at")
     age = state.get("age_ms")
     if "at" in state:
         if type(received_at) not in (int, float):
-            return None
+            return False
         age = (monotonic() - received_at) * 1000
-    affect = state.get("affect")
-    if (type(age) not in (int, float) or not 0 <= age <= 1500
-            or not isinstance(affect, dict) or affect.get("source") != "blendshape-au-v2"):
+    return type(age) in (int, float) and 0 <= age <= 1500
+
+
+def fresh_visual_affect(state):
+    """Accept only a fresh, high-quality state from the server's visual pipeline."""
+    if not visual_state_is_current(state) or state.get("quality") != "good":
         return None
-    confidence = affect.get("confidence")
-    arousal = affect.get("arousal")
-    if (type(confidence) in (int, float) and .4 <= confidence <= 1
-            and type(arousal) in (int, float) and 0 <= arousal <= 1):
-        return affect
-    return None
+    affect = state.get("affect")
+    if not isinstance(affect, dict) or affect.get("source") != "blendshape-au-v2":
+        return None
+    consistency = affect.get("consistency")
+    if isinstance(consistency, dict) and consistency.get("status") == "conflict":
+        return None
+    for key, minimum in (("confidence", .4), ("arousal", 0), ("valence", -1)):
+        # Older callers can supply arousal for pacing without supplying valence.
+        if key == "valence" and key not in affect:
+            continue
+        value = affect.get(key)
+        if type(value) not in (int, float) or not minimum <= value <= 1:
+            return None
+    return affect
 
 
 def visual_delivery(state, text, route):
@@ -37,7 +49,7 @@ def visual_delivery(state, text, route):
     if _SELF_REPORT.search(text) or route not in {"listen", "practice", "clarify"}:
         return None
     affect = fresh_visual_affect(state)
-    if affect is not None and affect["arousal"] >= .65:
+    if affect is not None and affect["arousal"] >= VISUAL_PACING_AROUSAL:
         return "unhurried"
     return None
 

@@ -24,6 +24,25 @@ _RESPONSE_LIMIT = 262144
 _OFFLINE_COOLDOWN = 5.0
 
 
+def _prompt_context(context):
+    """Keep visual measurements on the server; send only coarse delivery cues."""
+    if "observations" not in context:
+        return context
+    observations = context["observations"]
+    cues = {}
+    if isinstance(observations, dict):
+        quality = observations.get("camera_quality")
+        if quality in ("good", "low", "unavailable"):
+            cues["camera_quality"] = quality
+        affect = observations.get("affect")
+        if quality == "good" and isinstance(affect, dict):
+            delivery = {key: value for key, value in (("tone", "gentle"), ("pace", "unhurried"))
+                        if affect.get(key) == value}
+            if delivery:
+                cues["affect"] = delivery
+    return {**context, "observations": cues}
+
+
 class ProviderUnavailable(ConnectionError):
     """The same endpoint was recently unreachable. No request was sent."""
 
@@ -203,6 +222,7 @@ class ChatProvider:
         # 0.5：保留人格感和措辞变化，又不至于跑题；审核仍用 temperature=0。
         # extended 需要 300–600 字，600 token 会被截断成不合规的半段；单次
         # 请求也需要比 brief 更长的超时，否则 12 秒预算外的生成必被砍断。
+        context = _prompt_context(context)
         if context.get("reply_mode") == "extended":
             return self._chat(self.model, self.generate_prompt, context, 2000,
                               response_format=self.reply_format,
@@ -222,6 +242,6 @@ class ChatProvider:
         timeout = (self.extended_timeout
                    if context.get("reply_mode") == "extended" else None)
         decision = self._chat(self.reviewer_model, self.review_prompt,
-                              {"context": context, "candidate": candidate}, 40,
+                              {"context": _prompt_context(context), "candidate": candidate}, 40,
                               response_format=self.review_format, timeout=timeout)
         return set(decision) == {"allow"} and decision["allow"] is True

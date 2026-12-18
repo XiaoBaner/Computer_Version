@@ -30,12 +30,21 @@ def test_provider_uses_distinct_requests_and_review_model():
 
     p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
                      reviewer_model="reviewer", transport=fake)
-    ctx = {"text": "想练开场", "history": [], "memories": []}
+    observations = {
+        "camera_quality": "good", "face_events": {"head_turn": 1}, "model_version": "fixture",
+        "expression_labels": [{"label_id": "sadness", "score": 0.82}],
+        "affect": {"tone": "gentle", "pace": "unhurried", "valence": -0.5, "arousal": 0.4},
+    }
+    ctx = {"text": "想练开场", "history": [], "memories": [], "observations": observations}
     assert p.generate(ctx) == reply
     assert p.review(ctx, reply)
     assert [r["model"] for r in requests] == ["generator", "reviewer"]
     assert all("response_format" not in r for r in requests)
-    assert json.loads(requests[1]["messages"][1]["content"])["candidate"] == reply
+    safe_context = {**ctx, "observations": {"camera_quality": "good",
+                                           "affect": {"tone": "gentle", "pace": "unhurried"}}}
+    assert json.loads(requests[0]["messages"][1]["content"]) == safe_context
+    assert json.loads(requests[1]["messages"][1]["content"]) == {"context": safe_context, "candidate": reply}
+    assert ctx["observations"]["expression_labels"] == [{"label_id": "sadness", "score": 0.82}]
 
 
 @pytest.fixture

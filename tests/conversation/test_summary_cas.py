@@ -127,8 +127,8 @@ def test_empty_summary_retirement_blocks_waiting_and_queued_jobs_after_restart(t
         assert reopened.save_summary(
             "user", "new-session", fields, expected_snapshot=fresh, refresh_fence=fresh_fence, turn_seq=1,
         )
-        # A deliberate unguarded internal write retains the original API.
-        assert reopened.save_summary("user", "session", fields)
+        # Ending the logical session also blocks direct writes to that ID.
+        assert reopened.save_summary("user", "session", fields) is None
         snapshot, fence = reopened.begin_summary_refresh("user", "session")
         assert reopened.save_summary(
             "user", "session", fields, expected_snapshot=snapshot, refresh_fence=fence, turn_seq=20,

@@ -16,7 +16,7 @@ const runtime = join(here, "..", "runtime");
 
 /** 去掉 ESM 的 export 关键字与相对 import，其余原样保留。 */
 function toClassic(file) {
-  return readFileSync(join(runtime, file), "utf8")
+  return readFileSync(join(runtime, file), "utf8").replace(/\r\n?/g, "\n")
     .replace(/^import\s[^;]*;\s*$/gm, "")
     .replace(/^export\s+(?=(async\s+)?function|const|let|class)/gm, "")
     .replace(/^export\s*\{[^}]*\};?\s*$/gm, "")
@@ -58,7 +58,7 @@ if (checkOnly) {
   // 生成物必须与源文件一致：worker.classic.js 是 emotion.js 等的拼装结果，
   // 源头改了却忘记重跑本脚本，Worker 里就会跑旧逻辑（曾真实发生过）。
   const current = existsSync(target) ? readFileSync(target, "utf8") : "";
-  if (current !== out) {
+  if (current.replace(/\r\n?/g, "\n") !== out) {
     const currentLines = current ? current.split("\n").length : 0;
     console.error(
       `✗ ${target} 已过期：源文件拼装后应为 ${out.split("\n").length} 行，实际 ${currentLines} 行。\n` +

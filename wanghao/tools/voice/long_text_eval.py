@@ -37,7 +37,7 @@ import time
 import unicodedata
 import wave
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import numpy as np
 
@@ -478,10 +478,14 @@ def _asr_available() -> list[str]:
 
 def _model_label(model: str) -> str:
     """报告里只写模型名/目录名，不把个人绝对路径带进可共享的报告。"""
-    path = Path(model) if model else None
-    if path is not None and (path.is_absolute() or path.exists()):
-        return path.name
-    return model
+    if not model:
+        return model
+    # Reports can contain paths from a different OS than the evaluator host.
+    for path in (PureWindowsPath(model), PurePosixPath(model)):
+        if path.is_absolute():
+            return path.name or "本地模型"
+    local = Path(model)
+    return local.name if local.exists() else model
 
 
 def load_asr(name: str, model: str, language: str = "zh"):

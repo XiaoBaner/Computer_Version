@@ -118,9 +118,40 @@ def test_resolve_asr_uses_the_first_installed_backend(monkeypatch):
     assert status["backend"] == "faster-whisper"
 
 
-def test_model_label_hides_absolute_path():
-    assert m._model_label("/Users/someone/models/faster-whisper-large-v3") == "faster-whisper-large-v3"
+@pytest.mark.parametrize("model", [
+    "/Users/someone/models/faster-whisper-large-v3",
+    "/Users/someone/models/faster-whisper-large-v3/",
+    r"C:\Users\someone\models\faster-whisper-large-v3",
+    "C:/Users/someone/models/faster-whisper-large-v3/",
+    r"\\server\share\models\faster-whisper-large-v3" + "\\",
+])
+def test_model_label_hides_absolute_path(model):
+    assert m._model_label(model) == "faster-whisper-large-v3"
+
+
+@pytest.mark.parametrize("model", ["/", "C:/", r"\\private-server\share"])
+def test_model_label_hides_root_without_a_name(model):
+    assert m._model_label(model) == "本地模型"
+
+
+def test_model_label_keeps_ids_and_uses_existing_relative_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    model = tmp_path / "models" / "local-checkpoint"
+    model.mkdir(parents=True)
+
+    assert m._model_label("") == ""
     assert m._model_label("large-v3") == "large-v3"
+    assert m._model_label("openai/whisper-large-v3") == "openai/whisper-large-v3"
+    assert m._model_label("models/not-found") == "models/not-found"
+    assert m._model_label("models/local-checkpoint") == "local-checkpoint"
+
+
+def test_resolve_asr_status_hides_model_directory(monkeypatch):
+    monkeypatch.setattr(m, "load_asr", lambda *_: (lambda _: ""))
+
+    _, status = m.resolve_asr("faster-whisper", "/Users/someone/models/local-checkpoint")
+
+    assert status == {"asr": "ok", "backend": "faster-whisper", "model": "local-checkpoint"}
 
 
 def test_resolve_asr_reports_missing_backend(monkeypatch):

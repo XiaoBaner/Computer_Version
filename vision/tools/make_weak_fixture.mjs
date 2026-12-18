@@ -50,9 +50,9 @@ function emit(seconds, values, segment) {
 }
 
 emit(6, BASE, "rest");
-emit(4, { ...BASE, mouthSmileLeft: 0.3, mouthSmileRight: 0.3 }, "weak_smile");
+emit(4, { ...BASE, mouthSmileLeft: 0.3, mouthSmileRight: 0.3 }, "smile");
 emit(2, BASE, "rest");
-emit(4, { ...BASE, browInnerUp: 0.35, browOuterUpLeft: 0.1, browOuterUpRight: 0.1 }, "weak_brow");
+emit(4, { ...BASE, browInnerUp: 0.35, browOuterUpLeft: 0.1, browOuterUpRight: 0.1 }, "brow");
 emit(2, BASE, "rest");
 emit(3, { ...BASE, mouthSmileLeft: 0.85, mouthSmileRight: 0.85 }, "strong_smile");
 emit(2, BASE, "rest");

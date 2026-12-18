@@ -100,3 +100,24 @@ test("startVision 默认配置暴露这些参数，调用方可显式启用对�
   assert.equal(DEFAULT_OPTIONS.emotionUseBaseline, false);
   assert.equal(DEFAULT_OPTIONS.emotionNeutralSlope, 1.7);
 });
+
+test("quality=low 的长中断也清稳定候选，恢复后从第一帧重新累计", () => {
+  const tracker = createEmotionTracker(compareConfig);
+  tracker.update(smile, 0, "good");
+  assert.deepEqual(tracker.update(frown, 250, "good").labels, []);
+  tracker.update(frown, 500, "low");
+  tracker.update(frown, 1500, "low");
+  assert.deepEqual(tracker.update(frown, 2000, "good").labels, [], "low 后第一帧不应切标签");
+  assert.equal(tracker.update(frown, 2250, "good").labels[0]?.label_id, "sadness");
+});
+
+test("注入 classifier 时非默认校准也要加 +calib 后缀", () => {
+  const classifier = {
+    modelVersion: "onnx-v1",
+    labelVersion: "onnx",
+    predict: () => [{ label_id: "neutral", score: 1 }],
+  };
+  const tracker = createEmotionTracker({ ...compareConfig, classifier });
+  const state = tracker.update(smile, 0, "good");
+  assert.equal(state.model_version, "onnx-v1+calib");
+});

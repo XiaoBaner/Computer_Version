@@ -157,7 +157,14 @@ export function createEmotionTracker({
   const defaultModelVersion = customCalibration
     ? `${EMOTION_MODEL_VERSION}+calib`
     : EMOTION_MODEL_VERSION;
-  const active = classifier ?? {
+  // 注入 classifier 时也要标明“非默认校准”，否则新旧 model_result 无法区分
+  const active = classifier
+    ? (customCalibration
+      ? Object.assign({}, classifier, {
+        modelVersion: `${classifier.modelVersion ?? "classifier"}+calib`,
+      })
+      : classifier)
+    : {
     modelVersion: defaultModelVersion,
     labelVersion: "blendshape-au",
     labelIds: EMOTION_LABEL_IDS,
@@ -269,6 +276,11 @@ export function createEmotionTracker({
       stableTop = null;
       stableCount = 0;
       return null;
+    }
+    if (quality === "low") {
+      // 低质可能持续很久；不能把 low 之前的稳定候选带到恢复后的第一帧
+      stableTop = null;
+      stableCount = 0;
     }
 
     const map = blendshapeMap(faceBlendshapes);

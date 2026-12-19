@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cropBounds } from "../../web/avatar-preview/photo-editor.mjs";
+import { validateFace } from "../../web/avatar-preview/photo-fit.mjs";
+import { expressionTargets, mouthTargets } from "../../web/avatar-preview/portrait-rig.mjs";
 import { faces } from "../../web/avatar-preview/sculpt.mjs";
 import { loadResource, makeEditor, restore, recipe, starter } from "../../web/avatar-preview/human.mjs";
 import { existsSync } from "node:fs";
@@ -23,17 +24,44 @@ test("mouth stays within range and closes on interruption", () => {
   assert.equal(mouthGap({ mouthLevel: 2 }), 1);
 });
 
-test("portrait crop covers the output even after extreme dragging", () => {
-  for (const [w, h] of [[440, 1200], [1200, 440], [1024, 1024], [768, 960]]) {
-    for (const z of [1, 1.15, 3.5]) {
-      for (const d of [-10000, 0, 10000]) {
-        const b = cropBounds(w, h, z, d, -d);
-        assert.ok(b.x <= .001 && b.y <= .001);
-        assert.ok(b.x + b.w >= 767.99 && b.y + b.h >= 959.99);
-        assert.ok(Math.abs(b.w / b.h - w / h) < .00001);
-      }
-    }
+test("only a single clear frontal face can enter the animation rig", () => {
+  const points=Array.from({length:478},()=>({x:.5,y:.5,z:0}));
+  for (const [id,x,y] of [[234,.25,.5],[454,.75,.5],[10,.5,.2],[152,.5,.84],
+    [159,.35,.43],[145,.35,.47],[386,.65,.43],[374,.65,.47],[61,.41,.65],[291,.59,.65]]) {
+    points[id]={x,y,z:0};
   }
+  for (const input of [[],[points,points],[[]],[Array(478).fill({x:0,y:0})]])
+    assert.throws(()=>validateFace(input,800,900));
+  assert.equal(validateFace([points],800,800).length,468);
+  assert.throws(()=>validateFace([points],120,120));
+  points[145].y=points[159].y;
+  assert.throws(()=>validateFace([points],800,800));
+});
+
+test("live expressions use the conversation pose and interruption releases rounded lips", () => {
+  assert.equal(expressionTargets({eyelid:"closed"}).blink,1);
+  assert.equal(expressionTargets({eyelid:"half"}).blink,.52);
+  assert.equal(expressionTargets({gazeX:1.4}).gazeX,1);
+  assert.ok(expressionTargets({expression:"concern"}).knit>0);
+  assert.ok(expressionTargets({expression:"relief"}).smile>expressionTargets({}).smile);
+  assert.equal(expressionTargets({mouth:"round",state:"interrupted"}).round,0);
+  assert.equal(expressionTargets({mouth:"round"}).round,1);
+});
+
+test("photo speech follows timbre and jaw, and stops even with stale meter data", () => {
+  const low = mouthTargets({mouthTone:.1, jawLevel:.7}, .4);
+  const high = mouthTargets({mouthTone:.65, jawLevel:.2}, .4);
+  assert.ok(low.width < high.width && low.jaw > high.jaw);
+  for (const state of ["interrupted","closing"])
+    assert.deepEqual(mouthTargets({state,jawLevel:1},1), {gap:0,width:1,jaw:0});
+  assert.equal(expressionTargets({expression:"concern",eyeExpression:"neutral"}).knit,0);
+});
+
+test("photo selection has no editor, server upload or persistence path", () => {
+  const code=readFileSync(new URL("../../web/avatar-preview/photo-editor.mjs",import.meta.url),"utf8");
+  assert.doesNotMatch(code,/localStorage|fetch\(|openEditor|sculpt-dialog|\/api\/avatars/);
+  const html=readFileSync(new URL("../../web/avatar-preview/index.html",import.meta.url),"utf8");
+  assert.doesNotMatch(html,/portrait-male|keep-fit|apply-photo|lip-guide/);
 });
 
 test("all character art is local and has separate animated eyes and mouth", () => {

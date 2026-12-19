@@ -392,13 +392,14 @@ function drawPlaceholder(pose) {
 }
 
 function drawAvatar(pose) {
-  if (portraits?.active() && (canvas.dataset.look === "custom" || (!anchors.checked && !reference.checked))) {
+  if (portraits?.active() && (canvas.dataset.look === "custom" || canvas.dataset.look === "photo" || (!anchors.checked && !reference.checked))) {
     lastDrawing = lastFaceDrawing = undefined;
     stage.dataset.mouth = pose.mouth;
     stage.dataset.mouthOpening = String(pose.mouthLevel ?? 0);
     stage.dataset.eyeExpression = pose.eyeExpression ?? pose.expression;
     stage.dataset.eyelid = pose.eyelid;
-    portraits.draw(context, pose);
+    const natural = document.querySelector("#listen-move")?.checked !== false;
+    portraits.draw(context, { ...pose, motionLevel, natural });
     return;
   }
   portraits?.invalidate();
@@ -988,6 +989,7 @@ async function initialize() {
       }
       portraitControl();
       natural.addEventListener("change",portraitControl);
+      natural.addEventListener("change",render);
       motionPreset.addEventListener("change",portraitControl);
       document.querySelector("#conversation-input").addEventListener("input",event=>{
         const t=performance.now();

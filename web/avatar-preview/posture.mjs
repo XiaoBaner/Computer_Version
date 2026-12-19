@@ -85,7 +85,9 @@ export function bindPosture(source, stage, redraw = () => {}) {
   let rest=0,nextRest=0,tilt=0,energy=0,accent=0,spokenAt=-5000;
   let greeting=-5000, pauseDue=Infinity, speechStart=0, pauseLength=0;
   let farewellAt=-Infinity, eyes=null;
-  const enabled=()=>!lost && !document.hidden && full() && pref.checked;
+  // Only the original portrait uses this layer's fixed eye and jaw anchors.
+  const enabled=()=>!lost && !document.hidden && full() && pref.checked &&
+    (!source.dataset?.look || source.dataset.look==="psyche");
   function updateEyes(next){
     if(eyes?.eyelid===next?.eyelid && eyes?.gazeY===next?.gazeY)return;
     eyes=next;
@@ -244,6 +246,7 @@ export function bindPosture(source, stage, redraw = () => {}) {
   document.addEventListener("visibilitychange",()=>document.hidden?stop():wake());
   pref.addEventListener("change",wake);
   new MutationObserver(wake).observe(document.body,{attributes:true,attributeFilter:["data-motion","data-system-motion"]});
+  new MutationObserver(wake).observe(source,{attributes:true,attributeFilter:["data-look"]});
   resize();
   return {refresh(){dirty=true;wake()},nod,heard,greet,farewell,eyes:()=>eyes,stop};
 }

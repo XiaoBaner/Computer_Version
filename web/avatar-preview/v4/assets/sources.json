@@ -1,0 +1,356 @@
+{
+  "generated": "2026-12-20 23:10:48",
+  "items": [
+    {
+      "id": "bg.lake",
+      "file": "assets/bg/lake.61807698.jpg",
+      "w": 2560,
+      "h": 1707,
+      "bytes": 899109,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.lake",
+      "file": "assets/thumbs/lake.a9cfa898.webp",
+      "w": 320,
+      "h": 213,
+      "bytes": 11418,
+      "format": "WebP",
+      "source": "thumbnail of bg.lake"
+    },
+    {
+      "id": "bg.room",
+      "file": "assets/bg/room.f5eaa7c9.jpg",
+      "w": 2560,
+      "h": 1920,
+      "bytes": 826425,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.room",
+      "file": "assets/thumbs/room.8d15a65b.webp",
+      "w": 320,
+      "h": 240,
+      "bytes": 12148,
+      "format": "WebP",
+      "source": "thumbnail of bg.room"
+    },
+    {
+      "id": "bg.rainy",
+      "file": "assets/bg/rainy.43b41eec.jpg",
+      "w": 2560,
+      "h": 3840,
+      "bytes": 1869627,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.rainy",
+      "file": "assets/thumbs/rainy.47c33131.webp",
+      "w": 320,
+      "h": 480,
+      "bytes": 32908,
+      "format": "WebP",
+      "source": "thumbnail of bg.rainy"
+    },
+    {
+      "id": "bg.urban",
+      "file": "assets/bg/urban.eaf7bf01.jpg",
+      "w": 2560,
+      "h": 3202,
+      "bytes": 1292466,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.urban",
+      "file": "assets/thumbs/urban.978f72e5.webp",
+      "w": 320,
+      "h": 400,
+      "bytes": 15882,
+      "format": "WebP",
+      "source": "thumbnail of bg.urban"
+    },
+    {
+      "id": "bg.dian",
+      "file": "assets/bg/dian.ac1c467d.jpg",
+      "w": 2560,
+      "h": 1920,
+      "bytes": 798708,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.dian",
+      "file": "assets/thumbs/dian.573f5813.webp",
+      "w": 320,
+      "h": 240,
+      "bytes": 5964,
+      "format": "WebP",
+      "source": "thumbnail of bg.dian"
+    },
+    {
+      "id": "bg.forest",
+      "file": "assets/bg/forest.9e086b89.jpg",
+      "w": 2560,
+      "h": 1705,
+      "bytes": 1447552,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.forest",
+      "file": "assets/thumbs/forest.6c4440e1.webp",
+      "w": 320,
+      "h": 213,
+      "bytes": 15334,
+      "format": "WebP",
+      "source": "thumbnail of bg.forest"
+    },
+    {
+      "id": "bg.hills",
+      "file": "assets/bg/hills.887f53b5.jpg",
+      "w": 2560,
+      "h": 1525,
+      "bytes": 702192,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.hills",
+      "file": "assets/thumbs/hills.a8a8f170.webp",
+      "w": 320,
+      "h": 191,
+      "bytes": 7104,
+      "format": "WebP",
+      "source": "thumbnail of bg.hills"
+    },
+    {
+      "id": "bg.fog",
+      "file": "assets/bg/fog.2b11e47a.jpg",
+      "w": 2560,
+      "h": 1707,
+      "bytes": 878258,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.fog",
+      "file": "assets/thumbs/fog.cccaff06.webp",
+      "w": 320,
+      "h": 213,
+      "bytes": 8582,
+      "format": "WebP",
+      "source": "thumbnail of bg.fog"
+    },
+    {
+      "id": "bg.dawn",
+      "file": "assets/bg/dawn.ac0c3eca.jpg",
+      "w": 2560,
+      "h": 1707,
+      "bytes": 975568,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.dawn",
+      "file": "assets/thumbs/dawn.2e7d8a3d.webp",
+      "w": 320,
+      "h": 213,
+      "bytes": 8134,
+      "format": "WebP",
+      "source": "thumbnail of bg.dawn"
+    },
+    {
+      "id": "bg.sunset",
+      "file": "assets/bg/sunset.eb8c2d45.jpg",
+      "w": 2560,
+      "h": 1707,
+      "bytes": 151441,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.sunset",
+      "file": "assets/thumbs/sunset.52ba5670.webp",
+      "w": 320,
+      "h": 213,
+      "bytes": 2082,
+      "format": "WebP",
+      "source": "thumbnail of bg.sunset"
+    },
+    {
+      "id": "bg.night",
+      "file": "assets/bg/night.2939a7fb.jpg",
+      "w": 2560,
+      "h": 1704,
+      "bytes": 478854,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.night",
+      "file": "assets/thumbs/night.15b21c7f.webp",
+      "w": 320,
+      "h": 213,
+      "bytes": 2220,
+      "format": "WebP",
+      "source": "thumbnail of bg.night"
+    },
+    {
+      "id": "bg.city",
+      "file": "assets/bg/city.d7bf5bf3.jpg",
+      "w": 2560,
+      "h": 1574,
+      "bytes": 1324269,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.city",
+      "file": "assets/thumbs/city.abfd242b.webp",
+      "w": 320,
+      "h": 197,
+      "bytes": 13808,
+      "format": "WebP",
+      "source": "thumbnail of bg.city"
+    },
+    {
+      "id": "bg.rain",
+      "file": "assets/bg/rain.68107148.jpg",
+      "w": 2560,
+      "h": 1707,
+      "bytes": 509039,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.rain",
+      "file": "assets/thumbs/rain.4059b100.webp",
+      "w": 320,
+      "h": 213,
+      "bytes": 7066,
+      "format": "WebP",
+      "source": "thumbnail of bg.rain"
+    },
+    {
+      "id": "bg.snow",
+      "file": "assets/bg/snow.cd7d9d08.jpg",
+      "w": 2250,
+      "h": 3000,
+      "bytes": 2124461,
+      "format": "JPEG",
+      "source": "cached from previous build; see assets/sources.json"
+    },
+    {
+      "id": "thumb.snow",
+      "file": "assets/thumbs/snow.d245eb86.webp",
+      "w": 320,
+      "h": 427,
+      "bytes": 25296,
+      "format": "WebP",
+      "source": "thumbnail of bg.snow"
+    },
+    {
+      "id": "avatar.psyche",
+      "file": "assets/avatar/psyche.6294f0c2.webp",
+      "w": 1086,
+      "h": 1448,
+      "bytes": 297170,
+      "format": "WebP alpha",
+      "source": "project asset assets\\avatar\\psyche-v1\\references\\neutral.png"
+    },
+    {
+      "id": "avatar.lin",
+      "file": "assets/avatar/lin.6a9e2a37.webp",
+      "w": 1086,
+      "h": 1448,
+      "bytes": 210386,
+      "format": "WebP alpha",
+      "source": "project asset web\\avatar-preview\\characters\\lin.png"
+    },
+    {
+      "id": "avatar.tang",
+      "file": "assets/avatar/tang.a204cdb5.webp",
+      "w": 1086,
+      "h": 1448,
+      "bytes": 302606,
+      "format": "WebP alpha",
+      "source": "project asset web\\avatar-preview\\characters\\tang.png"
+    },
+    {
+      "id": "avatar.he",
+      "file": "assets/avatar/he.fbcfa475.svg",
+      "w": 1120,
+      "h": 1120,
+      "bytes": 2847,
+      "format": "SVG (Avataaars, CC-BY / project asset)",
+      "source": "project asset web\\avatar-preview\\characters\\he.svg"
+    },
+    {
+      "id": "avatar.yu",
+      "file": "assets/avatar/yu.963a6f46.svg",
+      "w": 1120,
+      "h": 1120,
+      "bytes": 3977,
+      "format": "SVG (Avataaars, CC-BY / project asset)",
+      "source": "project asset web\\avatar-preview\\characters\\yu.svg"
+    },
+    {
+      "id": "avatar.qiu",
+      "file": "assets/avatar/qiu.803dd7da.svg",
+      "w": 1120,
+      "h": 1120,
+      "bytes": 3688,
+      "format": "SVG (Avataaars, CC-BY / project asset)",
+      "source": "project asset web\\avatar-preview\\characters\\qiu.svg"
+    },
+    {
+      "id": "object.cat",
+      "file": "assets/objects/cat.7765c8ca.webp",
+      "w": 1280,
+      "h": 640,
+      "bytes": 274922,
+      "format": "WebP alpha",
+      "source": "project asset cat"
+    },
+    {
+      "id": "object.kettle",
+      "file": "assets/objects/kettle.2539f01b.webp",
+      "w": 666,
+      "h": 304,
+      "bytes": 34778,
+      "format": "WebP alpha",
+      "source": "project asset kettle"
+    },
+    {
+      "id": "object.table",
+      "file": "assets/objects/table.ebfa44a0.webp",
+      "w": 634,
+      "h": 595,
+      "bytes": 54546,
+      "format": "WebP alpha",
+      "source": "project asset table"
+    },
+    {
+      "id": "object.lantern",
+      "file": "assets/objects/lantern.6e1011cd.webp",
+      "w": 624,
+      "h": 639,
+      "bytes": 47626,
+      "format": "WebP alpha",
+      "source": "project asset lantern"
+    },
+    {
+      "id": "object.taxi",
+      "file": "assets/objects/taxi.733af131.webp",
+      "w": 576,
+      "h": 456,
+      "bytes": 43166,
+      "format": "WebP alpha",
+      "source": "project asset taxi"
+    }
+  ]
+}

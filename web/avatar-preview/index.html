@@ -53,7 +53,7 @@
                 </svg>创建角色
               </button>
             </div>
-            <button type="button" id="remove-photo" hidden>移除本页照片</button>
+            <button type="button" id="remove-photo" hidden>移除本页数字人</button>
             <label id="framing">镜头距离 <span>远</span><input id="closeness" type="range" min="0" max="100" value="72" aria-label="拉近镜头"><span>近</span></label>
             <details class="more-looks">
               <summary>插画形象</summary>
@@ -147,26 +147,23 @@
 
   <dialog id="portrait-dialog" aria-labelledby="portrait-heading">
     <div class="look-header">
-      <h2 id="portrait-heading">用照片生成形象</h2>
-      <button type="button" id="crop-close" aria-label="关闭照片编辑器">×</button>
+      <h2 id="portrait-heading">用照片生成数字人</h2>
+      <button type="button" id="crop-close" aria-label="取消生成并关闭">×</button>
     </div>
-    <p class="hint">请选择本人或已获授权的单人正面照。照片仅在本页使用，刷新后清除。</p>
-    <button type="button" id="pick-image">选择照片</button>
+    <p class="hint">选择本人或已获授权的单人正面照。数字人生成后会自动出现在对话中。</p>
+    <div class="photo-tips">
+      <svg width="74" height="88" viewBox="0 0 74 88" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6">
+        <path d="M3 17V5h12m44 0h12v12M3 70v12h12m44 0h12V70"/>
+        <path d="M20 33c0-26 34-26 34 0 0 13-9 23-17 23S20 46 20 33ZM10 73c2-14 19-10 19-19m16 0c0 9 17 5 19 19"/>
+        <path d="M21 32q11-3 16-13 3 10 16 13M28 35h3m12 0h3m-13 9q4 3 8 0"/>
+      </svg>
+      <div><strong>自然平视，露出双肩</strong><br>双眼睁开，嘴唇轻合<br>光线均匀，背景简单</div>
+    </div>
+    <button type="button" id="pick-image">选择照片并生成</button>
     <input id="portrait-input" type="file" accept="image/jpeg,image/png,image/webp" hidden>
-    <div id="crop-area" hidden>
-      <div class="crop-window">
-        <canvas id="photo-crop" width="768" height="960" tabindex="0" aria-label="拖动照片或按方向键调整位置，虚线对准嘴唇"></canvas>
-        <span id="lip-guide" aria-hidden="true"></span>
-      </div>
-      <p class="hint">拖动照片调整构图，让虚线对准嘴唇。</p>
-      <label>缩放<input type="range" id="photo-scale" min="100" max="350" value="100"></label>
-      <label>嘴唇高度<input type="range" id="lip-y" min="28" max="82" value="59"></label>
-      <label>嘴唇宽度<input type="range" id="lip-width" min="6" max="36" value="18"></label>
-      <label><input type="checkbox" id="lip-enabled" checked> 跟随语音播报动嘴</label>
-    </div>
-    <p class="hint" id="photo-privacy">点击生成后，仅将裁剪图发送到当前项目服务。服务在内存中处理，不保存照片。</p>
+    <p id="photo-progress" role="status" hidden></p>
     <p role="alert" id="photo-error" hidden></p>
-    <button id="apply-photo" type="button" class="primary" disabled>生成并使用</button>
+    <p class="hint" id="photo-privacy">仅在本机处理，刷新后清除。支持 JPG、PNG、WebP，最大 8 MB。</p>
   </dialog>
 
   <main>

@@ -158,6 +158,8 @@ chmod +x devpack/setup.sh
 
 脚本会查找 Python 3.11+、创建 `.venv`、安装 `requirements-live.txt` 并运行 `devpack/check_env.py` 自检；不读取 DashScope 凭据 CSV，也不打印或保存任何令牌值（自检会读取已存在的 `devpack/lab-tts.env` 中的 `PSYCHE_TTS_*` 并在 `--probe-tts` 时使用令牌，只报告键名与是否已设置）。详见 [devpack/README.md](devpack/README.md)。
 
+首次使用「设置 → 照片生成」前，还需运行 `python tools/setup_photo_fit.py`（离线可用 `--cache 目录`）把本地 MediaPipe 人脸与人像模型安装到被忽略的 `web/avatar-preview/forge/models/`（约 19.5 MB）；来源、版本、SHA-256 与许可见 [docs/avatar-looks.md](docs/avatar-looks.md)「本地照片模型依赖」。
+
 ### 2. 配置实验室语音（可选，推荐）
 
 按 [实验室语音与本地部署最终指南](docs/lab-tts-final-guide.md) 复制 `devpack/lab-tts.env.example` 为被 `.gitignore` 忽略的 `devpack/lab-tts.env`，填写 relay 地址与令牌（或设置环境变量）：

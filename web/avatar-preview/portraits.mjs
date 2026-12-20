@@ -1,5 +1,5 @@
 import { faces, bindSculpt } from "./sculpt.mjs";
-import { bindPhotoEditor, paintPhoto, animateLips } from "./photo-editor.mjs";
+import { bindPhotoEditor, animateLips } from "./photo-editor.mjs";
 
 const presets = [
   ["lin", "男生", "./characters/lin.png"],
@@ -138,7 +138,7 @@ function paintReal(c, item, pose) {
 
 function paintItem(c, item, pose) {
   if (item.human) item.human.draw(pose, mouthGap(pose));
-  else if (item.lips) paintPhoto(c, item.image, item.lips, mouthGap(pose));
+  else if (item.rig) item.rig.draw(c, pose, mouthGap(pose));
   else if (item.landmarks) paintReal(c, item, pose);
   else paintCharacter(c, item.image, pose);
 }
@@ -161,13 +161,14 @@ export function bindPortraits({ canvas, render, appearance }) {
   let lastPose;
   let preference;
   let previewFrame;
+  let motionLevel = "full";
   try { preference = savedPreset(localStorage.getItem(storageKey)); } catch {}
 
   function setCamera() {
     const base = choices.get(selected).base;
     byId("framing").hidden = !base;
     if (base && base !== "custom") {
-      const { height, top } = framing(base, distance.valueAsNumber);
+      const { height, top } = choices.get(selected).rig?.framing(distance.valueAsNumber) ?? framing(base, distance.valueAsNumber);
       canvas.style.height = height + "%";
       canvas.style.top = top + "%";
       canvas.style.maxWidth = "none";
@@ -186,12 +187,13 @@ export function bindPortraits({ canvas, render, appearance }) {
     const item = choices.get(id);
     if (!item || item.button.disabled) return;
     cancelAnimationFrame(previewFrame);
+    choices.get(selected)?.rig?.pause();
     selected = id;
     setCamera();
     canvas.hidden = id === "custom";
     byId("human-stage").hidden = id !== "custom";
     if (id === "custom") item.human.zoom(distance.valueAsNumber);
-    preview.hidden = id === "psyche" || item.lips?.enabled === false;
+    preview.hidden = id === "psyche" || (id === "photo" && motionLevel === "off");
     lastPose = undefined;
     if (save) {
       preference = savedPreset(id);
@@ -204,7 +206,7 @@ export function bindPortraits({ canvas, render, appearance }) {
     canvas.dataset.look = id;
     canvas.setAttribute("aria-label", "数字人普绪喀，形象为" + item.name);
     appearance.textContent = id === "psyche" ? original : id === "photo"
-      ? "本页临时使用的照片肖像。" : item.name + (item.base ? " · 写实形象" : " · 动态插画形象");
+      ? "根据照片生成的动态形象，跟随对话调整口型、视线和表情。" : item.name + (item.base ? " · 写实形象" : " · 动态插画形象");
     render();
   }
 
@@ -264,16 +266,21 @@ export function bindPortraits({ canvas, render, appearance }) {
     const c = canvas.getContext("2d");
     const start = performance.now();
     const tick = (now) => {
-      const t = (now - start) / 1600;
+      const t = (now - start) / (item.rig ? 2950 : 1600);
       lastPose = undefined;
-      if (t >= 1 || byId("stage").dataset.state === "speaking") {
+      if (t >= 1 || (item.rig && motionLevel === "off") || ["speaking", "interrupted", "closing"].includes(byId("stage").dataset.state)) {
         render();
         return;
       }
-      c.clearRect(0, 0, canvas.width, canvas.height);
+      if (!item.rig) c.clearRect(0, 0, canvas.width, canvas.height);
       const level = Math.abs(Math.sin(t * Math.PI * 5)) * Math.sin(t * Math.PI);
       paintItem(c, item, {
-        mouthLevel: level, expression: "relief", eyelid: t > .24 && t < .32 ? "closed" : "open",
+        motionLevel,
+        mouthLevel: item.rig ? Math.min(1,level*(.95+.4*Math.sin(34*t))+.14*Math.abs(Math.sin(28*t))) : level,
+        expression: item.rig && t<.35 ? "attentive" : "relief",
+        mouth: item.rig && t>.23 && t<.36 ? "round" : "wide",
+        gazeX: item.rig && t>.4 && t<.56 ? .36 : 0,
+        eyelid: t > .24 && t < (item.rig ? .29 : .32) ? "closed" : "open",
       });
       previewFrame = requestAnimationFrame(tick);
     };
@@ -284,7 +291,7 @@ export function bindPortraits({ canvas, render, appearance }) {
   function forget() {
     const photo = choices.get("photo");
     if (!photo) return;
-    photo.image.close();
+    photo.rig.dispose();
     photo.c.clearRect(0, 0, 180, 180);
     photo.button.remove();
     choices.delete("photo");
@@ -296,11 +303,17 @@ export function bindPortraits({ canvas, render, appearance }) {
     forget();
     choose.focus();
   });
-  bindPhotoEditor(choose, (image, lips) => {
-    forget();
-    const item = tile("photo", "照片");
-    Object.assign(item, { image, lips });
-    item.c.drawImage(image, 0, 0, 768, 768, 0, 0, 180, 180);
+  bindPhotoEditor(choose, rig => {
+    // Verify a usable frame before discarding a previously selected portrait.
+    const thumb = document.createElement("canvas");
+    thumb.width = thumb.height = 180;
+    rig.thumbnail(thumb.getContext("2d"));
+    const item = choices.get("photo") || tile("photo", "我的形象");
+    item.rig?.dispose();
+    Object.assign(item, { rig, image:rig, base:"photo" });
+    item.c.clearRect(0, 0, 180, 180);
+    item.c.drawImage(thumb, 0, 0);
+    thumb.width = 1;
     remove.hidden = false;
     choose.querySelector("span").textContent = "更换照片";
     select("photo");
@@ -323,11 +336,14 @@ export function bindPortraits({ canvas, render, appearance }) {
     active: () => selected !== "psyche",
     draw(c, pose) {
       const item = choices.get(selected);
+      motionLevel = pose.motionLevel ?? "full";
+      if (item.rig) preview.hidden = motionLevel === "off";
       const key = [selected, pose.expression, pose.eyelid, pose.mouth, mouthGap(pose),
-        pose.gazeX, pose.gazeY].join("/");
+        pose.gazeX, pose.gazeY, pose.eyeExpression, pose.state, pose.motionLevel,
+        pose.natural, pose.mouthTone, pose.jawLevel].join("/");
       if (lastPose === key) return;
       lastPose = key;
-      c.clearRect(0, 0, canvas.width, canvas.height);
+      if (!item.rig) c.clearRect(0, 0, canvas.width, canvas.height);
       paintItem(c, item, pose);
     },
     invalidate() { lastPose = undefined; },

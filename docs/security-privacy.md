@@ -7,6 +7,7 @@
 | 数据 | 位置 / 流向 | 边界说明 |
 | --- | --- | --- |
 | 摄像头原始画面 | 仅浏览器内 `vision/runtime/`（MediaPipe） | 视频帧不通过 HTTP/WebSocket 上传；浏览器仍会加载 MediaPipe 模型/wasm（默认 CDN，可本地化） |
+| 本地照片（照片生成数字人） | 仅浏览器内存 / 画布（本地 MediaPipe 模型） | 不通过 HTTP/WebSocket 上传，不写入 Cookie / localStorage / 服务端，刷新、移除或关闭页面即清除；模型文件由 `python tools/setup_photo_fit.py` 安装到被忽略的 `web/avatar-preview/forge/models/` |
 | 关键点 / 52 维 blendshape | 浏览器内存 | 默认不外发原始 52 维；WS 只发送派生事件/过程量（`vision.event` / `affect_state`） |
 | 视觉录制 JSONL | 仅当用户主动导出到本机（浏览器下载） | 本地录制文件**包含** 52 维特征（无视频）；`vision-recording-*.jsonl` 与 `recordings/` 已被 `.gitignore` 忽略，但任意文件名不会自动忽略，必须保存在仓库外或忽略目录，不得提交或上传 |
 | 麦克风音频 PCM | 浏览器 → 本机 Flask `/ws/session` 或本地 ASR | 默认由本机服务处理；若启用外部 ASR 由部署者自行确认外部边界 |

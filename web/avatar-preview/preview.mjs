@@ -128,7 +128,7 @@ function syncSystemMotion() {
   reflex?.reset();
   clearTimeout(reflexTimer);
   scheduleBlink();
-  if (manifest && reflex) render();
+  if (manifest && cases) render();
 }
 function setMotion(value) {
   const selected = Object.hasOwn(MOTION_NAMES, value) ? value : "system";
@@ -392,13 +392,14 @@ function drawPlaceholder(pose) {
 }
 
 function drawAvatar(pose) {
-  if (portraits?.active() && (canvas.dataset.look === "custom" || (!anchors.checked && !reference.checked))) {
+  if (portraits?.active() && (canvas.dataset.look === "custom" || canvas.dataset.look === "photo" || (!anchors.checked && !reference.checked))) {
     lastDrawing = lastFaceDrawing = undefined;
     stage.dataset.mouth = pose.mouth;
     stage.dataset.mouthOpening = String(pose.mouthLevel ?? 0);
     stage.dataset.eyeExpression = pose.eyeExpression ?? pose.expression;
     stage.dataset.eyelid = pose.eyelid;
-    portraits.draw(context, pose);
+    const natural = document.querySelector("#listen-move")?.checked !== false;
+    portraits.draw(context, { ...pose, motionLevel, natural });
     return;
   }
   portraits?.invalidate();
@@ -954,6 +955,8 @@ async function initialize() {
     stepFrame();
   });
   portraits = bindPortraits({ canvas, render, appearance: characterAppearance });
+  // 自然姿态/动效偏好对照片数字人同样生效；静态联调页没有 live 层的监听。
+  document.querySelector("#listen-move")?.addEventListener("change", render);
   render();
   await loadAssets();
   if (liveMode) {

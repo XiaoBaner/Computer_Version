@@ -21,6 +21,9 @@ data.state="listening";layer.heard(false);run(480);layer.heard(false);run(490);l
 data.state="speaking";data.mouthOpening=.78;run(310);assert.ok(pose.expression[1]>.7);
 data.state="interrupted";run(230);assert.ok(pose.expression[1]<.01);
 data.state="ready";data.gaze="6,0";run(620);assert.ok(pose.expression[0]>.007);
+el.dataset={look:"photo"};
+run(34);assert.equal(visible,false);
+el.dataset.look="psyche";layer.refresh();run(34);assert.equal(visible,true);
 pref.checked=false;run(34);assert.equal(visible,false);console.log("greet, settle, listen, jaw, interrupt, turn, disable OK");
 
 assert.equal(layer.farewell(),false);

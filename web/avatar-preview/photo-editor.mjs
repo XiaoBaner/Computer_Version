@@ -30,7 +30,7 @@ export function bindPhotoEditor(trigger, apply) {
     message.hidden = true;
     pick.textContent = "选择照片并生成";
   }
-  trigger.addEventListener("click", () => { reset(); dialog.showModal(); });
+  trigger.addEventListener("click", () => { reset(); dialog.showModal(); pick.focus(); });
   el("crop-close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel",reset);
   dialog.addEventListener("close",()=>{ if (!dialog.open) reset(); });

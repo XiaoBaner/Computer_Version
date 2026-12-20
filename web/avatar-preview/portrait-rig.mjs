@@ -21,6 +21,19 @@ export function mouthTargets(pose, amount) {
   return {gap:clamp(gap/.79), width, jaw:clamp(jaw/10.6)};
 }
 
+// 136112 = 94 * 1448: with `top = 6 - 68/1448*height` the photo bottom sits at
+// 6% + ((above+below)*size/1448)*height, so covering the stage bottom needs
+// height >= 136112 / span (2% margin for stage border/rounding). Close-up crops
+// get a larger floor; scaling the floor with the slider keeps 镜头距离
+// continuous instead of pinning it to a constant.
+export function framingFor(geometry, value) {
+  const span=(geometry.above+geometry.below)*geometry.size;
+  const floor=136112*1.02/span;
+  const t=Math.min(100,Math.max(0,Number(value)||0))/100;
+  const height=Math.max(94+t*93,floor*(1+t*.35));
+  return {height,top:Math.max(100-height,6-68/1448*height)};
+}
+
 export function expressionTargets(pose) {
   const attentive=pose.expression==="attentive", thinking=pose.expression==="thoughtful";
   const concern=pose.expression==="concern", clarify=pose.expression==="clarify";
@@ -276,11 +289,11 @@ export function createPortrait(source,points,F) {
     frame=undefined;
     context=null;
   }
-  function tick(now) {
+  function tick(now,force=false) {
     if (!context) return;
     frame=requestAnimationFrame(tick);
-    if (document.hidden || now-last<32) return;
-    const dt=Math.min(100,now-last);
+    if (document.hidden || (!force && now-last<32)) return;
+    const dt=force ? 16 : Math.min(100,now-last);
     last=now;
     const t=(now-start)/1000;
     const level=pose.motionLevel || "full";
@@ -335,11 +348,10 @@ export function createPortrait(source,points,F) {
         cancelAnimationFrame(frame);
         frame=undefined;
       }
-      if (frame===undefined) { last=0; tick(performance.now()); }
+      if (frame===undefined) tick(performance.now(),true);
     },
     framing(value) {
-      const height=Math.max(94+value*.93,147000/(68+(geometry.above+geometry.below)*geometry.size));
-      return {height,top:Math.max(100-height,6-68/1448*height)};
+      return framingFor(geometry,value);
     },
     pause,
     dispose() { pause(); gpu.dispose(); },

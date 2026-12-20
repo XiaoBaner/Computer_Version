@@ -50,6 +50,10 @@ function matte(canvas,mask) {
 
 export async function analyze(canvas, signal, report) {
   const root=new URL("./forge/models/",import.meta.url);
+  // 渲染器需要页面级 WebGL 2；先检查，避免模型加载后才在 createPortrait 报错。
+  const probe=document.createElement("canvas").getContext("webgl2");
+  if (!probe) throw Error("当前设备需要开启浏览器硬件加速才能显示动态数字人。");
+  probe.getExtension("WEBGL_lose_context")?.loseContext();
   let detector,segmenter,loading=true;
   try {
     const {FilesetResolver,FaceLandmarker,ImageSegmenter}=await import("./forge/models/vision_bundle.mjs");
@@ -77,7 +81,7 @@ export async function analyze(canvas, signal, report) {
     return createPortrait(canvas,p,FaceLandmarker);
   } catch (error) {
     signal.throwIfAborted();
-    if (loading) throw Error("本机的人像模型没有加载成功。请检查连接，或由部署者运行 python tools/setup_photo_fit.py 后刷新。");
+    if (loading) throw Error("本机的人像模型没有初始化成功。请刷新重试；如仍失败，请检查浏览器硬件加速、网络连接，或由部署者运行 python tools/setup_photo_fit.py 后刷新。");
     throw error;
   } finally {
     detector?.close();

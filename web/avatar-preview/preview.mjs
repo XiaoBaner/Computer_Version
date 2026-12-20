@@ -128,7 +128,7 @@ function syncSystemMotion() {
   reflex?.reset();
   clearTimeout(reflexTimer);
   scheduleBlink();
-  if (manifest && reflex) render();
+  if (manifest && cases) render();
 }
 function setMotion(value) {
   const selected = Object.hasOwn(MOTION_NAMES, value) ? value : "system";
@@ -955,6 +955,8 @@ async function initialize() {
     stepFrame();
   });
   portraits = bindPortraits({ canvas, render, appearance: characterAppearance });
+  // 自然姿态/动效偏好对照片数字人同样生效；静态联调页没有 live 层的监听。
+  document.querySelector("#listen-move")?.addEventListener("change", render);
   render();
   await loadAssets();
   if (liveMode) {
@@ -989,7 +991,6 @@ async function initialize() {
       }
       portraitControl();
       natural.addEventListener("change",portraitControl);
-      natural.addEventListener("change",render);
       motionPreset.addEventListener("change",portraitControl);
       document.querySelector("#conversation-input").addEventListener("input",event=>{
         const t=performance.now();

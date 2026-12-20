@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { validateFace } from "../../web/avatar-preview/photo-fit.mjs";
-import { expressionTargets, mouthTargets } from "../../web/avatar-preview/portrait-rig.mjs";
+import { expressionTargets, mouthTargets, framingFor } from "../../web/avatar-preview/portrait-rig.mjs";
 import { faces } from "../../web/avatar-preview/sculpt.mjs";
 import { loadResource, makeEditor, restore, recipe, starter } from "../../web/avatar-preview/human.mjs";
 import { existsSync } from "node:fs";
@@ -55,6 +55,30 @@ test("photo speech follows timbre and jaw, and stops even with stale meter data"
   for (const state of ["interrupted","closing"])
     assert.deepEqual(mouthTargets({state,jawLevel:1},1), {gap:0,width:1,jaw:0});
   assert.equal(expressionTargets({expression:"concern",eyeExpression:"neutral"}).knit,0);
+});
+
+test("lens distance stays responsive and covers the stage bottom for any accepted crop", () => {
+  const crops=[
+    {above:1.13,below:4.86,size:270}, // 3:4 half body (lin)
+    {above:.75,below:4.32,size:301},  // 3:4 half body
+    {above:1.13,below:1.13,size:270}, // 1:1 close-up selfie
+    {above:.75,below:1.03,size:301},  // 16:9 landscape headshot
+    {above:1.8,below:.52,size:170},   // tight headshot
+  ];
+  for (const crop of crops) {
+    const far=framingFor(crop,0), near=framingFor(crop,100), mid=framingFor(crop,50);
+    assert.ok(near.height>far.height+10, `slider inert for ${JSON.stringify(crop)}`);
+    assert.ok(mid.height>far.height && near.height>mid.height);
+    for (const value of [0,50,100]) {
+      const { height, top } = framingFor(crop,value);
+      const bottom=top+((68+(crop.above+crop.below)*crop.size)/1448)*height;
+      assert.ok(bottom>=99.99, `bottom ${bottom} of stage for ${JSON.stringify(crop)} at ${value}`);
+    }
+  }
+  const lin=framingFor({above:1.13,below:4.86,size:270},72);
+  assert.ok(Math.abs(lin.height-160.96)<.02 && Math.abs(lin.top+1.5589)<.02);
+  assert.equal(framingFor({above:1.13,below:4.86,size:270},0).height,94);
+  assert.ok(Math.abs(framingFor({above:1.13,below:4.86,size:270},100).height-187)<1e-9);
 });
 
 test("photo selection has no editor, server upload or persistence path", () => {

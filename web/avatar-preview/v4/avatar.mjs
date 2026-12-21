@@ -1,3 +1,4 @@
+import { closure } from "../natural-lids.mjs";
 // v4 custom digital human layer.
 // Brings the real PR65 portrait system (photo -> dynamic rig, 3D forge, built-in presets)
 // into the single Liquid Glass UI. It draws on the v4 #avatar canvas, follows the live
@@ -34,7 +35,7 @@ export function initAvatar() {
   let initializing = false;
   let lastCustom = 'custom';
   let wanted = null;
-  let blinkTimer = 0;
+  let blinkTimer = 0, blinkAt = -Infinity, blinkLength = 235;
   let lastPointer = 0;
 
   function draw(now = performance.now()) {
@@ -42,7 +43,8 @@ export function initAvatar() {
     const local = reflex.pose(now);
     const pose = composeAvatarPose(liveView || IDLE_VIEW, local);
     const reduced = stage.classList.contains('reduce-motion');
-    portraits.draw(ctx, { ...pose, motionLevel: reduced ? 'reduce' : 'full', natural: true });
+    const blinkAmount = closure(now-blinkAt,blinkLength);
+    portraits.draw(ctx, { ...pose, blinkAmount, motionLevel: reduced ? 'reduce' : 'full', natural: true });
   }
 
   function syncRoleFromLook(id) {
@@ -191,15 +193,24 @@ export function initAvatar() {
         import('../portrait-rig.mjs'),
         import('../forge/models/vision_bundle.mjs'),
       ]);
-      const rig = createPortrait(source, record.landmarks.points, vision.FaceLandmarker);
+      const points = record.landmarks.points.map(p=>p.slice());
+      if (!record.rigManifest?.prepared) {
+        const { preparePortrait } = await import('../portrait-prep.mjs');
+        preparePortrait(source,points);
+      }
+      const { finishPortrait, MATTE_REVISION } = await import('../portrait-matte.mjs');
+      const upgrade=(record.rigManifest?.matteRevision ?? 0)<MATTE_REVISION;
+      if(upgrade) finishPortrait(source,points);
+      const preparedImage = upgrade ? source.toDataURL('image/png') : record.transparentAsset;
+      const rig = createPortrait(source, points, vision.FaceLandmarker);
       rig.avatarMeta = {
         avatarId: record.avatarId,
-        landmarks: record.landmarks,
+        landmarks: {points,width:source.width,height:source.height},
         quality: record.quality,
         qualityIssues: [],
-        transparentAsset: record.transparentAsset,
+        transparentAsset: preparedImage,
         sourceImage: record.sourceImage || record.transparentAsset,
-        rigManifest: record.rigManifest || { type: 'pr65-webgl2', version: 1 },
+        rigManifest: {type:'pr65-webgl2',version:1,...record.rigManifest,prepared:true,matteRevision:MATTE_REVISION,canvas:{width:rig.dimensions[0],height:rig.dimensions[1]}},
       };
       restoring = true;
       try { portraits.restorePhoto(rig); } finally { restoring = false; }
@@ -363,9 +374,13 @@ export function initAvatar() {
   function scheduleBlink() {
     clearTimeout(blinkTimer);
     blinkTimer = setTimeout(() => {
-      if (!document.hidden) reflex.blink(performance.now());
+      if (!document.hidden) {
+        blinkAt = performance.now();
+        blinkLength = 204 + Math.random()*55;
+        reflex.blink(blinkAt,blinkLength);
+      }
       scheduleBlink();
-    }, 2600 + Math.random() * 3200);
+    }, 2800 + Math.random() * 3400);
   }
   stage.addEventListener('pointermove', (event) => {
     const now = performance.now();

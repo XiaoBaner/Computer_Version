@@ -1,16 +1,18 @@
 # 数字人形象与镜头设置
 
-从项目根目录安装 requirements-live.txt，使用现有的 start-psyche.py 启动。联调页右上角选择「设置」，或在联调页地址末尾加上 #looks。#create 直达 3D 创建页。点击「开发参数」可打开舞台右栏，收起后恢复全宽。小于 820 像素时面板在对话区下方。
+从项目根目录安装 requirements-live.txt，使用 start-psyche.py 启动。V4 用户页入口为 /user，演示页为 /demo。从角色菜单打开「自定义数字人」，可以选择预设、生成照片角色、捏脸或恢复已保存的形象。
 
 ## 操作
 
-- 默认使用原版普绪喀的女生形象和表情图层。三张写实形象均采用头肩近景，镜头初值 72。设置中的镜头距离从远到近连续可调。写实形象共享这项偏好。
-- 男生、小女孩预设使用正面二维肖像、眨眼和基于播报开合度的嘴部动画。原角色的开发锚点和参考图仍以原版素材为准。形象与音色、人格及会话分开设置。
+- V4 三个写实预设（普绪喀、林、小棠）和照片形象共用面部网格与会话状态。眨眼先合后开，眉眼、嘴角、视线和轻微点头随倾听、准备回复、播报和打断变化。点击「预览动作」可在没有语音服务时检查。
+- 三个预设各使用 468 个坐标点。preset-points.mjs 的数据由下文列明的本地 Face Landmarker 对仓库的 neutral.png、lin.png 和 tang.png 提取，依次取前 468 点，按原图宽、高、负宽缩放 x、y、z 并保留两位小数。没有用户照片或用户关键点。缺少本地 MediaPipe 运行时或 WebGL 2 时，预设回退到基础绘图动画。
 - 点击「创建角色」进入独立的 HumanForge 3D 编辑器。需支持 WebGL 2 的浏览器。可选男女、19 种发型以及无发、11 种发色、13 种肤色、9 种瞳色、12 种眉形、33 套服装和 6 双鞋，也可以调整脸型、眼鼻、耳朵、嘴唇、年龄和体型。服装优先展示匹配的版型，部分服装支持换色。少数头饰会隐藏头发。切换发型时会移除遮挡头发的头饰。
 - 拖动模型或用方向键左右旋转。服装和体型自动切到全身，点击「查看近景」可返回。双击回正，支持撤销最近 30 步操作。随机、重置和男女切换只修改草稿。保存后主画面显示 3D 角色并根据会话状态驱动眼睑、表情和嘴部。此浏览器的当前站点只保存一个角色的参数，下一次保存会覆盖上一个。退出编辑器不会自动保存未确认的修改。3D 资产在首次创建或恢复已保存角色时加载。
 - 首次部署需运行 `python tools/setup_photo_fit.py` 安装浏览器版 MediaPipe、Face Landmarker 和 Selfie Segmenter。脚本检查 SHA-256，依赖文件留在本地忽略目录。已有文件时可用 `--cache 目录`。手动捏脸独立可用。来源、版本、哈希与许可见下文「本地照片模型依赖」。
 - 设置 → 照片生成 → 选择照片并生成。使用本人或获授权的单人正面半身照，双眼睁开、嘴唇自然合拢、光线均匀。浏览器本地分割背景，生成带深度的面部网格，连接眼睑、眉毛、视线、嘴唇和下颌。角色自动进入会话，无需选性别或手动编辑。支持预览动作。真实口型开合由会话播放音量驱动，纯文字环境不自动模拟语音。
-- 图片、关键点和渲染材质仅限当前页面，刷新或移除清除，不写入浏览器持久存储。更换失败保留旧角色。该方案使用正面照片的外观和有限角度的头部运动，侧面、遮挡和复杂背景会影响效果。需要 WebGL 2。
+- V4 在本浏览器当前站点保存处理后的透明人像、缩略图和关键点，优先使用 IndexedDB。刷新可恢复。「移除本页数字人」只切回预设，要清除本机记录请在已保存列表点击「删除」。浏览器存储不可用时仅本页可用。旧档在恢复时从透明图重新清边，不覆盖原档。
+- 识别副本长边最多 1600 像素。显示纹理从原图独立采样，预处理前限制在 400 万像素、长边 3072 像素以内。头发和耳侧按局部前景、背景颜色估算边界，抑制蓝边。若肩部被画幅截断，尝试用邻近衣料延伸轮廓。高分辨率照片在面部采样足够时启用 1629 × 2172 画布，切回预设恢复 1086 × 1448。
+- 单图仅支持小角度头动。复杂发丝、与背景同色的衣服、花纹和近距离裁切仍可能出现残色或拉伸。旧档没有被缩掉的细节，需要用较清晰的原图重新生成。
 - 插画形象在折叠区。眨眼、口型和视线使用浏览器绘图。若本机阻止站点存储，预设和参数仅当次使用。
 
 ## 旧版二维裁剪接口（当前前端不再调用，仅保留接口与集成测试）
@@ -24,7 +26,7 @@
 - 照片生成使用 [MediaPipe Tasks Vision](https://www.npmjs.com/package/@mediapipe/tasks-vision) `0.10.22-rc.20250304`（npm 包 `mediapipe-tasks-vision-0.10.22-rc.20250304.tgz`，SHA-256 `22394f64b4ad92d1e97a586ea08002d73735a390b726af40beac9bb3b0cc6563`，许可证 Apache-2.0；tarball 仅在 `package.json` 标注 license，未附 LICENSE 文件）。`tools/setup_photo_fit.py` 从中只提取 `vision_bundle.mjs` 与 `wasm/vision_wasm{,_nosimd}_internal.{js,wasm}`。
 - Face Landmarker：`face_landmarker.task`（float16/1，[下载地址](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task)，SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`），许可证 Apache-2.0。[模型卡](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)（由 [Google AI Edge 文档](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) 链接）声明监控与身份识别不在允许用途内。
 - Selfie Segmenter：`selfie_segmenter.tflite`（float16/1，[下载地址](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite)，SHA-256 `191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b`），许可证 Apache-2.0。[模型卡](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square)（由 [Google AI Edge 文档](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter) 链接）同样限定非监控/非身份识别用途。
-- 以上 6 个文件约 19.5 MB，由 `python tools/setup_photo_fit.py` 下载并校验 SHA-256 后写入被 `.gitignore` 忽略的 `web/avatar-preview/forge/models/`，不进入仓库；照片只在浏览器内处理，不上传服务器。
+- 以上文件约 19.5 MB，由 `python tools/setup_photo_fit.py` 下载并校验 SHA-256 后写入被 `.gitignore` 忽略的 `web/avatar-preview/forge/models/`，不进入仓库；照片只在浏览器内处理，不上传服务器。
 
 ## 本地 3D 依赖
 

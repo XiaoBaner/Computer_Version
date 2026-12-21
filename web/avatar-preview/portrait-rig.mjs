@@ -14,7 +14,7 @@ const bell=(x,y,w,h)=>Math.exp(-((x/w)**2+(y/h)**2));
 const midpoint=(a,b)=>a.map((v,i)=>(v+b[i])/2);
 
 export function mouthTargets(pose, amount) {
-  if (pose.state==="interrupted" || pose.state==="closing" || !amount)
+  if (["interrupted","interrupting","cancelling","closing"].includes(pose.state) || !amount)
     return {gap:0, width:1, jaw:0};
   // Convert the default character's pixel-based jaw excursion to mesh units.
   const [gap,width,,,,jaw] = speechPose(amount,pose.mouthTone,pose.jawLevel ?? amount);
@@ -35,19 +35,24 @@ export function framingFor(geometry, value) {
 }
 
 export function expressionTargets(pose) {
-  const attentive=pose.expression==="attentive", thinking=pose.expression==="thoughtful";
-  const concern=pose.expression==="concern", clarify=pose.expression==="clarify";
-  const eyesNeutral=pose.eyeExpression==="neutral";
-  const interrupted=pose.state==="interrupted" || pose.expression==="interrupted";
-  return {
-    smile:interrupted?0:concern?-.36:thinking?-.13:pose.expression==="relief"?1:attentive?.45:.22,
-    lift:eyesNeutral ? 0 : attentive ? .55 : clarify ? .68 : thinking ? -.3 : concern ? .34 : 0,
-    knit:eyesNeutral ? 0 : concern ? 1 : thinking ? .42 : 0, asymmetric:!eyesNeutral && clarify ? 1 : 0,
-    round:pose.mouth==="round" && !interrupted?1:0,
-    blink:pose.eyelid==="closed"?1:pose.eyelid==="half"?.52:0,
-    gazeX:clamp(pose.gazeX||0,-1,1),gazeY:clamp(pose.gazeY||0,-1,1),
-    tilt:thinking?.038:concern?-.036:clarify?.029:0,
-  };
+  const state=pose.state, stopped=["interrupted","interrupting","cancelling","closing"].includes(state);
+  const thinking=["preparing","thinking","streaming","tts_preparing"].includes(state);
+  let key=pose.expression;
+  if(stopped) key="interrupted";
+  else if(thinking && (!key || key==="neutral" || key==="attentive")) key="thoughtful";
+  else if(!key || key==="neutral") key=state==="listening"?"attentive":state==="speaking"?"speaking":"neutral";
+  // Smile, brow height, brow tension, asymmetric lift, roll (radians).
+  const [smile,lift,knit,asymmetric,tilt]=({
+    neutral:[.12,0,0,0,0], attentive:[.37,.44,0,.08,-.021],
+    thoughtful:[-.10,-.18,.48,.06,.033], concern:[-.38,.26,.91,0,-.047],
+    clarify:[.08,.49,.08,.84,.031], relief:[.92,.18,0,.09,-.012],
+    speaking:[.32,.24,0,.13,0], interrupted:[0,.12,.14,0,0],
+  })[key] || [.12,0,0,0,0];
+  const neutralEyes=pose.eyeExpression==="neutral";
+  return {smile,tilt,lift:neutralEyes?0:lift,knit:neutralEyes?0:knit,asymmetric:neutralEyes?0:asymmetric,
+    round:pose.mouth==="round" && !stopped?1:0,
+    blink:clamp(pose.blinkAmount ?? (pose.eyelid==="closed"?1:pose.eyelid==="half"?.52:0)),
+    gazeX:clamp(pose.gazeX||0,-1,1),gazeY:clamp(pose.gazeY||0,-1,1)};
 }
 
 function mesh(source,points,F) {
@@ -84,8 +89,10 @@ function mesh(source,points,F) {
     const middle=midpoint(rest[top[4]],rest[bottom[4]]);
     const id=rest.push(middle)-1;
     uv.push(midpoint(uv[top[4]],uv[bottom[4]]));
-    iris.push({id,top,bottom});
-    loop.forEach((v,i)=>indices.push(id,v,loop[(i+1)%loop.length]));
+    // Separate vertices let lids slide over the eyeball without flattening the iris.
+    const rim=loop.map(i=>{uv.push(uv[i].slice());return rest.push(rest[i].slice())-1;});
+    iris.push({id,top,bottom,rim,loop});
+    rim.forEach((v,i)=>indices.push(id,v,rim[(i+1)%rim.length]));
   }
   const innerStart=rest.length;
   for (let i=0;i<upper.length;i++) {
@@ -99,7 +106,8 @@ function mesh(source,points,F) {
   const weights=rest.map(([x,y],i)=>{
     const dx=(x-mouth[0])/span,dy=(y-mouth[1])/span;
     const brow=bell(Math.abs(x)-.22,y+.125,.155,.07);
-    const corners=bell(Math.abs(dx)-.45,dy,.23,.24);
+    const corners=bell(Math.abs(dx)-.45,dy,.27,.26);
+    const cheek=bell(Math.abs(x)-.29,y-.22,.15,.14);
     const jaw=smooth((dy+.025)/.16)*smooth((1.72-dy)/.88)*bell(dx,0,.94,1);
     const strength=i<468?1:1-smooth((Math.hypot(x,(y-.1)*.92)-.48)/.65);
     // Distribute the fold over the surrounding lid, keeping the lashes thin.
@@ -108,16 +116,37 @@ function mesh(source,points,F) {
     const offset=y-mid[1];
     const fold=up.includes(i)||down.includes(i)?0:
       bell(x-mid[0],Math.abs(offset)-.047,.083,.031)*(offset<0 ? .027 : -.009);
-    return {dx,dy,brow,corners,jaw,strength,fold,lip:bell(dx,dy,.53,.26)};
+    return {dx,dy,brow,corners,cheek,jaw,strength,fold,lip:bell(dx,dy,.53,.26)};
   });
-  const edgeWeight=new Float32Array(rest.length);
-  for (const {top,bottom,id} of iris) {
-    edgeWeight[id]=1;
-    for (const ids of [top,bottom]) ids.forEach((i,k)=>edgeWeight[i]=Math.min(1,Math.sin(k*Math.PI/8)*1.6));
+  // Smooth the face normals once in rest space. Relight only the change
+  // from the original camera angle so the source lighting is not doubled.
+  const normals=rest.map(()=>[0,0,0]);
+  for(let i=0;i<indices.length;i+=3){
+    const [a,b,c]=indices.slice(i,i+3);
+    if(Math.max(a,b,c)>=468) continue;
+    const [x,y,z]=rest[b].map((n,k)=>n-rest[a][k]);
+    const [u,v,w]=rest[c].map((n,k)=>n-rest[a][k]);
+    const normal=[y*w-z*v,z*u-x*w,x*v-y*u];
+    for(const id of [a,b,c]) for(let k=0;k<3;k++) normals[id][k]+=normal[k]*Math.sign(normal[2]);
   }
-  const verts=new Float32Array(rest.length*7);
+  for(const n of normals){
+    const len=Math.hypot(...n)||1;
+    for(let k=0;k<3;k++) n[k]/=len;
+  }
+  const edgeWeight=new Float32Array(rest.length);
+  const lidOffset=new Float32Array(rest.length);
+  for (const {top,bottom,id,rim} of iris) {
+    edgeWeight[id]=1;
+    for(const v of rim) edgeWeight[v]=1;
+    for (const ids of [top,bottom]) ids.forEach((i,k)=>{
+      const weight=Math.min(1,Math.sin(k*Math.PI/8)*1.9);
+      edgeWeight[i]=weight*(ids===top?1:-1);
+      lidOffset[i]=weight*(ids===top?-.019:.012)*scale/height;
+    });
+  }
+  const verts=new Float32Array(rest.length*8);
   const pos=rest.map(p=>p.slice());
-  function animate(m,opening,yaw,pitch,roll,voice={width:1,jaw:0}) {
+  function animate(m,opening,yaw,pitch,roll,voice={width:1,jaw:0},breath=0) {
     for (let i=0;i<surfaceCount;i++) {
       const [x,y,z]=rest[i], {dx,dy,brow,corners,jaw,lip}=weights[i];
       const side=Math.sign(x);
@@ -125,20 +154,25 @@ function mesh(source,points,F) {
       const v=pos[i];
       v[0]=x+side*(corners*m.smile*.011-brow*m.knit*.012)
         +dx*lip*(span*(voice.width-1)-m.round*.075);
-      v[1]=y+weights[i].fold*m.blink-brow*raise*.027-corners*m.smile*.026+
+      v[1]=y-weights[i].cheek*Math.max(0,m.smile)*.016+weights[i].fold*m.blink-brow*raise*.033-corners*m.smile*.031+
         span*((opening*.16+voice.jaw*.07)*jaw-opening*lip*.047*(dy<0?1:0));
       v[2]=z+lip*m.round*.035-jaw*opening*.016;
     }
-    for (const {top,bottom,id} of iris) {
+    for (const {top,bottom,id,rim,loop} of iris) {
       for (let k=1;k<top.length-1;k++) {
         const a=pos[top[k]],b=pos[bottom[k]],gap=b[1]-a[1];
         const closure=clamp(m.blink+.08*Math.max(0,m.smile),0,.997);
-        a[1]+=gap*.72*closure;
-        b[1]-=gap*.28*closure;
+        a[1]+=gap*.83*closure;
+        b[1]-=gap*.17*closure;
       }
       pos[id]=midpoint(pos[top[4]],pos[bottom[4]]);
-      pos[id][0]+=m.gazeX*.024;
-      pos[id][1]+=m.gazeY*.008*(1-m.blink);
+      const sample=(i,weight)=>{
+        const v=pos[i];
+        uv[i][0]=(center[0]+scale*(v[0]-m.gazeX*.014*weight))/width;
+        uv[i][1]=(center[1]+scale*(v[1]-m.gazeY*.008*weight))/height;
+      };
+      sample(id,1);
+      rim.forEach((v,i)=>{pos[v]=pos[loop[i]];sample(v,.33);});
     }
     // Open the lip contour only once. Lower lip, jaw and chin move together.
     for (let i=0;i<upper.length;i++) {
@@ -157,14 +191,17 @@ function mesh(source,points,F) {
       const [x,y,z]=pos[i], k=i<surfaceCount?weights[i].strength:1;
       const X=cy*x+sy*(z+.22), Z=cy*(z+.22)-sy*x;
       const Y=cx*(y-.27)-sx*Z;
-      const n=i*7;
+      const n=i*8;
+      const [nx,ny,nz]=normals[i];
+      const light=(-.55*nz-.76*nx)*sy+(.48*nz+.76*ny)*sx;
+      verts[n+7]=clamp(light*.56,-.075,.075);
       verts[n]=x+k*(cr*X-sr*Y-x);
-      verts[n+1]=y+k*(sr*X+cr*Y+.27-y);
+      verts[n+1]=y+k*(sr*X+cr*Y+.27-y)-breath*bell(x,y-1.18,1.3,.64);
       verts[n+2]=Z*cx+sx*(y-.27);
       verts[n+3]=uv[i][0];
-      verts[n+4]=uv[i][1];
+      verts[n+4]=uv[i][1]+lidOffset[i]*smooth(m.blink);
       verts[n+5]=i>=innerStart?1:0;
-      verts[n+6]=edgeWeight[i]*smooth((m.blink-.45)/.46);
+      verts[n+6]=edgeWeight[i]*smooth((m.blink-.56)/.42);
     }
     return verts;
   }
@@ -178,7 +215,7 @@ function mesh(source,points,F) {
   const above=clamp((center[1]-crown)/scale,.52,1.8);
   const below=(height-center[1])/scale;
   const size=Math.min(301,306/above);
-  return {animate, indices:new Uint16Array(indices), size, above, below};
+  return {animate,center,scale, indices:new Uint16Array(indices), size, above, below};
 }
 
 const vs=`#version 300 es
@@ -186,21 +223,25 @@ in vec3 position;
 in vec2 tex;
 in float inside;
 in float lash;
+in float relight;
+out float lightChange;
 out float closure;
 uniform vec3 frame;
 out vec2 uv;
 flat out float cavity;
 void main(){
-  vec2 px=position.xy*frame.x+vec2(543.,frame.y);
+  vec2 px=position.xy*frame.x+vec2(frame.z,frame.y);
   gl_Position=vec4(px.x/543.-1.,1.-px.y/724.,clamp(-position.z*.2,-.9,.9),1.);
-  uv=tex; cavity=inside; closure=lash;
+  uv=tex; lightChange=relight; cavity=inside; closure=lash;
 }`;
 const fs=`#version 300 es
 precision highp float;
 in vec2 uv;
 in float closure;
+in float lightChange;
 flat in float cavity;
 uniform sampler2D image;
+uniform bool premultiplied;
 uniform float gap;
 out vec4 color;
 void main(){
@@ -215,14 +256,20 @@ void main(){
   } else {
     if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))discard;
     color=texture(image,uv);
-    color.rgb=mix(color.rgb,vec3(.21,.12,.09),.88*smoothstep(.68,.985,closure));
+    if(premultiplied && color.a>.001) color.rgb/=color.a;
+    color.rgb+=lightChange*4.*color.rgb*(1.-color.rgb);
+    float lash=closure>0.?smoothstep(.81,.998,closure):smoothstep(.68,.99,-closure);
+    color.rgb=mix(color.rgb,vec3(.18,.10,.075),.91*lash);
     color.a*=smoothstep(0.,.032,min(uv.x,1.-uv.x))*smoothstep(0.,.016,uv.y);
   }
 }`;
 
 function renderer(source,geometry) {
   const surface=document.createElement("canvas");
-  surface.width=864; surface.height=1152;
+  // Add actual samples for high-detail photos. Keep 3:4 projection and the
+  // original preset resolution; avoid upscaling small inputs on the GPU.
+  const hd=geometry.originX==null && geometry.scale>=geometry.size*1.28;
+  surface.width=hd?1629:1086; surface.height=hd?2172:1448;
   const gl=surface.getContext("webgl2",{alpha:true,premultipliedAlpha:false,antialias:true});
   if (!gl) throw Error("当前设备需要开启浏览器硬件加速才能显示动态数字人。");
   const program=gl.createProgram();
@@ -241,25 +288,28 @@ function renderer(source,geometry) {
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,geometry.indices,gl.STATIC_DRAW);
-  for (const [key,count,offset] of [["position",3,0],["tex",2,12],["inside",1,20],["lash",1,24]]) {
+  for (const [key,count,offset] of [["position",3,0],["tex",2,12],["inside",1,20],["lash",1,24],["relight",1,28]]) {
     const id=gl.getAttribLocation(program,key);
     gl.enableVertexAttribArray(id);
-    gl.vertexAttribPointer(id,count,gl.FLOAT,false,28,offset);
+    gl.vertexAttribPointer(id,count,gl.FLOAT,false,32,offset);
   }
   const texture=gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D,texture);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,geometry.originX==null);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+  gl.uniform1i(gl.getUniformLocation(program,"premultiplied"),geometry.originX==null?1:0);
   const frame=gl.getUniformLocation(program,"frame"),gap=gl.getUniformLocation(program,"gap");
   const eyeY=68+geometry.above*geometry.size;
   return {
+    dimensions:[surface.width,surface.height],
     paint(c,vertices,opening,thumb=false) {
       if (gl.isContextLost()) throw Error("浏览器绘图资源不足，请关闭多余页面后重试。");
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
-      gl.uniform3f(frame,geometry.size,eyeY,0);
+      gl.uniform3f(frame,geometry.size,eyeY,geometry.originX??543);
       gl.uniform1f(gap,opening);
       gl.drawElements(gl.TRIANGLES,geometry.indices.length,gl.UNSIGNED_SHORT,0);
       const k=surface.width/1086;
@@ -278,12 +328,19 @@ function renderer(source,geometry) {
   };
 }
 
-export function createPortrait(source,points,F) {
+export function createPortrait(source,points,F,preset=false) {
   const geometry=mesh(source,points,F);
+  if(preset){
+    geometry.size=geometry.scale;
+    geometry.above=(geometry.center[1]-68)/geometry.scale;
+    geometry.originX=geometry.center[0];
+  }
   const gpu=renderer(source,geometry);
   let frame,context,pose={},opening=0,targetGap=0,last=0;
   const start=performance.now(),m=expressionTargets({});
-  let respondAt=start-2000, lastBlink=-Infinity;
+  let respondAt=start-2000;
+  let nextGlance=2+Math.random()*3, glanceAt=-10, direction=1;
+  let nextNod=start+3500, nodAt=-Infinity, replyAt=-Infinity;
   function pause() {
     cancelAnimationFrame(frame);
     frame=undefined;
@@ -292,7 +349,7 @@ export function createPortrait(source,points,F) {
   function tick(now,force=false) {
     if (!context) return;
     frame=requestAnimationFrame(tick);
-    if (document.hidden || (!force && now-last<32)) return;
+    if (document.hidden || (!force && now-last<(pose.blinkAmount>0?12:31))) return;
     const dt=force ? 16 : Math.min(100,now-last);
     last=now;
     const t=(now-start)/1000;
@@ -300,10 +357,31 @@ export function createPortrait(source,points,F) {
     const full=level==="full" && pose.natural!==false;
     const amp=full ? 1 : level==="reduce" && pose.natural!==false ? .22 : 0;
     const target=expressionTargets(pose);
-    const welcome=full && t<1.7?Math.sin(Math.PI*t/1.7):0;
+    const welcome=full && !["concern","interrupted","thoughtful"].includes(pose.expression) && t<1.7?Math.sin(Math.PI*t/1.7):0;
     const beat=clamp((now-respondAt)/1000,0,1.2);
     const response=full && beat>=0 && beat<1.2?Math.sin(Math.PI*beat/1.2):0;
-    if (full && t>.55 && t<.69 && now-lastBlink>500) target.blink=1;
+    const listening=pose.state==="listening";
+    const thinking=["preparing","thinking","streaming","tts_preparing"].includes(pose.state);
+    if (full && t>=nextGlance) {
+      glanceAt=t; nextGlance=t+2.4+Math.random()*3.1;
+      direction=Math.random()<.5?-1:1;
+    }
+    if(full && !target.gazeX){
+      const ease=clamp((t-glanceAt)/.68);
+      target.gazeX=thinking?.30:direction*(listening?.09:.18)*Math.sin(ease*Math.PI);
+      target.gazeY=thinking?.24:0;
+    }
+    if (listening && now>nextNod) {
+      nodAt=now;nextNod=now+4200+Math.random()*3700;
+    }
+    const ack=full && listening?Math.sin(Math.PI*clamp((now-nodAt)/690))**2:0;
+    const reply=full && ["ready","waiting","listening"].includes(pose.state)
+      ? Math.sin(Math.PI*clamp((now-replyAt)/1150))**2:0;
+    target.lift+=reply*.35;
+    target.smile+=reply*(pose.expression==="concern"?0:.22);
+    const accent=pose.state==="speaking"?Math.max(0,opening-.24):0;
+    target.lift+=ack*.21+accent*.28;
+    target.smile+=ack*.16;
     target.smile+=welcome*.49;
     target.lift+=.26*welcome+.17*response;
     if (level==="off") {
@@ -311,18 +389,19 @@ export function createPortrait(source,points,F) {
       target.smile=target.lift=target.knit=target.asymmetric=target.tilt=0;
       Object.assign(m,target);
     }
-    if (full && !target.gazeX && pose.state!=="speaking") target.gazeX=.12*Math.sin(1.43*t)+.09*Math.sin(t*2.32);
+
     for (const key of Object.keys(m)) {
+      if(key==="blink" && pose.blinkAmount!=null){m.blink=target.blink;continue;}
       const tau=key==="blink"?(target.blink?19:39):key==="round"?54:155;
       m[key]+=(target[key]-m[key])*(1-Math.exp(-dt/tau));
     }
     const voice=mouthTargets(pose,targetGap);
     opening+=(voice.gap-opening)*(1-Math.exp(-dt/33));
-    const nod=welcome*Math.sin(t*4.6)*.064+response*Math.sin(beat*5.2)*.055;
+    const nod=-.048*reply-.058*ack+welcome*Math.sin(t*4.6)*.064+response*Math.sin(beat*5.2)*.055;
     const vertices=geometry.animate(m,opening,
       amp*(.039*Math.sin(.92*t)+.018*Math.sin(1.7*t)+.078*m.gazeX),
       amp*(nod+.015*Math.sin(t*1.44)+.019*opening+.05*m.gazeY),
-      amp*(m.tilt+.013*Math.sin(.87*t)),voice);
+      amp*(m.tilt+.013*Math.sin(.87*t)),voice,amp*.009*Math.sin(1.36*t));
     try {
       gpu.paint(context,vertices,opening);
     } catch (error) {
@@ -335,14 +414,17 @@ export function createPortrait(source,points,F) {
     }
   }
   return {
+    dimensions:gpu.dimensions,
     thumbnail(c) { gpu.paint(c,geometry.animate(m,0,0,0,0),0,true); },
     draw(c,next,amount) {
-      if (next.eyelid==="closed") lastBlink=performance.now();
+      if(next.state==="listening" && pose.state!=="listening") nextNod=performance.now()+2800+Math.random()*1900;
       if (next.state!==pose.state && ["listening","thinking","preparing","speaking"].includes(next.state))
         respondAt=performance.now();
+      if(next.caption && next.caption!==pose.caption && next.turn!=null && performance.now()-replyAt>1400)
+        replyAt=performance.now();
       context=c; pose=next; targetGap=amount;
       if (pose.state==="interrupted" || !amount) opening=0;
-      if (next.state==="interrupted" || next.state==="closing") {
+      if (["interrupted","closing","interrupting","cancelling"].includes(next.state)) {
         opening=targetGap=0;
         m.round=0;
         cancelAnimationFrame(frame);

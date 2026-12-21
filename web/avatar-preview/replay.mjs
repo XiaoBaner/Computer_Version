@@ -3,7 +3,12 @@ const stateExpressions = {
   listening: "attentive",
   waiting: "thoughtful",
   preparing: "thoughtful",
+  streaming: "thoughtful",
+  tts_preparing: "thoughtful",
   speaking: "neutral",
+  interrupting: "interrupted",
+  cancelled: "interrupted",
+  cancelling: "relief",
   interrupted: "interrupted",
   closing: "relief",
 };
@@ -18,6 +23,8 @@ export function createReplay() {
     playback: null,
     caption: "",
     notice: "",
+    streamText: "",
+    streaming: false,
     cancelled: new Set(),
     sentences: new Map(),
   };
@@ -79,9 +86,11 @@ export function applyFrame(view, frame) {
     switch (message.type) {
       case "turn.cancel": return "already_cancelled";
       case "reply.text":
+      case "reply.delta":
       case "reply.audio":
       case "scene.set": return "drop_cancelled";
-      case "turn.state": return message.state === "interrupted" ? "handle" : "drop_cancelled";
+      case "turn.state": return message.state === "interrupted" || message.state === "interrupting"
+        ? "handle" : "drop_cancelled";
       case "reply.playback": return message.state === "cancelled" ? "handle" : "drop_cancelled";
       default: return "handle";
     }

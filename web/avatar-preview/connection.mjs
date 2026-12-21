@@ -84,7 +84,7 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
       retryCount = 0;
       session.ready();
       onStatus("online");
-      for (const [input_id, text] of pending) session.emit("input.text", { input_id, text });
+      for (const [input_id, entry] of pending) session.emit("input.text", { input_id, text: entry.text, ...entry.context });
     });
     connection.addEventListener("message", ({ data }) => {
       if (disposed || socket !== connection || typeof data !== "string") return;
@@ -98,7 +98,7 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
         session.dispose();
         bootstrap = undefined;
         pageId = crypto.randomUUID();
-        onUnconfirmed([...pending.values()]);
+        onUnconfirmed([...pending.values()].map((entry) => entry.text));
         pending.clear();
         open();
         return;
@@ -119,12 +119,19 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
 
   return {
     open,
-    submit(value) {
+    submit(value, meta = {}) {
       const text = value.trim();
       if (!text || socket?.readyState !== WebSocket.OPEN) return false;
       const input_id = crypto.randomUUID();
-      pending.set(input_id, text);
-      session.emit("input.text", { input_id, text });
+      const context = {};
+      if (typeof meta.scene_id === "string" && meta.scene_id) context.scene_id = meta.scene_id.slice(0, 32);
+      if (Array.isArray(meta.discovered)) {
+        context.discovered = meta.discovered
+          .filter((item) => typeof item === "string" && item.length > 0 && item.length <= 80)
+          .slice(0, 64);
+      }
+      pending.set(input_id, { text, context });
+      session.emit("input.text", { input_id, text, ...context });
       return true;
     },
     dispose() {

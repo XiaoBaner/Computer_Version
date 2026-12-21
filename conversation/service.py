@@ -34,6 +34,7 @@ from typing import Callable, TypedDict
 
 from . import summary as session_summary
 from .memory import DomainError
+from .sentence_buffer import SentenceBuffer
 from .strategy import fresh_visual_affect, reply_strategy, trace_decision, visual_delivery
 
 
@@ -60,6 +61,9 @@ class _Runtime:
     #: An explicitly injected stand-in (offline demo) is a deliberate choice and
     #: therefore allowed.
     memory_ready: bool
+    #: Optional token-stream generator for providers that support SSE streaming.
+    #: Only used when the transport attaches per-turn stream hooks to ctx.
+    stream_generate: Callable | None = None
 
 
 #: Route names the deterministic policy can return. Kept in one place so the
@@ -205,7 +209,8 @@ def _archived_context(ctx, query=""):
         return {"history": [], "summary": []}
 
 
-def configure(*, store=None, generator=None, reviewer=None, on_decision=None):
+def configure(*, store=None, generator=None, reviewer=None, on_decision=None,
+              stream_generator=None):
     """Startup or explicit test reset. Caller owns the lifecycle of injected stores."""
     global _runtime
     policy = json.loads(Path(__file__).with_name("policy.yml").read_text(encoding="utf-8"))
@@ -216,8 +221,12 @@ def configure(*, store=None, generator=None, reviewer=None, on_decision=None):
     if store is None:
         from .fixture_memory import DictMemoryStore
         store = DictMemoryStore()
+    if stream_generator is None and generator is not None:
+        # ChatProvider exposes generate() + generate_stream() on the same adapter.
+        stream_generator = getattr(getattr(generator, "__self__", None), "generate_stream", None)
     with _config_lock:
-        _runtime = _Runtime(store, generator, reviewer, on_decision, policy, memory_ready)
+        _runtime = _Runtime(store, generator, reviewer, on_decision, policy, memory_ready,
+                            stream_generator)
 
 
 def _config():
@@ -2432,7 +2441,191 @@ def _user_voice_echoes(context):
     return echoes
 
 
-def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode=BRIEF):
+def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mode, hooks):
+    """Incremental generation: split streamed text, review each sentence, release early.
+
+    The model stream is read token by token in a background worker.  A sentence is
+    released to ``hooks['sentence']`` (and therefore to captions/TTS) only after the
+    same structure, boundary, style and independent review gates as the legacy
+    path.  If the stream or review fails before anything is released we fall back to
+    the pre-approved short text; if a later sentence fails we keep the approved
+    prefix and stop, never sending the rejected sentence.
+    """
+    limits = _limits(runtime.policy, mode)
+    style = context.get("reply_style", {
+        "max_sentences": runtime.policy["max_sentences"],
+        "max_questions": runtime.policy.get("max_clarifications", 1),
+    })
+    max_sentences = limits["max_sentences"] if mode == EXTENDED else style["max_sentences"]
+    prefix_limits = {
+        **limits, "min_sentences": 1, "max_sentences": max_sentences,
+        "min_total_chars": 0,
+    }
+    intent = fallback.get("intent", "listen")
+    if intent not in runtime.policy["intents"]:
+        intent = "listen"
+    voice_style = fallback.get("voice_style", "neutral")
+    if voice_style not in runtime.policy["voice_styles"]:
+        voice_style = "neutral"
+    previous_questions = _last_reply_questions(context.get("history", ()))
+    echoes = _user_voice_echoes(context)
+    recent_pairs = _recent_turn_pairs(context.get("history", ()))
+    current_input = _norm(context.get("text", ""))
+    repeat_requested = _repeat_requested(context.get("text", ""))
+    delivered: list[str] = []
+    buffer = SentenceBuffer(max_chars=limits["max_chars_per_sentence"])
+    failure = {"reason": "approved_stream", "stopped": False}
+
+    def advice_violation(sentences):
+        return runtime.policy and style.get("allow_advice") is False and any(
+            re.match(r"^(?:你可以(?!(?:接着|继续|慢慢)(?:说|讲))|你(?:应该|不妨|最好)|我建议|建议你|试着|不如先)",
+                     s.strip()) for s in sentences)
+
+    def release(sentence):
+        if failure["stopped"]:
+            return False
+        sentence = sentence.strip() if isinstance(sentence, str) else ""
+        if not sentence:
+            return True
+        candidate = {"intent": intent, "sentences": [*delivered, sentence],
+                     "voice_style": voice_style, "memory_draft": None}
+        sentences = candidate["sentences"]
+        if len(sentences) > max_sentences or _invalid_candidate(candidate, prefix_limits):
+            failure.update(reason="invalid_structure", stopped=True)
+            return False
+        if _hard_violation(candidate):
+            failure.update(reason="hard_boundary", stopped=True)
+            return False
+        if sum(_question_count(s) for s in sentences) > style["max_questions"]:
+            failure.update(reason="turn_style", stopped=True)
+            return False
+        if advice_violation(sentences):
+            failure.update(reason="turn_style", stopped=True)
+            return False
+        if any(_question_count(s) and _norm(s).strip(_TRAILING_MARKS) in previous_questions
+               for s in sentences):
+            failure.update(reason="turn_style", stopped=True)
+            return False
+        if echoes and any(_norm(s).strip(_TRAILING_MARKS) in echoes for s in sentences):
+            failure.update(reason="turn_style", stopped=True)
+            return False
+        if len(set(sentences)) != len(sentences):
+            failure.update(reason="turn_style", stopped=True)
+            return False
+        reply_text = _norm("".join(sentences))
+        repeated_from = next((source for text, source in reversed(recent_pairs)
+                              if text == reply_text), None)
+        if (not repeat_requested and repeated_from is not None
+                and repeated_from != current_input):
+            failure.update(reason="turn_style", stopped=True)
+            return False
+        review_context = {**context, "streaming": {
+            "index": len(delivered), "sentences": list(sentences),
+        }}
+        try:
+            approved = runtime.review(review_context, candidate)
+        except TurnCancelled:
+            raise
+        except Exception:
+            _checkpoint(cancelled)
+            approved = False
+        _checkpoint(cancelled)
+        if approved is not True:
+            failure.update(reason="review_rejected", stopped=True)
+            return False
+        delivered.append(sentence)
+        sink = hooks.get("sentence")
+        if sink:
+            sink(sentence, voice_style)
+        return True
+
+    stream = None
+    iterator = None
+    deadline_token = provider_deadline.set(deadline)
+    cancel_token = provider_cancelled.set(cancelled)
+    try:
+        if remaining(deadline) <= 0:
+            return fallback, "model_budget"
+        stream = runtime.stream_generate(context)
+        iterator = iter(stream)
+        try:
+            while not failure["stopped"]:
+                _checkpoint(cancelled)
+                if remaining(deadline) <= 0:
+                    failure["reason"] = "model_budget" if not delivered else "stream_partial"
+                    break
+                try:
+                    delta = next(iterator)
+                except StopIteration:
+                    break
+                _checkpoint(cancelled)
+                if not isinstance(delta, str):
+                    raise ValueError("stream delta must be text")
+                if not delta:
+                    continue
+                delta_sink = hooks.get("delta")
+                if delta_sink:
+                    delta_sink(delta)
+                for sentence in buffer.feed(delta):
+                    if not release(sentence):
+                        break
+                    if len(delivered) >= max_sentences:
+                        failure["stopped"] = True
+                        break
+            if not failure["stopped"]:
+                _checkpoint(cancelled)
+                for sentence in buffer.flush():
+                    if not release(sentence):
+                        break
+                    if len(delivered) >= max_sentences:
+                        failure["stopped"] = True
+                        break
+            if failure["stopped"] and iterator is not None:
+                close = getattr(iterator, "close", None)
+                if close:
+                    try:
+                        close()
+                    except Exception:
+                        pass
+        except TurnCancelled:
+            raise
+        except Exception:
+            _checkpoint(cancelled)
+            failure["reason"] = "stream_partial" if delivered else "provider_failure"
+            failure["stopped"] = True
+        _checkpoint(cancelled)
+        if not delivered:
+            reason = failure["reason"]
+            if reason in ("approved_stream", "stream_partial"):
+                reason = "provider_failure"
+            return fallback, reason
+        reason = failure["reason"]
+        if reason not in ("stream_partial", "model_budget"):
+            reason = "approved_stream"
+        if mode == EXTENDED and reason == "approved_stream":
+            total = sum(len(value) for value in delivered)
+            if len(delivered) < limits["min_sentences"] or total < limits["min_total_chars"]:
+                reason = "stream_partial"
+        result = {"intent": intent, "sentences": list(delivered),
+                  "voice_style": voice_style, "memory_draft": None}
+        return result, reason
+    finally:
+        provider_cancelled.reset(cancel_token)
+        provider_deadline.reset(deadline_token)
+        if stream is not None:
+            close = getattr(stream, "close", None)
+            if close:
+                try:
+                    close()
+                except Exception:
+                    pass
+
+
+def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode=BRIEF,
+                      stream_hooks=None):
+    if stream_hooks and runtime.stream_generate is not None and runtime.review is not None:
+        return _stream_candidate_result(runtime, context, fallback, cancelled, deadline,
+                                        mode, stream_hooks)
     if runtime.generate is None:
         return fallback, "fixture"
     if runtime.review is None:
@@ -2803,6 +2996,8 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         evidence.extend({"type": "confirmed_memory", "id": item["memory_id"]}
                         for item in selected if item.get("memory_id"))
         context = {"text": text, "route": route, "history": history,
+                   "scene_id": ctx.get("scene_id", "default"),
+                   "discovered_objects": list(ctx.get("discovered_objects") or [])[:64],
                    "reply_mode": mode,
                    "summary": summary_record["fields"] if summary_record else None,
                    "memories": [{"kind": item["kind"], "text": item["text"][:300]} for item in selected],
@@ -2816,7 +3011,8 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         if earlier:
             context["earlier_user_turns"] = earlier
         outcome, reason = _candidate_result(runtime, context, fallback, cancelled,
-                                            ctx.get("provider_deadline"), mode=mode)
+                                            ctx.get("provider_deadline"), mode=mode,
+                                            stream_hooks=ctx.get("_stream_hooks") if isinstance(ctx.get("_stream_hooks"), dict) else None)
         if (reason in ("provider_failure", "model_budget")
                 and outcome["sentences"] == ["我在听。"]):
             # 第一次故障保留预审短句；连续故障必须明确说明并轮换，不能 A/B/A/B。

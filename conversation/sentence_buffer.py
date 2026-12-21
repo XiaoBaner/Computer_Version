@@ -1,0 +1,245 @@
+"""Incremental Chinese sentence splitter for streamed model text.
+
+The splitter is deliberately conservative: it only releases a sentence at a
+sentence-ending mark that is outside quotes, brackets and parenthesised asides,
+so a quote like ``他说：“走吧。”`` never loses its closing mark and a dash or
+decimal number is not mistaken for a boundary.  Commas and dashes are not hard
+boundaries; if a single run-on clause exceeds ``max_chars`` the buffer may fall
+back to the latest comma/colon/dash *outside* protected spans so TTS can begin
+before the whole turn is generated.
+"""
+from __future__ import annotations
+
+import re
+
+_OPENERS = {
+    "（": "）", "(": ")", "【": "】", "[": "]", "〔": "〕",
+    "「": "」", "『": "』", "“": "”", "‘": "’", '"': '"',
+}
+_CLOSERS = set(_OPENERS.values())
+_TERMINALS = set("。！？!?；;")
+_ELLIPSIS_RUN = re.compile(r"…+")
+_ASCII_ABBREV = {
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "no", "fig",
+    "vol", "dept", "est", "approx", "inc", "ltd", "co", "jan", "feb", "mar", "apr",
+    "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "a.m", "p.m",
+}
+
+
+class SentenceBuffer:
+    """Feed text deltas, receive complete sentence strings as they finish."""
+
+    def __init__(self, max_chars: int | None = None):
+        self._parts: list[str] = []
+        self._pending = ""
+        self.max_chars = max_chars
+
+    def feed(self, delta: str) -> list[str]:
+        if not isinstance(delta, str):
+            raise TypeError("delta must be text")
+        if not delta:
+            return []
+        self._pending += delta
+        return self._extract(final=False)
+
+    def flush(self) -> list[str]:
+        out = self._extract(final=True)
+        rest = self._pending.strip()
+        self._pending = ""
+        if rest:
+            out.append(rest)
+        return out
+
+    def pending(self) -> str:
+        return self._pending
+
+    # ------------------------------------------------------------------
+    def _extract(self, final: bool) -> list[str]:
+        out: list[str] = []
+        while True:
+            text = self._pending.lstrip()
+            if text != self._pending:
+                self._pending = text
+            if not text:
+                return out
+            cut = self._boundary(text, final=final)
+            if cut is None and self.max_chars and len(text.strip()) > self.max_chars:
+                soft = self._soft_boundary(text)
+                if soft is not None:
+                    cut = soft
+            if cut is None or cut <= 0:
+                return out
+            sentence = text[:cut].strip()
+            self._pending = text[cut:]
+            if sentence:
+                out.append(sentence)
+
+    def _boundary(self, text: str, *, final: bool) -> int | None:
+        stack: list[str] = []
+        n = len(text)
+        i = 0
+        while i < n:
+            ch = text[i]
+            if ch == '"' and stack and stack[-1] == '"':
+                stack.pop()
+                i += 1
+                if not stack and self._ends_with_terminal(text[:i]):
+                    return self._consume_tail(text, i)
+                continue
+            if ch in _OPENERS:
+                stack.append(_OPENERS[ch])
+                i += 1
+                continue
+            if ch in _CLOSERS:
+                if stack and stack[-1] == ch:
+                    stack.pop()
+                elif ch in stack:
+                    # tolerate crossed punctuation by popping to the matching opener
+                    while stack and stack.pop() != ch:
+                        pass
+                i += 1
+                if not stack and self._ends_with_terminal(text[:i]):
+                    return self._consume_tail(text, i)
+                continue
+
+            if ch in "…":
+                run = _ELLIPSIS_RUN.match(text, i)
+                j = run.end()
+                # An ellipsis is a pause unless whitespace or end-of-stream follows it.
+                if not stack and (final and j == n or (j < n and text[j].isspace())):
+                    return self._consume_tail(text, j)
+                i = j
+                continue
+
+            if ch == ".":
+                # ASCII ellipsis: never split between dots.
+                if (i + 1 < n and text[i + 1] == ".") or (i > 0 and text[i - 1] == "."):
+                    j = i
+                    while j < n and text[j] == ".":
+                        j += 1
+                    if not stack and (final and j == n or (j < n and text[j].isspace())):
+                        return self._consume_tail(text, j)
+                    i = j
+                    continue
+                if not stack:
+                    decision = self._period_is_boundary(text, i, final=final)
+                    if decision is None:
+                        return None
+                    if decision:
+                        return self._consume_tail(text, i + 1)
+                i += 1
+                continue
+
+            if ch in _TERMINALS:
+                # Keep repeated marks such as ？！ or !!! together.
+                j = i + 1
+                while j < n and text[j] in _TERMINALS:
+                    j += 1
+                if not stack:
+                    return self._consume_tail(text, j)
+                i = j
+                continue
+            i += 1
+        return None
+
+    @staticmethod
+    def _consume_tail(text: str, end: int) -> int:
+        n = len(text)
+        j = end
+        while j < n and (text[j] in _CLOSERS or text[j].isspace()):
+            # Only consume a closer if it can belong to this sentence; the
+            # stack was empty at ``end`` so a trailing closer is stray punctuation.
+            if text[j] in _CLOSERS:
+                j += 1
+            else:
+                break
+        return j
+
+    @staticmethod
+    def _ends_with_terminal(prefix: str) -> bool:
+        body = prefix.rstrip()
+        while body and body[-1] in _CLOSERS:
+            body = body[:-1].rstrip()
+        if not body:
+            return False
+        if body[-1] in _TERMINALS:
+            return True
+        if body[-1] == "…":
+            return len(body) >= 2 and body[-2] == "…"
+        if body[-1] == ".":
+            if len(body) >= 2 and body[-2] == ".":
+                return True
+            return not SentenceBuffer._period_token_is_abbrev(body[:-1]) and not (
+                len(body) >= 2 and body[-2].isdigit()
+            )
+        return False
+
+    @staticmethod
+    def _period_token_is_abbrev(before: str) -> bool:
+        m = re.search(r"([A-Za-z](?:[A-Za-z.]*)?)$", before)
+        if not m:
+            return False
+        raw = m.group(1)
+        token = raw.lower().replace(".", "")
+        if token in _ASCII_ABBREV or raw.lower() in _ASCII_ABBREV:
+            return True
+        if len(raw) == 1 and raw.isalpha():
+            return True
+        if re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", raw) and raw.count(".") >= 1 and raw.upper() == raw:
+            return True
+        return False
+
+    @staticmethod
+    def _period_is_boundary(text: str, i: int, *, final: bool) -> bool | None:
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        prev = text[i - 1] if i > 0 else ""
+        if nxt and nxt.isdigit() and prev.isdigit():
+            return False
+        if nxt and (nxt.isalnum() or nxt == "_"):
+            return False
+        if not nxt and not final:
+            return None
+        if SentenceBuffer._period_token_is_abbrev(text[:i]):
+            return False
+        return True
+
+    @staticmethod
+    def _soft_boundary(text: str) -> int | None:
+        """Latest comma/colon/dash outside quotes or brackets, if any."""
+        stack: list[str] = []
+        cut = None
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch == '"' and stack and stack[-1] == '"':
+                stack.pop()
+            elif ch in _OPENERS:
+                stack.append(_OPENERS[ch])
+            elif ch in _CLOSERS and stack:
+                if stack[-1] == ch:
+                    stack.pop()
+                elif ch in stack:
+                    while stack and stack.pop() != ch:
+                        pass
+            elif not stack:
+                if ch == "—":
+                    j = i
+                    while j < n and text[j] == "—":
+                        j += 1
+                    if j < n and text[i - 1:i] != "—":
+                        cut = j
+                    i = j
+                    continue
+                if ch in "，,、：:" :
+                    cut = i + 1
+            i += 1
+        if cut is not None and 0 < cut < len(text):
+            return cut
+        return None
+
+
+def split_sentences(text: str, max_chars: int | None = None) -> list[str]:
+    """Convenience wrapper used by tests and non-streaming callers."""
+    buf = SentenceBuffer(max_chars=max_chars)
+    return [*buf.feed(text), *buf.flush()]

@@ -16,7 +16,19 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) {} }
   };
   const SETTINGS_KEY = 'psyche.live.settings.v1', DISC_KEY = 'psyche.live.discovered.v1', WIN_KEY = 'psyche.live.windows.v1';
-  const settings = Object.assign({ motion: 'full', hud: false, voice: null, char: params.get('char') === 'lin' ? 'lin' : 'psyche' }, store.get(SETTINGS_KEY, {}));
+  const SETTINGS_DEFAULTS = {
+    motion: 'full', hud: false, voice: null, char: params.get('char') === 'lin' ? 'lin' : 'psyche',
+    masterVolume: 100, voiceVolume: 100, ambientVolume: 60, musicVolume: 50,
+    ambientEnabled: true, musicEnabled: true,
+    subtitleSize: 30, subtitleOpacity: 100, immersive: false, autoListen: false, camera: false,
+  };
+  const settings = Object.assign({}, SETTINGS_DEFAULTS, store.get(SETTINGS_KEY, {}));
+  function applyUiSettings() {
+    stage.style.setProperty('--caption-size', Number(settings.subtitleSize ?? 30) + 'px');
+    stage.style.setProperty('--caption-opacity', String(Math.max(0, Math.min(1, Number(settings.subtitleOpacity ?? 100) / 100))));
+    stage.classList.toggle('immersive', !!settings.immersive);
+    if (window.__psycheApplySettings) { try { window.__psycheApplySettings(Object.assign({}, settings)); } catch (e) {} }
+  }
   const ROLES = {
     psyche: { name: '普绪喀', tag: '女声 · 写实', avatar: 'psyche', voices: 'female', kind: 'photo', note: '温和、尊重边界、不评判' },
     lin: { name: '林', tag: '男声 · 写实', avatar: 'lin', voices: 'male', kind: 'photo', note: '沉稳、话不多但认真听' },
@@ -510,6 +522,7 @@
     buildObjectLayer(key);
     hideNote();
     toast.classList.remove('show');
+    if (window.__psycheSceneLife) { try { window.__psycheSceneLife.setScene(key); } catch (e) {} }
     if (opts.toast) showToast(cfg);
   }
 
@@ -1559,9 +1572,9 @@
       if (def.interactive !== false) {
         el.addEventListener('pointerdown', (e) => e.stopPropagation());
         el.addEventListener('click', (e) => { e.stopPropagation(); activateObject(def, el); });
-        el.addEventListener('pointerenter', () => { el.classList.add('is-hover'); if (def.id === 'room.cat' && catMotion) catMotion.hover(true); });
+        el.addEventListener('pointerenter', () => { el.classList.add('is-hover'); if (window.__psycheSceneLife) window.__psycheSceneLife.objectHover(def); if (def.id === 'room.cat' && catMotion) catMotion.hover(true); });
         el.addEventListener('pointerleave', () => { el.classList.remove('is-hover'); if (def.id === 'room.cat' && catMotion) catMotion.hover(false); });
-        el.addEventListener('focus', () => { el.classList.add('is-hover'); if (def.id === 'room.cat' && catMotion) catMotion.hover(true); });
+        el.addEventListener('focus', () => { el.classList.add('is-hover'); if (window.__psycheSceneLife) window.__psycheSceneLife.objectHover(def); if (def.id === 'room.cat' && catMotion) catMotion.hover(true); });
         el.addEventListener('blur', () => { el.classList.remove('is-hover'); if (def.id === 'room.cat' && catMotion) catMotion.hover(false); });
         if (discovered.has(def.discoveryKey)) el.classList.add('discovered');
       }
@@ -1656,6 +1669,7 @@
       case 'hill-car': { hillCarStart = nowMs; pulseEl(el); break; }
       case 'meteor': { spawnMeteor(); spawnMeteor(); pulseEl(el); break; }
     }
+    if (window.__psycheSceneLife) { try { window.__psycheSceneLife.objectClick(def, el); } catch (e) {} }
     if (def.discoveryKey) {
       discoverOnce(def.discoveryKey, def.toast && def.toast.title, def.toast && def.toast.body);
       if (discovered.has(def.discoveryKey)) el.classList.add('discovered');
@@ -1810,7 +1824,44 @@
     if (window.__psycheLiveVoices) { const cur = window.__psycheLiveVoices.current(); if (list.some((x) => x[0] === cur)) return cur; }
     return list.some((x) => x[0] === v) ? v : list[0][0];
   }
+  let previewAudio = null, previewUrl = null;
+  function stopVoicePreview() {
+    if (previewAudio) { try { previewAudio.pause(); } catch (e) {} previewAudio = null; }
+    if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (e) {} previewUrl = null; }
+  }
+  async function playVoicePreview(id, name, button) {
+    const status = voicePop.querySelector('[data-preview-status]');
+    stopVoicePreview();
+    if (!window.__psycheLiveVoices) {
+      if (status) status.textContent = '试听不可用：未连接后端，本地原型不会伪造播放。';
+      return;
+    }
+    if (button) { button.disabled = true; button.textContent = '生成中…'; }
+    if (status) status.textContent = '正在调用真实 TTS 生成「' + name + '」试听…';
+    try {
+      const response = await fetch('/api/voices/' + encodeURIComponent(id) + '/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      if (!response.ok) {
+        let message = '当前语音服务暂不可用。';
+        try { const data = await response.json(); message = (data.error && data.error.message) || message; } catch (e) {}
+        if (status) status.textContent = '试听失败：' + message;
+        return;
+      }
+      const blob = await response.blob();
+      previewUrl = URL.createObjectURL(blob);
+      previewAudio = new Audio(previewUrl);
+      await previewAudio.play();
+      if (status) status.textContent = '正在试听：' + name + '（真实 TTS）';
+      previewAudio.addEventListener('ended', () => { if (status) status.textContent = '试听结束：' + name; });
+    } catch (error) {
+      if (status) status.textContent = '试听失败：浏览器未能播放语音或网络不可用。';
+    } finally {
+      if (button) { button.disabled = false; button.textContent = '试听'; }
+    }
+  }
   function renderVoicePopover() {
+    stopVoicePreview();
     const list = voiceList(), cur = currentVoice(), live = window.__psycheLiveVoices;
     const role = roleOf(currentRoleId());
     const hint = live ? '音色来自会话后端 · 真实 TTS' : '原型仅切换选择状态，未接入 TTS 播放';
@@ -1820,9 +1871,10 @@
     html += '<div class="sub" style="margin-bottom:4px">' + rule + (live ? ' · 只显示后端清单里真实可用的音色' : '') + '</div>';
     if (!list.length) html += '<div class="sub" data-voice-note>该角色在当前音色清单中暂无可用音色，不会用其它角色的声音代替。</div>';
     else {
-      html += '<div class="voice-row">';
-      for (const [id, name] of list) html += '<button type="button" class="voice-item" data-voice="' + id + '" aria-pressed="' + (id === cur) + '">' + name + '</button>';
+      html += '<div class="voice-row voice-lines">';
+      for (const [id, name] of list) html += '<div class="voice-line"><button type="button" class="voice-item" data-voice="' + id + '" aria-pressed="' + (id === cur) + '">' + name + '</button><button type="button" class="voice-preview" data-preview="' + id + '"' + (live ? '' : ' disabled title="需连接真实后端"') + '>试听</button></div>';
       html += '</div><div class="sub" data-voice-note>当前音色：' + ((list.find((x) => x[0] === cur) || list[0])[1]) + '</div>';
+      html += '<div class="sub voice-preview-status" data-preview-status role="status"></div>';
     }
     voicePop.innerHTML = html;
     const openBtn = voicePop.querySelector('[data-open-role]');
@@ -1832,6 +1884,11 @@
       settings.voice = Object.assign({}, settings.voice, { [settings.char]: id }); store.set(SETTINGS_KEY, settings);
       if (live && live.select) live.select(id);
       renderVoicePopover();
+    }));
+    voicePop.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', () => {
+      const id = b.dataset.preview;
+      const entry = list.find((x) => x[0] === id);
+      playVoicePreview(id, entry ? entry[1] : id, b);
     }));
   }
   function renderEndPopover() {
@@ -1852,29 +1909,65 @@
       const ok = discovered.has(r.key);
       body += '<div class="disc-row' + (ok ? ' found' : '') + '"><span>' + (SCENE_NAMES[r.scene] || r.scene) + ' · ' + r.label + '</span><em>' + (ok ? '已发现' : '未发现') + '</em></div>';
     }
-    body += '</div><div class="sub">发现记录仅保存在本机浏览器（localStorage），重复点击不会重复提示。</div></div><div id="profile-memory"></div>';
+    body += '</div><div class="sub">发现记录仅保存在本机浏览器（localStorage），重复点击不会重复提示。</div></div><div id="profile-letter"></div><div id="profile-memory"></div>';
     if (profileWin.querySelector('#profile-discovered')) {
       profileWin.querySelector('#profile-discovered').innerHTML = body.slice('<div id="profile-discovered">'.length, body.lastIndexOf('<div id="profile-memory">'));
     } else {
       profileWin.innerHTML = '<div class="win-head" data-win-head><b>我的档案</b><button type="button" data-win-pin aria-pressed="false" title="固定位置">钉</button><button type="button" data-win-close title="关闭">×</button></div><div class="win-body">' + body + '</div>';
       bindWindow(profileWin, 'profile', { x: 1188, y: 126 });
     }
+    let letterHost = profileWin.querySelector('#profile-letter');
+    if (!letterHost) {
+      const bodyEl = profileWin.querySelector('.win-body');
+      if (bodyEl) { letterHost = document.createElement('div'); letterHost.id = 'profile-letter'; bodyEl.prepend(letterHost); }
+    }
+    if (letterHost) {
+      let stored = null;
+      try { stored = JSON.parse(localStorage.getItem('psyche.life.lastLetter.v1') || 'null'); } catch (e) {}
+      if (stored && Array.isArray(stored.lines) && stored.lines.length) {
+        letterHost.innerHTML = '<div class="set-row"><span>最近的回信 · ' + Number(stored.turns || 0) + ' 次分享</span><button type="button" data-open-letter>查看回信</button></div>';
+        letterHost.querySelector('[data-open-letter]').addEventListener('click', () => { if (window.__psycheSceneLife) window.__psycheSceneLife.showLastLetter(); });
+      } else letterHost.innerHTML = '';
+    }
   }
   function renderSettings() {
     const s = perfSnapshot();
+    const range = (key, label, min, max, unit) =>
+      '<div class="set-row set-range"><span>' + label + '</span><input type="range" data-setting="' + key + '" data-unit="' + unit + '" min="' + min + '" max="' + max + '" value="' + Number(settings[key] ?? 0) + '" aria-label="' + label + '"><em data-setting-val="' + key + '">' + Number(settings[key] ?? 0) + unit + '</em></div>';
+    const toggle = (key, label) =>
+      '<div class="set-row"><span>' + label + '</span><button type="button" data-toggle="' + key + '" aria-pressed="' + (!!settings[key]) + '">' + (settings[key] ? '已开启' : '已关闭') + '</button></div>';
     let html = '<div class="win-head" data-win-head><b>设置</b><button type="button" data-win-pin aria-pressed="false" title="固定位置">钉</button><button type="button" data-win-close title="关闭">×</button></div><div class="win-body">';
+    html += '<div class="set-section"><b>音量</b>' + toggle('ambientEnabled', '环境声') + toggle('musicEnabled', '背景音乐') + range('masterVolume', '主音量', 0, 100, '%') + range('voiceVolume', '人声音量', 0, 100, '%') + range('ambientVolume', '环境音量', 0, 100, '%') + range('musicVolume', '背景音乐音量', 0, 100, '%') + '</div>';
+    html += '<div class="set-section"><b>字幕</b>' + range('subtitleSize', '字幕字号', 22, 48, 'px') + range('subtitleOpacity', '字幕透明度', 40, 100, '%') + '</div>';
+    html += '<div class="set-section"><b>交互与设备</b>';
     html += '<div class="set-row"><span>动效</span><span><button type="button" data-motion="full" aria-pressed="' + (settings.motion !== 'reduce') + '">标准</button> <button type="button" data-motion="reduce" aria-pressed="' + (settings.motion === 'reduce') + '">减少</button></span></div>';
     html += '<div class="set-row"><span>性能 HUD（快捷键 P）</span><button type="button" data-hud aria-pressed="' + !!settings.hud + '">' + (settings.hud ? '已显示' : '隐藏') + '</button></div>';
+    html += toggle('immersive', '沉浸模式') + toggle('autoListen', '自动监听（播报时静音麦克风，结束后恢复）') + toggle('camera', '摄像头视觉开关');
+    html += '<div class="sub" data-mode-note>' + (settings.autoListen ? '麦克风模式：自动监听' : '麦克风模式：手动') + ' · 当前模式可在麦克风按钮上查看</div>';
+    html += '</div>';
     html += '<div class="set-row"><span>发现记录</span><button type="button" data-reset-disc>清除（' + discovered.size + '）</button></div>';
     html += '<div class="set-row"><span>窗口位置</span><button type="button" data-reset-win>重置</button></div>';
     html += '<div class="set-row"><span>资源</span><span class="sub">本场景 ' + (assetBytes('bg', sceneKey) / 1024).toFixed(0) + ' KB · 画布 ' + s.canvas.w + '×' + s.canvas.h + ' · DPR ' + s.canvas.dpr + '</span></div>';
-    html += '<div class="sub" style="margin-top:8px">所有设置与发现记录仅保存在本机浏览器；本原型未连接真实会话、TTS 或摄像头。</div></div>';
+    html += '<div class="sub" style="margin-top:8px">设置与发现记录保存在本机浏览器；环境/音乐音量在对应音频模块接入后生效，未连接时界面不会伪造播放。</div></div>';
     settingsWin.innerHTML = html;
     bindWindow(settingsWin, 'settings', { x: 1188, y: 126 });
+    settingsWin.querySelectorAll('[data-setting]').forEach((input) => input.addEventListener('input', () => {
+      const key = input.dataset.setting;
+      settings[key] = Number(input.value); store.set(SETTINGS_KEY, settings);
+      const val = settingsWin.querySelector('[data-setting-val="' + key + '"]');
+      if (val) val.textContent = settings[key] + (input.dataset.unit || '');
+      applyUiSettings();
+    }));
+    settingsWin.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', () => {
+      const key = b.dataset.toggle;
+      settings[key] = !settings[key]; store.set(SETTINGS_KEY, settings);
+      applyUiSettings(); renderSettings();
+    }));
     settingsWin.querySelectorAll('[data-motion]').forEach((b) => b.addEventListener('click', () => {
       settings.motion = b.dataset.motion; store.set(SETTINGS_KEY, settings);
       reduceOverride = settings.motion === 'reduce';
       stage.classList.toggle('reduce-motion', reduceOverride);
+      applyUiSettings();
       if (sceneKey === 'room') buildObjectLayer('room');
       renderSettings();
     }));
@@ -1977,6 +2070,8 @@
     resetDiscoveries: () => { discovered.clear(); store.set(DISC_KEY, []); syncDiscoveredUI(); },
     perf: perfSnapshot,
     scenes: () => keys.slice(),
+    scene: () => sceneKey,
+    sceneName: () => SCENE_NAMES[sceneKey] || sceneKey,
     setScene: (k) => setScene(k),
     surfaces: () => SURFACES[sceneKey] || {}
   };
@@ -2035,6 +2130,8 @@
 
   // initial
   applyRole(currentRoleId(), { initial: true });
+  applyUiSettings();
+  window.__psycheGetSettings = () => Object.assign({}, settings);
   const initial = sceneKey;
   setScene(initial, { lit: params.get('lamp') === '1' });
   if (params.get('lamp') === '1' || params.get('toast') === '1') {

@@ -186,6 +186,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
   function select(id, save = true) {
     const item = choices.get(id);
     if (!item || item.button.disabled) return;
+    const previous = selected;
     cancelAnimationFrame(previewFrame);
     choices.get(selected)?.rig?.pause();
     selected = id;
@@ -208,7 +209,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     appearance.textContent = id === "psyche" ? original : id === "photo"
       ? "根据照片生成的动态形象，跟随对话调整口型、视线和表情。" : item.name + (item.base ? " · 写实形象" : " · 动态插画形象");
     render();
-    if (onSelect) {
+    if (onSelect && save) {
       try { onSelect(id, { save }); } catch (error) { console.warn("portrait selection listener failed", error); }
     }
   }
@@ -306,7 +307,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     forget();
     choose.focus();
   });
-  bindPhotoEditor(choose, rig => {
+  function usePhotoRig(rig) {
     // Verify a usable frame before discarding a previously selected portrait.
     const thumb = document.createElement("canvas");
     thumb.width = thumb.height = 180;
@@ -321,7 +322,8 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     choose.querySelector("span").textContent = "更换照片";
     select("photo");
     closeSettings();
-  });
+  }
+  bindPhotoEditor(choose, usePhotoRig);
   document.addEventListener("click", (event) => {
     if (!event.target.closest(".settings, #portrait-dialog, #sculpt-dialog")) settings.open = false;
   });
@@ -338,6 +340,8 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
   return {
     select(id, save = true) { select(id, save); },
     selected: () => selected,
+    restorePhoto(rig) { usePhotoRig(rig); },
+    photoRig() { return choices.get("photo")?.rig || null; },
     active: () => selected !== "psyche",
     draw(c, pose) {
       const item = choices.get(selected);

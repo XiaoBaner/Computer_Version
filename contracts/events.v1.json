@@ -89,7 +89,11 @@
         "preparing",
         "speaking",
         "interrupted",
-        "closing"
+        "closing",
+        "streaming",
+        "tts_preparing",
+        "interrupting",
+        "cancelling"
       ]
     },
     "expression": {
@@ -316,6 +320,38 @@
     "vision_ms": {
       "type": "number",
       "minimum": 0
+    },
+    "delta_text": {
+      "type": "string",
+      "minLength": 0
+    },
+    "ui_scene": {
+      "enum": [
+        "lake",
+        "room",
+        "rainy",
+        "urban",
+        "dian",
+        "forest",
+        "hills",
+        "fog",
+        "dawn",
+        "sunset",
+        "night",
+        "city",
+        "rain",
+        "snow"
+      ]
+    },
+    "discovered_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "discovered_list": {
+      "type": "array",
+      "items": "discovered_key",
+      "maxItems": 64
     }
   },
   "events": {
@@ -327,7 +363,10 @@
         "audio_output": "bool"
       },
       "optional": {
-        "voice": "voice_id"
+        "voice": "voice_id",
+        "streaming": "bool",
+        "scene_id": "ui_scene",
+        "discovered": "discovered_list"
       }
     },
     "input.audio": {
@@ -349,6 +388,10 @@
       "required": {
         "input_id": "string",
         "text": "string"
+      },
+      "optional": {
+        "scene_id": "ui_scene",
+        "discovered": "discovered_list"
       }
     },
     "vision.event": {
@@ -407,7 +450,8 @@
       },
       "optional": {
         "expression": "expression",
-        "input_id": "string"
+        "input_id": "string",
+        "sentence_id": "string"
       }
     },
     "reply.text": {
@@ -419,6 +463,17 @@
         "sentence_id": "string",
         "text": "string",
         "voice_style": "voice_style"
+      }
+    },
+    "reply.delta": {
+      "from": [
+        "server"
+      ],
+      "required": {
+        "turn_id": "string",
+        "seq": "uint",
+        "text": "delta_text",
+        "is_final": "bool"
       }
     },
     "reply.audio": {
@@ -433,6 +488,9 @@
         "codec": "pcm",
         "data": "base64",
         "is_last": "bool"
+      },
+      "optional": {
+        "voice_id": "voice_id"
       }
     },
     "reply.playback": {

@@ -58,13 +58,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Check generated Worker is up to date
         run: node vision/tools/build_worker.mjs --check
 
       - name: Run vision and browser integration tests
-        # 注意：不要给通配符加引号。Node 20 不支持 --test 的 glob 展开，
+        # 注意：不要给通配符加引号。交给 bash 展开成文件列表，
         # 加了引号会被当成字面路径，报 "找不到 .../vision/tests/*.test.mjs"。
-        # 这里交给 bash 展开成文件列表。
         run: node --test vision/tests/*.test.mjs tests/*.test.mjs tests/web/*.test.mjs

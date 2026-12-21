@@ -26,6 +26,8 @@ export function mount(bootstrap, send, {
   onTiming = () => {},
   onAudit,
   expressionFor = () => null,
+  streaming = false,
+  sceneContext = () => null,
 } = {}) {
   const view = createReplay();
   const queue = new Map();
@@ -53,6 +55,14 @@ export function mount(bootstrap, send, {
   let sceneBase = bootstrap.scene_id;
   let sceneTurn;
   let sceneLocked = false;
+  // Streaming text state for the current turn: seq-ordered reply.delta fragments
+  // are shown while the model is generating; approved reply.text sentences are
+  // the only content that gets playback/queue treatment.
+  let streamTurn = null;
+  let streamSeq = 0;
+  let streamText = "";
+  let streamFinal = false;
+  let streamState = null;
   // 服务端只给整轮状态；表情计划按句锁定，轮次一变就作废，防止跨轮残留。
   let turnExpression;
   let turnExpressionTurn;
@@ -63,8 +73,21 @@ export function mount(bootstrap, send, {
   const publish = (change) => {
     const sentence = head();
     const voiceQueued = Boolean(sentence?.voice && !sentence.fallback && sentence.turn === view.turn);
-    onView({ ...view, mouth, mouthLevel, mouthTone, jawLevel, transcript, transcriptDraft, replyProgress, connected, voiceQueued }, change);
+    const currentStream = streamTurn === view.turn ? streamText : "";
+    const streamingActive = streamTurn === view.turn && Boolean(currentStream) && !streamFinal;
+    onView({
+      ...view, mouth, mouthLevel, mouthTone, jawLevel, transcript, transcriptDraft,
+      replyProgress, connected, voiceQueued,
+      streamText: currentStream, streaming: streamingActive, streamFinal: streamTurn === view.turn && streamFinal,
+    }, change);
   };
+  function resetStream() {
+    streamTurn = null;
+    streamSeq = 0;
+    streamText = "";
+    streamFinal = false;
+    streamState = null;
+  }
   const reduce = (message) => applyFrame(view, { message });
   // 这些集合只增不删会随 30 分钟长会话单调增长；重连时整段连接状态已作废。
   function resetConnectionState() {
@@ -73,6 +96,7 @@ export function mount(bootstrap, send, {
     receipts.clear();
     degraded.clear();
     view.cancelled.clear();
+    resetStream();
   }
   const message = (type, fields) => ({ ...fields, v: 1, type, session_id: bootstrap.session_id });
   const emit = (type, fields) => {
@@ -83,7 +107,16 @@ export function mount(bootstrap, send, {
     }
     return true;
   };
-  const readyFields = () => ({ audio_output: audioOutput, ...(voiceId ? { voice: voiceId } : {}) });
+  const readyFields = () => {
+    const context = sceneContext?.() || {};
+    return {
+      audio_output: audioOutput,
+      ...(voiceId ? { voice: voiceId } : {}),
+      ...(streaming ? { streaming: true } : {}),
+      ...(typeof context.scene_id === "string" ? { scene_id: context.scene_id } : {}),
+      ...(Array.isArray(context.discovered) ? { discovered: context.discovered.slice(0, 64) } : {}),
+    };
+  };
 
   function receipt(turn, sentence, state, time = performance.now()) {
     const token = JSON.stringify([turn, sentence, state]);
@@ -123,6 +156,11 @@ export function mount(bootstrap, send, {
     jawLevel = 0;
     mouthLevel = 0;
     reduce(message("reply.playback", { turn_id: entry.turn, sentence_id: entry.sentence, state }));
+    if (streamTurn === entry.turn && !streamFinal && streamState && !head()) {
+      // Text-only sentences complete immediately while the model is still
+      // streaming; keep the real server streaming state until the turn ends.
+      view.state = streamState;
+    }
     view.playback = null;
     view.sentences.delete(entry.key);
     displaySentence(entry, state === "ended" ? "ended" : degraded.has(entry.turn) && entry.fallback ? "failed" : "shown");
@@ -285,6 +323,7 @@ export function mount(bootstrap, send, {
     if (turnExpressionTurn === turn) {
       turnExpression = turnExpressionTurn = undefined;
     }
+    if (streamTurn === turn) resetStream();
     if (sceneTurn === turn) {
       sceneTurn = undefined;
       if (!sceneLocked) view.scene = sceneBase;
@@ -340,6 +379,36 @@ export function mount(bootstrap, send, {
       onEvent(event, "drop_cancelled");
       return;
     }
+    if (event.type === "reply.delta") {
+      if (view.cancelled.has(turn)) {
+        onEvent(event, "drop_cancelled");
+        return;
+      }
+      if (turn !== view.turn) {
+        onEvent(event, "ignore");
+        return;
+      }
+      if (streamTurn !== turn) {
+        streamTurn = turn;
+        streamSeq = 0;
+        streamText = "";
+        streamFinal = false;
+      }
+      if (event.seq < streamSeq) {
+        onEvent(event, "duplicate");
+        return;
+      }
+      if (event.seq !== streamSeq) {
+        onEvent(event, "stream_gap");
+        return;
+      }
+      streamSeq += 1;
+      if (typeof event.text === "string") streamText += event.text;
+      if (event.is_final) streamFinal = true;
+      publish("stream");
+      onEvent(event, "handle");
+      return;
+    }
     if (event.type === "scene.set" && sceneLocked) {
       if (!turn) sceneBase = event.scene_id;
       onEvent(event, "scene_locked");
@@ -352,6 +421,7 @@ export function mount(bootstrap, send, {
         // 可能是同一段话或用户刚开口，绝不能因此取消正在播放的回复。
         if (head()?.turn === view.turn) cancelTurn(view.turn, "next_turn", false);
         turnExpression = turnExpressionTurn = undefined;
+        resetStream();
         view.notice = "";
         replyProgress = null;
         view.caption = "";
@@ -377,6 +447,10 @@ export function mount(bootstrap, send, {
     const result = reduce(event);
     onEvent(event, result);
     if (result !== "handle") return;
+    if (event.type === "turn.state") {
+      if (event.state === "streaming" || event.state === "tts_preparing") streamState = event.state;
+      else if (["ready", "interrupted", "interrupting", "cancelling", "closing"].includes(event.state)) streamState = null;
+    }
 
     // 合同允许 turn.state speaking 带整轮表情；但正在播的那句已经锁定
     // 逐句计划，不能被整轮声明中途改脸。声明的表情仍然记在 turnExpression，
@@ -391,6 +465,10 @@ export function mount(bootstrap, send, {
 
     if (event.type === "transcript" && event.is_final) onAudit?.({type:"input", kind:"语音"});
     if (event.type === "turn.state" && event.state === "preparing") onAudit?.({type:"preparing", turnId:turn});
+    if (event.type === "turn.state" && streamTurn === turn
+        && ["ready", "interrupted", "closing"].includes(event.state)) {
+      resetStream();
+    }
     switch (event.type) {
       case "reply.text": {
         onAudit?.({type:"text", turnId:turn});
@@ -404,7 +482,7 @@ export function mount(bootstrap, send, {
           key, turn, number: received, text: event.text, sentence: event.sentence_id, voice: audioOutput, nextSeq: 0, frames: [],
           // 表情计划随这句话入队锁定；没有出声（shown/取消）就不会启用。
           expression: sentenceExpression(turn, event.voice_style),
-          fallback: degraded.has(turn) ? "语音暂不可用，已切换到字幕。" : undefined,
+          fallback: degraded.has(turn) ? "当前语音服务暂不可用，已切换到字幕。" : undefined,
         });
         if (wasEmpty) pump();
         break;
@@ -431,7 +509,7 @@ export function mount(bootstrap, send, {
           break;
         }
         if (event.code !== "TTS_UNAVAILABLE") break;
-        const reason = event.message || "语音暂不可用，已切换到字幕。";
+        const reason = event.message || "当前语音服务暂不可用，已切换到字幕。";
         const sentence = event.sentence_id;
         // 合同允许 turn_id 与 sentence_id 独立省略；只带句子时按当前队列定位
         // 所属回合，不能把整条连接降级（句子 ID 只在回合内唯一）。
@@ -458,7 +536,7 @@ export function mount(bootstrap, send, {
   }
 
   function getActiveTurn() {
-    return head()?.turn ?? (view.state === "preparing" ? view.turn : null);
+    return head()?.turn ?? (["preparing", "streaming", "tts_preparing", "interrupting"].includes(view.state) ? view.turn : null);
   }
 
   function disconnect() {
@@ -469,6 +547,7 @@ export function mount(bootstrap, send, {
     view.state = "ready";
     view.expression = "neutral";
     turnExpression = turnExpressionTurn = undefined;
+    resetStream();
     resetConnectionState();
     transcriptDraft = false;
     transcriptSealed = true;
@@ -504,6 +583,9 @@ export function mount(bootstrap, send, {
         pump();
       }
       return audioOutput;
+    },
+    setVolume(value) {
+      player.setVolume?.(value);
     },
     setVoiceId(value) {
       if (!bootstrap.features.tts) return;

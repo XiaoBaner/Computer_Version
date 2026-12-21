@@ -317,3 +317,59 @@
 
 .bg-scenery-btn{margin-top:11px;width:100%;padding:9px 12px;border-radius:14px;border:1px dashed rgba(40,70,55,.3);background:rgba(255,255,255,.24);color:inherit;font:inherit;font-size:12px;letter-spacing:.03em;cursor:pointer}
 .bg-scenery-btn:hover{background:rgba(255,255,255,.45)}
+
+/* voice preview (real TTS endpoint, never faked) */
+.voice-row.voice-lines{flex-direction:column;gap:6px}
+.voice-line{display:flex;gap:6px;align-items:center}
+.voice-line .voice-item{flex:1;min-width:0}
+.voice-preview{flex:none;padding:8px 10px;border-radius:12px;border:1px solid rgba(255,255,255,.45);background:rgba(30,60,45,.55);color:#fff;cursor:pointer;font:inherit;font-size:12px}
+.voice-preview:hover:not(:disabled){background:rgba(30,60,45,.78)}
+.voice-preview:disabled{opacity:.45;cursor:not-allowed}
+.voice-preview-status{min-height:16px;margin-top:6px}
+
+/* captions + immersive + settings controls (persisted in psyche.live.settings.v1) */
+.flow .current{font-size:var(--caption-size,30px)}
+.flow{opacity:var(--caption-opacity,1)}
+.stage.immersive .top,.stage.immersive .time-card,.stage.immersive .state-chip,.stage.immersive .design-note{opacity:0;pointer-events:none;transition:opacity .35s ease}
+.set-section{border-bottom:1px solid rgba(255,255,255,.3);padding-bottom:8px;margin-bottom:8px}
+.set-section>b{display:block;font-size:11px;opacity:.65;letter-spacing:.08em;margin-bottom:4px}
+.set-range input[type=range]{width:118px;accent-color:#2f5a47;vertical-align:middle}
+.set-range em{font-style:normal;font-size:11px;opacity:.75;width:36px;text-align:right;display:inline-block}
+
+/* custom avatar contract: quality, export, saved local records */
+.custom-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed rgba(40,70,55,.18)}
+#custom-dialog #export-avatar{padding:8px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.42);color:#1f2e26;font:inherit;font-size:12px;cursor:pointer}
+#custom-dialog #export-avatar:hover{background:rgba(255,255,255,.7)}
+#avatar-quality{flex:1;min-width:160px;margin:0;font-size:11px;line-height:1.5;color:#3f5a4c}
+.saved-avatars{margin-top:12px;padding-top:10px;border-top:1px dashed rgba(40,70,55,.18)}
+.saved-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;color:#2f4b3d;margin-bottom:7px}
+.saved-head small{font-weight:400;opacity:.62;font-size:10.5px}
+.saved-grid{display:grid;gap:7px;max-height:168px;overflow:auto;scrollbar-width:thin}
+.saved-card{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:12px;border:1px solid rgba(255,255,255,.55);background:rgba(255,255,255,.32)}
+.saved-card .thumb{width:34px;height:34px;flex:none;border-radius:9px;overflow:hidden;background:rgba(255,255,255,.45)}
+.saved-card .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.saved-card .meta{flex:1;min-width:0}
+.saved-card .meta b{display:block;font-size:11.5px}
+.saved-card .meta small{display:block;font-size:10px;opacity:.68;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.saved-card button{padding:5px 8px;border-radius:10px;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.42);font:inherit;font-size:11px;color:#1f2e26;cursor:pointer}
+.saved-card button:hover{background:rgba(255,255,255,.7)}
+
+/* ---------------- scene life: transient object notes + letter/archive summary ---------------- */
+.life-note{position:absolute;z-index:32;transform:translate(-50%,-100%);padding:7px 12px;border-radius:14px;font-size:12.5px;letter-spacing:.03em;white-space:nowrap;pointer-events:none;color:#1f2e26;background:linear-gradient(135deg,rgba(255,255,255,.82),rgba(255,255,255,.48));border:1px solid rgba(255,255,255,.72);box-shadow:0 12px 28px rgba(4,12,10,.28);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+.life-note[hidden]{display:none!important}
+
+.letter-wrap{width:min(92vw,470px);max-height:90dvh;overflow:auto;border:1px solid rgba(255,255,255,.68);padding:16px;border-radius:24px;color:#39382e;background:linear-gradient(150deg,rgba(250,248,241,.97),rgba(236,240,232,.94));box-shadow:0 34px 90px rgba(3,10,8,.6);-webkit-backdrop-filter:blur(30px) saturate(1.35);backdrop-filter:blur(30px) saturate(1.35)}
+.letter-wrap::backdrop{background:rgba(5,14,11,.5);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+.letter-wrap article{background:radial-gradient(ellipse at top left,#fffdf4,#faf3df);padding:clamp(16px,4vw,28px);border:1px solid #caba96;outline:1px solid #d4c6a9;outline-offset:-7px;border-radius:12px;font-family:Georgia,"STKaiti","KaiTi",serif}
+.letter-wrap header{display:flex;justify-content:space-between;align-items:baseline;color:#785935;font-size:13px;gap:8px}
+.letter-wrap header span{font:italic 21px Georgia}
+.letter-wrap h2{font-size:26px;margin:20px 0 16px;color:#284d40}
+.letter-wrap article p{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0;line-height:1.8;font-size:17px}
+.letter-wrap footer{text-align:right;color:#476553;font-size:14px;margin-top:18px}
+.letter-wrap > small{display:block;margin:10px 2px 0;font-size:11px;color:#55665b;opacity:.85}
+.letter-wrap > div{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px}
+.letter-wrap button{padding:8px 13px;border-radius:13px;border:1px solid rgba(255,255,255,.65);background:rgba(255,255,255,.5);color:#1f2e26;font:inherit;font-size:12.5px;cursor:pointer}
+.letter-wrap button:hover{background:rgba(255,255,255,.8)}
+.letter-wrap button.primary{border-color:rgba(255,255,255,.45);background:linear-gradient(160deg,#4b8a6c,#2c5b46);color:#fff;font-weight:600}
+.letter-wrap img{display:block;width:100%;height:auto;border-radius:10px}
+.letter-wrap a{display:inline-block;padding:8px 13px;border-radius:13px;border:1px solid rgba(255,255,255,.45);background:linear-gradient(160deg,#4b8a6c,#2c5b46);color:#fff;text-decoration:none;font-size:12.5px;font-weight:600}

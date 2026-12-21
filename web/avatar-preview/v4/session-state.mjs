@@ -25,6 +25,11 @@ export function deriveUnifiedState(view, opts = {}) {
   if (view.connected === false) return opts.everConnected ? 'RECONNECTING' : 'IDLE';
   const state = view.state || 'ready';
   const lines = view.replyProgress?.lines || [];
+  // Server-emitted streaming states (PR67): real event source, not derived.
+  if (state === 'streaming') return 'TEXT_STREAMING';
+  if (state === 'tts_preparing') return 'TTS_PREPARING';
+  if (state === 'interrupting') return 'INTERRUPTING';
+  if (state === 'cancelling') return 'CANCELLING';
   if (state === 'preparing') return lines.length ? 'TTS_PREPARING' : 'THINKING';
   if (state === 'speaking') return 'SPEAKING';
   if (state === 'interrupted') return opts.cancelling ? 'CANCELLING' : 'INTERRUPTING';

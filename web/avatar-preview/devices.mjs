@@ -4,6 +4,7 @@ import { toAffectObservation, V1_FRAME_KEYS } from "../../vision/runtime/emit.js
 // 其它事件直接相减（clock.js 只在模块加载时取一次原点）。
 export function bindDevices(bootstrap, session, {
   startCapture, startVision, onVisionObservation, onCameraState, nowMs = () => 0,
+  shouldSuppressAudio, onMicrophoneState,
 }) {
   const microphone = document.querySelector("#microphone");
   const camera = document.querySelector("#camera");
@@ -84,7 +85,11 @@ export function bindDevices(bootstrap, session, {
       try {
         const stop = await startCapture({
           onAudio: (frame) => {
-            if (request === microphoneRequest) session.emit("input.audio", { ...frame, seq: audioSeq++ });
+            if (request !== microphoneRequest) return;
+            // Half-duplex auto-listen: keep the capture stream ready but do
+            // not upload frames while the avatar is speaking (echo suppression).
+            if (shouldSuppressAudio?.()) return;
+            session.emit("input.audio", { ...frame, seq: audioSeq++ });
           },
           onInterrupt: (turn) => {
             if (request === microphoneRequest) session.interrupt("barge_in", turn);
@@ -93,11 +98,15 @@ export function bindDevices(bootstrap, session, {
         });
         if (request !== microphoneRequest) return stop();
         stopCapture = stop;
-      } catch {
+        onMicrophoneState?.(true, null);
+      } catch (error) {
         if (request !== microphoneRequest) return;
         microphone.checked = false;
         reason = "麦克风不可用，可继续键盘输入。";
+        onMicrophoneState?.(false, error);
       }
+    } else {
+      onMicrophoneState?.(false, null);
     }
     updateStatus();
   }, { signal: listeners.signal });

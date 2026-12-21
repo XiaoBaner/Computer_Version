@@ -234,6 +234,14 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
         </details>
         <p class="hint" id="avatar-appearance"></p>
         <p class="hint">切换形象不会改变对话记录；自定义形象（照片 / 3D）可使用全部可用音色。</p>
+        <div class="custom-tools">
+          <button type="button" id="export-avatar">导出当前形象 2× PNG</button>
+          <span class="hint" id="avatar-quality" role="status"></span>
+        </div>
+        <div class="saved-avatars" id="saved-avatars" hidden>
+          <div class="saved-head">已保存的自定义形象 <small>仅保存在本机浏览器</small></div>
+          <div class="saved-grid" id="saved-grid"></div>
+        </div>
       </section>
     </div>
   </details>
@@ -286,7 +294,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
   <input id="portrait-input" type="file" accept="image/jpeg,image/png,image/webp" hidden>
   <p id="photo-progress" role="status" hidden></p>
   <p role="alert" id="photo-error" hidden></p>
-  <p class="hint" id="photo-privacy">仅在本机处理，刷新后清除。支持 JPG、PNG、WebP，最大 8 MB。</p>
+  <p class="hint" id="photo-privacy">仅在本机处理并保存在此浏览器，不上传；可在自定义数字人面板删除。支持 JPG、PNG、WebP，最大 8 MB。</p>
 </dialog>
 
 <script src="./assets/manifest.js"></script>

@@ -146,3 +146,28 @@
 10. **测试覆盖**：已用本机 Node v20 跑 `node --test tests/web/*.test.mjs`（83 passed）与上述集成 pytest；未做 30 轮对话、四类取消各 30 轮、30 分钟长稳、断线/超时回归、真实 1280/1920/2560 新截图与全场景 30s 录屏，未做真实麦克风/摄像头与真实 TTS/ASR 联调。
 11. **HD 资产**：`snow` 背景宽 2250（源站上限）；`cat`/`taxi` 等对象 WebP 来源分辨率已在 `assets/sources.json` 记录，未做 3× 版本。
 12. **提交/PR 状态**：本地分支 `feat/live-v4-living-scenes` 已有提交 `356ab44`，本轮自定义数字人与主入口改动尚未提交；按用户要求"修好了给我发效果图，我允许 PR 了你再 PR"，等待用户确认后再 commit/push/开 PR。
+
+## 8. PR67 增量（流式会话 / 契约 / 设置 / 试听，未提交）
+
+> 分支 `feat/pr67-streaming-voice-upgrade`（基于本文件对应的 PR66 head `92b10b9`）。
+> 详细修改清单、事件样例、测试输出与未完成项见 `docs/pr67-delivery.md`。
+
+- 流式会话：`session.ready.streaming=true` 能力协商；`reply.delta`（turn_id/seq/text/is_final）、
+  `turn.state streaming/tts_preparing/interrupting/cancelling`、`reply.audio.voice_id`；
+  `SentenceBuffer` + `ChatProvider.generate_stream()` SSE + 逐句审核/逐句提前 TTS/取消清理/`turn_timing` 日志；
+  旧客户端 legacy 路径保持不变。
+- 自定义数字人：统一 avatar v1 契约、质量评分显示、本机 IndexedDB 保存/刷新恢复/删除、2× PNG 导出；
+  照片与 3D 刷新恢复均已浏览器验证；音色同步保持“自定义形象=全部真实可用音色”。
+- 设置：主/人声/环境/音乐音量、字幕字号/透明度、沉浸、摄像头、自动监听、减少动效、性能 HUD 全部持久化；
+  仅主×人声音量当前接到播放器 Gain，环境/音乐待场景音频模块接入。
+- 半双工：`half-duplex.mjs` + `devices.mjs`/`live.mjs` 自动监听、播报抑制麦克风上传、结束恢复、
+  打断强制监听、权限/ASR 失败回退键盘输入（纯函数有测试；真实设备未测）。
+- 音色试听：`POST /api/voices/<id>/preview` 真实 TTS/WAV，失败 503 不伪造；v4 声音弹层逐音色试听；
+  部署文档 `docs/voice-deployment.md`。
+- 场景生活层（`v4/scene-life.mjs`）：复用 `sound-room.mjs`（`sceneTrack` + 环境声/音乐素材）、`room-moments.mjs`
+  （`composeLetter`/`showLetter`）、`scenery.mjs`（场景名）；14 场景环境声/风声/背景音乐渐变，对象独立状态
+  （猫/茶杯/唱片机/台灯/窗帘/便签等，点击与悬停局部反馈、一次性小音效与隐藏式气泡），对话上下文携带
+  `scene_id` + `discovered` 进入模型/审核 context，结束对话生成《普绪喀的回信》（含场景/已发现物件/茶与唱片文案），
+  档案窗口可再次查看最近回信。原 `bindSound`/`bindMoments` 旧 DOM 版未挂载，旧页面保留。
+- 尚未完成：TTS 音素 viseme 实接、真实 DeepSeek/TTS/ASR/麦克风/摄像头/5090 性能与 30 轮/30 分钟稳定性、
+  真机声音听测、录屏、GitHub Actions 实跑；PR67 待提交（用户已同意完成后开 PR）。

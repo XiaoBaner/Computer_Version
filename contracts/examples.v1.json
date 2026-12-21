@@ -711,5 +711,149 @@
         }
       }
     ]
+  },
+  {
+    "id": "streaming-turn",
+    "title": "流式文字事件：delta 序号、句子 id、仅字幕回执与稳定结束",
+    "frames": [
+      {
+        "from": "client",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "session.ready",
+          "audio_output": false,
+          "streaming": true
+        }
+      },
+      {
+        "from": "server",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "turn.state",
+          "turn_id": "R0",
+          "state": "preparing",
+          "reason": "greeting"
+        }
+      },
+      {
+        "from": "server",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "turn.state",
+          "turn_id": "R0",
+          "state": "streaming",
+          "reason": "model_stream"
+        }
+      },
+      {
+        "from": "server",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "reply.delta",
+          "turn_id": "R0",
+          "seq": 0,
+          "text": "你好",
+          "is_final": false
+        }
+      },
+      {
+        "from": "server",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "reply.delta",
+          "turn_id": "R0",
+          "seq": 1,
+          "text": "。",
+          "is_final": false
+        }
+      },
+      {
+        "from": "server",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "reply.text",
+          "turn_id": "R0",
+          "sentence_id": "s1",
+          "text": "你好。",
+          "voice_style": "neutral"
+        }
+      },
+      {
+        "from": "server",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "reply.text",
+          "turn_id": "R0",
+          "sentence_id": "s2",
+          "text": "今天想聊点什么？",
+          "voice_style": "neutral"
+        }
+      },
+      {
+        "from": "server",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "reply.delta",
+          "turn_id": "R0",
+          "seq": 2,
+          "text": "",
+          "is_final": true
+        }
+      },
+      {
+        "from": "client",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "reply.playback",
+          "turn_id": "R0",
+          "sentence_id": "s1",
+          "state": "shown",
+          "t_ms": 10
+        }
+      },
+      {
+        "from": "client",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "reply.playback",
+          "turn_id": "R0",
+          "sentence_id": "s2",
+          "state": "shown",
+          "t_ms": 20
+        }
+      },
+      {
+        "from": "server",
+        "expect": "handle",
+        "message": {
+          "v": 1,
+          "session_id": "S-STREAM",
+          "type": "turn.state",
+          "turn_id": "R0",
+          "state": "ready",
+          "reason": "shown"
+        }
+      }
+    ]
   }
 ]

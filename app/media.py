@@ -151,7 +151,7 @@ class Media:
 
 
 def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None,
-                     trim_silence=None):
+                     trim_silence=None, voice_id=None):
     # 一轮内的句子位置决定开口和收尾的说法，以及句间换气。语速整轮只有
     # conversation.speech_rate_factor 一个来源，这里不再乘系数。
     items = tuple(items)
@@ -168,7 +168,7 @@ def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None,
             stream_sentence(provider, sentence_id, text, style, rate,
                             cancelled, emit, voice,
                             extra=delivery.extra, pause_ms=delivery.pause_ms,
-                            trim_silence=trim)
+                            trim_silence=trim, voice_id=voice_id)
         except (Exception, SystemExit):
             if cancelled():
                 return
@@ -176,12 +176,12 @@ def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None,
             # 只显示字幕。不能跳过失败句、让后一句孤立地响。
             for pending_id, _ in items[index:]:
                 emit("session.error", sentence_id=pending_id, code="TTS_UNAVAILABLE",
-                     message="语音暂不可用，已切换到字幕。", retryable=True)
+                     message="当前语音服务暂不可用，已切换到字幕。", retryable=True)
             return
 
 
 def stream_sentence(provider, sentence_id, text, style, rate, cancelled, emit, voice=None,
-                    extra="", pause_ms=0, trim_silence=False):
+                    extra="", pause_ms=0, trim_silence=False, voice_id=None):
     tail = b""
     sample_rate = None
     seq = 0
@@ -190,8 +190,11 @@ def stream_sentence(provider, sentence_id, text, style, rate, cancelled, emit, v
     chunks = iter(provider(text, style, cancelled, speech_rate=rate, voice=voice, extra=extra))
 
     def publish(pcm, last):
-        emit("reply.audio", sentence_id=sentence_id, seq=seq, sample_rate=sample_rate,
-             codec="pcm_s16le", data=base64.b64encode(pcm).decode("ascii"), is_last=last)
+        fields = dict(sentence_id=sentence_id, seq=seq, sample_rate=sample_rate,
+                      codec="pcm_s16le", data=base64.b64encode(pcm).decode("ascii"), is_last=last)
+        if voice_id:
+            fields["voice_id"] = voice_id
+        emit("reply.audio", **fields)
 
     def push(pcm):
         nonlocal tail, padded, seq

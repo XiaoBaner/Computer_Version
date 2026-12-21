@@ -44,6 +44,7 @@ _FINAL_GRACE_SECONDS = 1.0
 # 首句语音的交付期限。超过这个时间就整轮转字幕；provider 自己的首包
 # 超时更长（实验室 8 s），所以降级时必须取消合成，不能让它继续占着单实例。
 AUDIO_DEADLINE_SECONDS = 3.0
+UI_SCENES = {'lake', 'room', 'rainy', 'urban', 'dian', 'forest', 'hills', 'fog', 'dawn', 'sunset', 'night', 'city', 'rain', 'snow'}
 
 
 @dataclass
@@ -63,6 +64,23 @@ class Turn:
     audio_delivered: set = field(default_factory=set)
     playing: set = field(default_factory=set)
     archived: bool = False
+    # --- incremental streaming (PR67) ---
+    streaming: bool = False
+    stream_events: Queue = field(default_factory=Queue)
+    stream_sentences: list[str] = field(default_factory=list)
+    sentence_ids: list[str] = field(default_factory=list)
+    delta_seq: int = 0
+    delta_started: bool = False
+    delta_finished: bool = False
+    generation_done: bool = False
+    tts_queue: deque = field(default_factory=deque)
+    tts_active: bool = False
+    tts_future: Future | None = None
+    voice_id: str | None = None
+    voice_style: str = "neutral"
+    timing: dict = field(default_factory=dict)
+    sentences_timing: dict = field(default_factory=dict)
+    finished_logged: bool = False
 
 
 @dataclass
@@ -87,6 +105,9 @@ class LogicalSession:
         self.archive_enabled = False
         self.last_turn_id = None
         self.active = None
+        self.scene_id = "default"
+        self.client_scene = "default"
+        self.discovered = []
         self.inputs = {}
         # ASR 分段适配器可能把同一个 input_id 的 segment 补发两次；只保留
         # 最近一批，既挡住重复入缓冲，又不随会话无限增长。
@@ -139,6 +160,9 @@ class LogicalSession:
                 self.active.future.cancel()
             if self.active.audio_future is not None:
                 self.active.audio_future.cancel()
+            if self.active.tts_future is not None:
+                self.active.tts_future.cancel()
+            self.active.tts_queue.clear()
             self.active = None
 
     def refresh_summary(self, logger, ctx, text, history):
@@ -274,6 +298,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     voice_anchor = None          # (收到该块时的 monotonic 秒, 该块的媒体时间戳 ms)
     last_segment_voice_ms = None  # 上一段最后有声的媒体时间戳，用于段间停顿
     emitted = {"key": None}
+    streaming_mode = False
 
     def send(event_type, **fields):
         ws.send(json.dumps(dict(v=1, type=event_type, session_id=session_id, **fields),
@@ -290,9 +315,62 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         emitted["key"] = key
         send("turn.state", turn_id=turn_id, state=name, reason=reason, **fields)
 
+    def _now_ms():
+        return int(time.time() * 1000)
+
+    def timing_mark(turn, key):
+        if turn.timing and turn.timing.get(key) is None:
+            turn.timing[key] = _now_ms()
+
+    def timing_sentence(turn, sentence_id, key, chars=None):
+        item = turn.sentences_timing.setdefault(sentence_id, {"sentenceId": sentence_id})
+        if chars is not None:
+            item.setdefault("chars", chars)
+        if item.get(key) is None:
+            item[key] = _now_ms()
+
+    def init_timing(turn, reason):
+        turn.voice_id = (media.cloud_voice(logical.voice)
+                         or logical.voice or media.default_voice or "")
+        turn.timing = {
+            "turnId": turn.id, "sentenceId": None, "sceneId": logical.scene_id,
+            "voiceId": turn.voice_id,
+            "asrFinalAt": _now_ms() if reason == "voice_input" else None,
+            "modelFirstTokenAt": None, "sentenceReadyAt": None, "ttsRequestAt": None,
+            "firstAudioAt": None, "captionShownAt": None, "cancelAt": None,
+            "audioEndAt": None, "errorCode": None,
+        }
+        turn.sentences_timing = {}
+
+    def finish_timing(turn, error_code=None):
+        if turn is None or turn.finished_logged or not turn.timing:
+            return
+        turn.finished_logged = True
+        if error_code and not turn.timing.get("errorCode"):
+            turn.timing["errorCode"] = error_code
+        record = dict(turn.timing)
+        if record.get("sentenceId") is None and turn.sentence_ids:
+            record["sentenceId"] = turn.sentence_ids[0]
+        sentences = list(turn.sentences_timing.values())
+        record["sentences"] = sentences
+        record["audioQueue"] = [item for item in sentences if item.get("ttsRequestAt") is not None]
+        logger.info("turn_timing %s", json.dumps(record, ensure_ascii=False))
+
     def cancel(turn_id, reason):
-        if logical.active is not None and logical.active.id == turn_id:
+        turn = logical.active
+        if turn is None or turn.id != turn_id:
+            return
+        if turn.streaming:
+            turn.timing["cancelAt"] = _now_ms()
+            state(turn_id, "interrupting", reason)
+            finish_delta(turn)
             logical.stop_turn()
+            finish_timing(turn, "CANCELLED")
+            send("turn.cancel", turn_id=turn_id, reason=reason)
+            state(turn_id, "interrupted", reason)
+        else:
+            logical.stop_turn()
+            finish_timing(turn, "CANCELLED")
             send("turn.cancel", turn_id=turn_id, reason=reason)
             state(turn_id, "interrupted", reason)
 
@@ -313,7 +391,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                        for text in [turn.text, *reply["sentences"]])
 
     def publish(turn, reply):
-        # 生成线程可能在取消后的同一 tick 才完成；取消后不能再吐字幕/音频。
+        # Legacy (non-streaming) delivery path: kept byte-for-byte compatible for
+        # old clients that did not opt into session.ready.streaming=true.
         if logical.active is not turn or turn.cancelled.is_set():
             return
         if can_archive(turn, reply):
@@ -321,13 +400,22 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         for sentence in reply["sentences"]:
             sentence_id = uuid4().hex
             turn.pending[sentence_id] = sentence
+            turn.sentence_ids.append(sentence_id)
             send("reply.text", turn_id=turn.id, sentence_id=sentence_id,
                  text=sentence, voice_style=reply["voice_style"])
+            timing_mark(turn, "sentenceReadyAt")
+            if turn.timing.get("sentenceId") is None:
+                turn.timing["sentenceId"] = sentence_id
+            timing_sentence(turn, sentence_id, "sentenceReadyAt", len(sentence))
         trace = turn.ctx["decision_trace_sink"]
         if trace:
             logger.info("对话审计 session_id=%s turn_id=%s decision=%s sentence_ids=%s",
                         logical.id, turn.id, trace[-1]["outcome"], ",".join(turn.pending))
         if audio_output and turn.pending:
+            timing_mark(turn, "ttsRequestAt")
+            for sentence_id in turn.pending:
+                timing_sentence(turn, sentence_id,
+                                "ttsRequestAt", len(turn.pending[sentence_id]))
             turn.audio_wait.extend(turn.pending)
             turn.audio_deadline = monotonic() + AUDIO_DEADLINE_SECONDS
             rate = service.speech_rate_factor(turn.ctx, turn.text)
@@ -337,13 +425,146 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 partial(enqueue_audio, turn.audio, turn.cancelled.is_set),
                 media.cloud_voice(logical.voice),
                 trim_silence=media.trim_silence,
+                voice_id=turn.voice_id or None,
             )
             if turn.audio_future is None:
                 while turn.audio_wait:
                     audio_error(turn.id, turn.audio_wait.popleft())
 
+    # ------------------------------------------------------------------
+    # Streaming delivery (PR67): the model worker pushes raw deltas and
+    # approved sentences into turn.stream_events; only this WebSocket loop
+    # sends frames and schedules per-sentence TTS in order.
+    def emit_delta(turn, text):
+        if logical.active is not turn or turn.cancelled.is_set():
+            return
+        if not turn.delta_started:
+            turn.delta_started = True
+            if text:
+                timing_mark(turn, "modelFirstTokenAt")
+            state(turn.id, "streaming", "model_stream")
+        send("reply.delta", turn_id=turn.id, seq=turn.delta_seq, text=text, is_final=False)
+        turn.delta_seq += 1
+
+    def finish_delta(turn):
+        if turn.delta_started and not turn.delta_finished and not turn.cancelled.is_set():
+            turn.delta_finished = True
+            send("reply.delta", turn_id=turn.id, seq=turn.delta_seq, text="", is_final=True)
+            turn.delta_seq += 1
+
+    def pump_tts(turn):
+        if (logical.active is not turn or turn.cancelled.is_set() or turn.audio_failed
+                or turn.tts_active or not turn.tts_queue
+                or not audio_output or media.synthesize is None):
+            return
+        sentence_id, text = turn.tts_queue.popleft()
+        if sentence_id not in turn.pending:
+            return pump_tts(turn)
+        turn.tts_active = True
+        timing_mark(turn, "ttsRequestAt")
+        timing_sentence(turn, sentence_id, "ttsRequestAt", len(text))
+        if turn.timing.get("firstAudioAt") is None:
+            state(turn.id, "tts_preparing", "tts_request")
+        if sentence_id not in turn.audio_wait:
+            turn.audio_wait.append(sentence_id)
+        turn.audio_deadline = monotonic() + AUDIO_DEADLINE_SECONDS
+        rate = service.speech_rate_factor(turn.ctx, turn.text)
+        voice_param = media.cloud_voice(logical.voice)
+        cancelled_audio = lambda: turn.cancelled.is_set() or turn.audio_failed
+        turn.tts_future = registry.submit(
+            synthesize_reply, media.synthesize, ((sentence_id, text),),
+            turn.voice_style, rate, cancelled_audio,
+            partial(enqueue_audio, turn.audio, cancelled_audio),
+            voice_param, trim_silence=media.trim_silence,
+            voice_id=turn.voice_id or None,
+        )
+        if turn.tts_future is None:
+            turn.tts_active = False
+            degrade_audio(turn)
+
+    def deliver_sentence(turn, sentence_id, text, voice_style):
+        if logical.active is not turn or turn.cancelled.is_set():
+            return
+        if sentence_id in turn.pending:
+            return
+        voice_style = voice_style or "neutral"
+        turn.pending[sentence_id] = text
+        turn.voice_style = voice_style
+        turn.stream_sentences.append(text)
+        turn.sentence_ids.append(sentence_id)
+        send("reply.text", turn_id=turn.id, sentence_id=sentence_id, text=text,
+             voice_style=voice_style)
+        timing_mark(turn, "sentenceReadyAt")
+        if turn.timing.get("sentenceId") is None:
+            turn.timing["sentenceId"] = sentence_id
+        timing_sentence(turn, sentence_id, "sentenceReadyAt", len(text))
+        if audio_output and media.synthesize is not None and not turn.audio_failed:
+            turn.tts_queue.append((sentence_id, text))
+            pump_tts(turn)
+
+    def drain_stream(turn):
+        if turn is None or not turn.streaming:
+            return
+        while True:
+            try:
+                item = turn.stream_events.get_nowait()
+            except Empty:
+                break
+            if logical.active is not turn or turn.cancelled.is_set():
+                continue
+            if item[0] == "delta":
+                emit_delta(turn, item[1])
+            elif item[0] == "sentence":
+                _, sentence_id, text, voice_style = item
+                deliver_sentence(turn, sentence_id, text, voice_style)
+
+    def deliver_stream():
+        turn = logical.active
+        if turn is None or not turn.streaming:
+            return
+        drain_stream(turn)
+        if turn.tts_active and turn.tts_future is not None and turn.tts_future.done():
+            try:
+                turn.tts_future.result()
+            except Exception:
+                pass
+            turn.tts_future = None
+            turn.tts_active = False
+            # A failed sentence leaves its session.error in turn.audio. Drain
+            # it before considering the next queued sentence, otherwise a fast
+            # worker could start TTS for sentence two right after sentence one
+            # failed and before degrade_audio runs.
+            deliver_audio()
+        if not turn.tts_active:
+            pump_tts(turn)
+
+    def publish_streaming(turn, reply):
+        if logical.active is not turn or turn.cancelled.is_set():
+            return
+        if can_archive(turn, reply):
+            turn.archived = archive("archive_turn", turn.id, turn.text)
+        voice_style = reply.get("voice_style", "neutral")
+        already = list(turn.stream_sentences)
+        matched = 0
+        for sentence in reply["sentences"]:
+            if matched < len(already) and already[matched] == sentence:
+                matched += 1
+                continue
+            deliver_sentence(turn, uuid4().hex, sentence, voice_style)
+        trace = turn.ctx["decision_trace_sink"]
+        if trace:
+            logger.info("对话审计 session_id=%s turn_id=%s decision=%s sentence_ids=%s",
+                        logical.id, turn.id, trace[-1]["outcome"], ",".join(turn.sentence_ids))
+        turn.generation_done = True
+        finish_delta(turn)
+        if not turn.pending and not turn.tts_active and not turn.tts_queue:
+            logical.stop_turn()
+            timing_mark(turn, "audioEndAt")
+            finish_timing(turn)
+            state(turn.id, "ready", "stream_complete")
+
     def audio_error(turn_id, sentence_id):
-        error("TTS_UNAVAILABLE", "语音暂不可用，已切换到字幕。", retryable=True,
+        error("TTS_UNAVAILABLE", "当前语音服务暂不可用，已切换到字幕。", retryable=True,
               turn_id=turn_id, sentence_id=sentence_id)
 
     def degrade_audio(turn):
@@ -352,11 +573,22 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if turn.audio_failed:
             return
         turn.audio_failed = True
-        # 整轮已经转字幕：同时取消合成线程。实验室首包超时是 8 s，若只等
-        # 3 s 的交付期限而不取消，单实例会继续算一段用户已经听不到的音频。
-        turn.cancelled.set()
-        for sentence in list(turn.audio_wait):
-            audio_error(turn.id, sentence)
+        if turn.timing:
+            turn.timing["errorCode"] = "TTS_UNAVAILABLE"
+        waiting = list(turn.audio_wait)
+        if turn.streaming:
+            # Keep the model stream alive: only speech is downgraded. The
+            # remaining text sentences still arrive as captions.
+            turn.tts_queue.clear()
+            turn.audio_wait.clear()
+            for sentence in waiting:
+                turn.sentences_timing.setdefault(sentence, {"sentenceId": sentence})["errorCode"] = "TTS_UNAVAILABLE"
+                audio_error(turn.id, sentence)
+        else:
+            turn.cancelled.set()
+            for sentence in waiting:
+                turn.sentences_timing.setdefault(sentence, {"sentenceId": sentence})["errorCode"] = "TTS_UNAVAILABLE"
+                audio_error(turn.id, sentence)
 
     def deliver_audio():
         turn = logical.active
@@ -383,6 +615,9 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 continue
             if sentence in turn.pending:
                 send(kind, turn_id=turn.id, **fields)
+                if kind == "reply.audio":
+                    timing_mark(turn, "firstAudioAt")
+                    timing_sentence(turn, sentence, "firstAudioAt")
             if fields.get("is_last"):
                 turn.audio_delivered.add(sentence)
                 turn.audio_wait.remove(sentence)
@@ -393,20 +628,37 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             # 字幕（文字已单独送达），迟到的音频块在下面被丢弃。
             degrade_audio(turn)
 
+    def remember_context(frame):
+        scene_id = frame.get("scene_id")
+        if isinstance(scene_id, str) and scene_id in UI_SCENES:
+            logical.client_scene = scene_id
+        discovered = frame.get("discovered")
+        if isinstance(discovered, list):
+            logical.discovered = [item for item in discovered
+                                  if isinstance(item, str) and 0 < len(item) <= 80][:64]
+
     def begin():
         if logical.opened:
             state(logical.last_turn_id, "ready", "reconnected")
             return
         turn = Turn()
+        turn.streaming = streaming_mode
         logical.opened = True
         logical.archive_enabled = archive("start_archive_session")
         logical.last_turn_id = turn.id
         logical.active = turn
         turn.ctx = logical.context(turn.id)
+        turn.ctx["scene_id"] = logical.client_scene
+        turn.ctx["discovered_objects"] = list(logical.discovered)
+        init_timing(turn, "greeting")
         state(turn.id, "preparing", "greeting")
-        publish(turn, service.opening(turn.ctx))
+        reply = service.opening(turn.ctx)
+        if turn.streaming:
+            publish_streaming(turn, reply)
+        else:
+            publish(turn, reply)
 
-    def accept_text(input_id, text, reason, *, turn_id=None):
+    def accept_text(input_id, text, reason, *, turn_id=None, context_frame=None):
         text = text.strip()
         # 键盘仍有 2000 字上限；语音独白可以长得多，不能因为 3 分钟就被拒。
         limit = 8_000 if reason == "voice_input" else 2_000
@@ -420,18 +672,32 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             else:
                 error("CONFLICT", "同一个 input_id 已用于其他文字。")
             return
+        if context_frame is not None:
+            remember_context(context_frame)
         turn = Turn() if turn_id is None else Turn(id=turn_id)
+        turn.streaming = streaming_mode
         if logical.active is not None and logical.active.id != turn.id:
             cancel(logical.active.id, "barge_in" if reason == "voice_input" else "new_input")
         logical.turn_seq += 1
         turn.ctx = logical.context(turn.id, input_id)
+        turn.ctx["scene_id"] = logical.client_scene
+        turn.ctx["discovered_objects"] = list(logical.discovered)
         turn.text = text
+        init_timing(turn, reason)
+        if turn.streaming:
+            def push_delta(fragment, target=turn):
+                target.stream_events.put(("delta", fragment))
+            def push_sentence(sentence, style, target=turn):
+                target.stream_events.put(("sentence", uuid4().hex, sentence, style))
+            turn.ctx["_stream_hooks"] = {"delta": push_delta, "sentence": push_sentence}
         seconds = (EXTENDED_TURN_SECONDS
                    if service.reply_mode(text) == service.EXTENDED else TURN_SECONDS)
         turn.deadline = monotonic() + seconds
         turn.ctx["provider_deadline"] = turn.deadline - DELIVERY_MARGIN_SECONDS
         turn.future = registry.submit(service.respond, turn.ctx, text, turn.cancelled.is_set)
         if turn.future is None:
+            turn.timing["errorCode"] = "MODEL_TIMEOUT"
+            finish_timing(turn)
             error("MODEL_TIMEOUT", "服务繁忙，请重试。", retryable=True)
             return
         logical.active = turn
@@ -455,6 +721,9 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if turn is None or turn.future is None:
             return
         if monotonic() >= turn.deadline:
+            turn.timing["errorCode"] = "MODEL_TIMEOUT"
+            timing_mark(turn, "audioEndAt")
+            finish_timing(turn)
             logical.stop_turn()
             state(turn.id, "ready", "reply_failed")
             error("MODEL_TIMEOUT", "回复等待超时，请重新发送。", retryable=True, turn_id=turn.id)
@@ -465,11 +734,16 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             reply = turn.future.result()
         except Exception:
             logger.exception("文字回复失败")
+            turn.timing["errorCode"] = "MODEL_TIMEOUT"
+            timing_mark(turn, "audioEndAt")
+            finish_timing(turn)
             logical.stop_turn()
             state(turn.id, "ready", "reply_failed")
             error("MODEL_TIMEOUT", "暂时无法回复，请重新提交。", retryable=True, turn_id=turn.id)
         else:
             turn.future = None
+            if turn.streaming:
+                drain_stream(turn)
             try:
                 result = memory_event(turn.ctx, turn.text, reply.get("memory_draft"))
             except DomainError as exc:
@@ -478,9 +752,15 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 if result:
                     send(result[0], **result[1])
             if reply.get("intent") == "practice":
+                logical.scene_id = "practice"
+                if turn.timing:
+                    turn.timing["sceneId"] = "practice"
                 send("scene.set", turn_id=turn.id, scene_id="practice",
                      transition_ms=350, reason="practice")
-            publish(turn, reply)
+            if turn.streaming:
+                publish_streaming(turn, reply)
+            else:
+                publish(turn, reply)
 
     def playback(frame):
         turn = logical.active
@@ -488,19 +768,27 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if turn is None or turn.id != frame["turn_id"] or sentence_id not in turn.pending:
             return
         receipt = frame["state"]
+        if receipt in ("started", "shown"):
+            timing_mark(turn, "captionShownAt")
+            timing_sentence(turn, sentence_id, "captionShownAt")
         if receipt == "started" and sentence_id not in turn.playing:
             turn.playing.add(sentence_id)
             state(turn.id, "speaking", "playback_started")
         if receipt == "shown" or (receipt == "ended" and sentence_id in turn.audio_delivered):
             text = turn.pending.pop(sentence_id)
             turn.playing.discard(sentence_id)
+            if receipt == "ended":
+                timing_sentence(turn, sentence_id, "audioEndAt")
             if turn.archived:
                 archive("archive_sentence", turn.id, sentence_id, text)
             logical.history.append({"role": "assistant", "text": text,
                                     "turn_id": turn.id, "ts": time.time()})
             if not turn.pending:
-                logical.stop_turn()
-                state(turn.id, "ready", receipt)
+                if not turn.streaming or turn.generation_done:
+                    logical.stop_turn()
+                    timing_mark(turn, "audioEndAt")
+                    finish_timing(turn)
+                    state(turn.id, "ready", receipt)
 
     def enqueue_transcript(input_id, text, is_final):
         asr_events.put(("transcript", (input_id, text, is_final)))
@@ -749,19 +1037,21 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         logical.voice = voice_id
 
     def handle(frame):
-        nonlocal audio_output
+        nonlocal audio_output, streaming_mode
         if frame["session_id"] != logical.id:
             error("SESSION_EXPIRED", "请重新初始化当前页面。", retryable=True)
             return
         kind = frame["type"]
         if kind == "input.text":
-            accept_text(frame["input_id"], frame["text"], "input")
+            accept_text(frame["input_id"], frame["text"], "input", context_frame=frame)
         elif kind == "turn.cancel":
             cancel(frame["turn_id"], frame["reason"])
         elif kind == "reply.playback":
             playback(frame)
         elif kind == "session.ready":
             audio_output = frame["audio_output"] and media.synthesize is not None
+            streaming_mode = bool(frame.get("streaming"))
+            remember_context(frame)
             select_voice(frame.get("voice"))
         elif kind == "input.audio":
             audio_input(frame)
@@ -826,6 +1116,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         with logical.lock:
             if logical.owner is owner:
                 audio_output = frame["audio_output"] and media.synthesize is not None
+                streaming_mode = bool(frame.get("streaming"))
+                remember_context(frame)
                 select_voice(frame.get("voice"))
                 begin()
         while True:
@@ -845,6 +1137,10 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                             handle(frame)
                 deliver_asr()
                 deliver_utterance()
+                # Drain any finished TTS frames/errors before considering the
+                # next queued sentence for synthesis.
+                deliver_audio()
+                deliver_stream()
                 deliver_result()
                 deliver_audio()
     except (ConnectionClosed, ConnectionError):
@@ -854,6 +1150,9 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if logical is not None:
             with logical.lock:
                 if logical.owner is owner:
+                    if logical.active is not None:
+                        timing_mark(logical.active, "cancelAt")
+                        finish_timing(logical.active, "CONNECTION_CLOSED")
                     logical.stop_turn()
                     logical.owner = None
                     logical.clear_live_vision()

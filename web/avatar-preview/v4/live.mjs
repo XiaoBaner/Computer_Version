@@ -10,6 +10,8 @@ import { closeRemoteSession } from "../user-ui.mjs";
 import { deriveUnifiedState, stateLabel, STATE_TONE } from "./session-state.mjs";
 import { initAvatar } from "./avatar.mjs";
 import { initSceneryEntry } from "./scenery-entry.mjs";
+import { initSceneLife } from "./scene-life.mjs";
+import { decideHalfDuplex, shouldReleaseInterrupt } from "./half-duplex.mjs";
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -32,6 +34,7 @@ if (params.get('live') !== '0') {
 const rolePop = ensureRolePopover();
 wireRoleMenu();
 wireDemoDock();
+let liveSettingsHook = null;
 
 // Custom digital human (photo -> dynamic portrait, 3D forge, presets) lives inside v4.
 // Both live and local prototype modes share the same avatar controller and role sync.
@@ -43,6 +46,13 @@ window.__psycheOnRole = (id, role, opts) => {
 avatarCtl = initAvatar();
 window.__psycheAvatar = avatarCtl;
 initSceneryEntry();
+const sceneLife = initSceneLife();
+window.__psycheSceneLife = sceneLife;
+window.__psycheApplySettings = (next) => {
+  if (sceneLife) sceneLife.applySettings(next);
+  if (liveSettingsHook) liveSettingsHook(next);
+};
+if (sceneLife && window.__psycheGetSettings) sceneLife.applySettings(window.__psycheGetSettings());
 
 if (catalog) startLive();
 else demoMode();
@@ -153,6 +163,9 @@ function startLive() {
   let session = null, devices = null, bootstrap = null, connection = null, memoryView = null, memoryBound = false;
   let connected = false, everConnected = false, speechOn = false, ttsOn = false, voiceId = null, currentView = null, lastError = '';
   let greeting = false, asrFinal = false, ended = false;
+  let autoListen = false, micPermission = 'unknown', forceListen = false, micManualOff = false, halfState = null;
+  const conversation = [];
+  const seenInputs = new Set();
 
   stage.classList.add('live');
   if (brand) brand.textContent = '连接中…';
@@ -213,6 +226,54 @@ function startLive() {
     if (currentView) renderFlow(currentView);
   };
 
+  function settingsNow() {
+    try { return window.__psycheGetSettings ? window.__psycheGetSettings() : {}; } catch (e) { return {}; }
+  }
+  function updateHalfDuplex() {
+    const mic = $('microphone'), micOpt = $('microphone-option');
+    const asrAvailable = !!(bootstrap && bootstrap.features && bootstrap.features.asr && micOpt && !micOpt.hidden);
+    if (!autoListen) {
+      halfState = decideHalfDuplex({ mode: 'manual', asrAvailable, connected, micOn: !!(mic && mic.checked) });
+      if (micLabel) micLabel.textContent = halfState.label;
+      return;
+    }
+    if (!connected) { forceListen = false; }
+    if (forceListen && currentView && shouldReleaseInterrupt(currentView.state, connected)) forceListen = false;
+    halfState = decideHalfDuplex({
+      mode: 'auto', asrAvailable, permission: micPermission, connected,
+      turnState: (currentView && currentView.state) || 'ready', speechOn,
+      micOn: !!(mic && mic.checked), forceListen,
+    });
+    if (mic && halfState.wantMic && !mic.checked && !micManualOff && asrAvailable && connected) {
+      mic.checked = true;
+      mic.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (mic && !halfState.wantMic && mic.checked && micPermission === 'denied') {
+      mic.checked = false;
+      mic.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (micLabel) micLabel.textContent = halfState.label;
+    const on = !!(mic && mic.checked);
+    if (micBtn) { micBtn.classList.toggle('on', on); micBtn.classList.toggle('off', !on); }
+  }
+  function applyRuntimeSettings(s) {
+    if (!s) return;
+    const wasAuto = autoListen;
+    autoListen = s.autoListen === true;
+    if (autoListen && !wasAuto) { micPermission = 'unknown'; micManualOff = false; forceListen = false; }
+    if (session && session.setVolume) {
+      const master = Number.isFinite(Number(s.masterVolume)) ? Number(s.masterVolume) / 100 : 1;
+      const voice = Number.isFinite(Number(s.voiceVolume)) ? Number(s.voiceVolume) / 100 : 1;
+      session.setVolume(Math.max(0, Math.min(1, master * voice)));
+    }
+    const cam = $('camera'), camOpt = $('camera-option');
+    if (cam && camOpt && !camOpt.hidden) {
+      const want = s.camera === true;
+      if (cam.checked !== want) { cam.checked = want; cam.dispatchEvent(new Event('change', { bubbles: true })); }
+    }
+    updateHalfDuplex();
+  }
+  liveSettingsHook = applyRuntimeSettings;
   function updateDock() {
     const micBox = $('microphone'), micOpt = $('microphone-option');
     const camBox = $('camera'), camOpt = $('camera-option');
@@ -221,7 +282,7 @@ function startLive() {
     let camCan = !!(camOpt && !camOpt.hidden && connected);
     if (ended) { micCan = false; camCan = false; }
     if (micBtn) { micBtn.disabled = !micCan; micBtn.classList.toggle('on', micOn); micBtn.classList.toggle('off', !micOn); micBtn.setAttribute('aria-pressed', String(micOn)); }
-    if (micLabel) micLabel.textContent = micOn ? '麦克风开' : '麦克风关';
+    if (micLabel) micLabel.textContent = autoListen && halfState ? halfState.label : (micOn ? '麦克风开' : '麦克风关');
     if (camBtn) { camBtn.disabled = !camCan; camBtn.classList.toggle('on', camOn); camBtn.classList.toggle('off', !camOn); camBtn.setAttribute('aria-pressed', String(camOn)); }
     if (camLabel) camLabel.textContent = camOn ? '摄像头开' : '摄像头关';
     const roleId = window.__psycheRole ? window.__psycheRole() : 'psyche';
@@ -232,28 +293,40 @@ function startLive() {
     if (ended) { if (interruptBtn) interruptBtn.disabled = true; if (sendBtn) sendBtn.disabled = true; if (input) input.disabled = true; return; }
     if (interruptBtn) {
       const active = !!(session && session.getActiveTurn && session.getActiveTurn());
-      const busy = !!(currentView && (currentView.state === 'preparing' || currentView.state === 'speaking'));
+      const busy = !!(currentView && ['preparing', 'streaming', 'tts_preparing', 'speaking', 'interrupting'].includes(currentView.state));
       interruptBtn.disabled = !(connected && (active || busy));
     }
     if (sendBtn) sendBtn.disabled = !connected;
     if (input) input.disabled = !connected;
+    updateHalfDuplex();
   }
   function renderFlow(view) {
     if (!view) return;
     const roleName = (window.__psycheRoleName && window.__psycheRoleName()) || '普绪喀';
     const lines = view.replyProgress?.lines || [];
+    const streamed = view.streaming ? (view.streamText || '') : '';
     let prevText = '', curText = '', meta = '', barPct = 0, speaking = false;
     let textOnly = false;
+    let streaming = false;
     if (lines.length) {
       const started = lines.findIndex((l) => l.status === 'started');
       const done = lines.filter((l) => l.status === 'ended' || l.status === 'shown').length;
       const line = lines[started >= 0 ? started : 0];
-      if (started < 0 && done === lines.length) {
+      if (started < 0 && done === lines.length && !streamed) {
         // no audio was played (TTS unavailable / text-only): show the whole shown reply together
         textOnly = true;
         curText = lines.map((l) => l.text).join('');
         barPct = 100;
         meta = roleName + ' · 第 1–' + lines.length + ' 句 · 仅字幕';
+      } else if (started < 0 && streamed) {
+        // Model is still streaming: prefer real reply.delta text over stale lines.
+        const approved = lines.map((l) => l.text).join('');
+        const tail = streamed.startsWith(approved) ? streamed.slice(approved.length) : streamed;
+        curText = tail || streamed;
+        prevText = '';
+        barPct = Math.min(92, Math.max(12, Math.round(done / Math.max(1, lines.length + (tail ? 1 : 0)) * 100)));
+        meta = roleName + ' · 文字生成中' + (tail ? ' · 第 ' + (lines.length + 1) + ' 句' : '');
+        streaming = true;
       } else {
         const cur = started >= 0 ? started : 0;
         const before = lines.slice(0, cur).filter((l) => l.text);
@@ -264,6 +337,11 @@ function startLive() {
         const zh = { started: '正在说', queued: '准备中', pending: '准备中', ended: '已播完', shown: '已显示', cancelled: '已打断', failed: '语音失败 · 仅字幕' }[line?.status] || '准备中';
         meta = roleName + ' · 第 ' + (cur + 1) + ' 句 / 共 ' + lines.length + ' 句 · ' + zh;
       }
+    } else if (streamed) {
+      curText = streamed;
+      meta = roleName + ' · 文字生成中';
+      barPct = 16;
+      streaming = true;
     } else if (view.caption) { curText = view.caption; meta = roleName + ' · 字幕'; }
     if (view.transcriptDraft) prevText = '你：' + view.transcriptDraft;
     else if (view.transcript) prevText = '你：' + view.transcript;
@@ -271,7 +349,7 @@ function startLive() {
     flowMeta.textContent = meta || roleName + ' · 等待回应';
     flowBar.style.width = barPct + '%';
     const chars = Array.from(curText || '');
-    flowCurrent.replaceChildren(...chars.map((ch) => { const s = document.createElement('span'); s.className = 'ch' + (speaking || textOnly || !lines.length ? ' on' : ''); s.textContent = ch; return s; }));
+    flowCurrent.replaceChildren(...chars.map((ch) => { const s = document.createElement('span'); s.className = 'ch' + (speaking || streaming || textOnly || !lines.length ? ' on' : ''); s.textContent = ch; return s; }));
   }
   function renderState(view) {
     const unified = deriveUnifiedState(view, { everConnected, errorCode: lastError, asrFinal, greeting });
@@ -313,6 +391,7 @@ function startLive() {
     if (ended) return;
     currentView = next;
     if (avatarCtl) avatarCtl.setView(next);
+    if (window.__psycheSceneLife) window.__psycheSceneLife.setDialogueState(next.state);
     if (next.connected && !connected) { connected = true; if (brand) brand.textContent = '会话已连接'; if (brandDot) brandDot.className = 'dot'; }
     if (next.transcriptDraft || next.transcript) asrFinal = false;
     renderState(next);
@@ -321,6 +400,11 @@ function startLive() {
   }
   function onEvent(event, result) {
     if (result !== 'handle') return;
+    if (event.type === 'transcript' && event.is_final && event.text && !seenInputs.has(event.input_id)) {
+      seenInputs.add(event.input_id);
+      conversation.push({ role: 'user', text: event.text });
+    }
+    if (event.type === 'reply.text' && event.text) conversation.push({ role: 'assistant', text: event.text });
     if (event.type === 'reply.text') greeting = event.reason === 'greeting' || greeting;
     if (event.type === 'turn.state' && event.state === 'speaking') greeting = false;
     if (event.type === 'transcript' && event.is_final) { asrFinal = true; setTimeout(() => { asrFinal = false; if (currentView) renderState(currentView); }, 900); }
@@ -338,7 +422,14 @@ function startLive() {
       e.preventDefault();
       const text = input.value.trim(); if (!text) return;
       if (!connected) { toast('尚未连接会话', '连接恢复后再发送，输入内容已保留。'); return; }
-      const ok = conn.submit(text);
+      if (autoListen && currentView && ['speaking', 'tts_preparing', 'preparing'].includes(currentView.state)) {
+        forceListen = true; updateHalfDuplex();
+      }
+      const context = {
+        scene_id: window.__psyche && window.__psyche.scene ? window.__psyche.scene() : undefined,
+        discovered: window.__psyche && window.__psyche.discovered ? window.__psyche.discovered() : [],
+      };
+      const ok = conn.submit(text, context);
       if (ok === false) { toast('发送失败', '连接暂不可用，输入内容已保留。'); return; }
       input.value = '';
     });
@@ -357,7 +448,12 @@ function startLive() {
       updateDock();
       if (!speechOn && next) toast('浏览器未允许播放语音', '请检查浏览器自动播放权限后重试。');
     });
-    interruptBtn.addEventListener('click', () => { const s = getSession(); if (s) s.interrupt('barge_in', s.getActiveTurn?.()); });
+    interruptBtn.addEventListener('click', () => {
+      const s = getSession();
+      if (autoListen) { forceListen = true; updateHalfDuplex(); }
+      if (s) s.interrupt('barge_in', s.getActiveTurn?.());
+      if (autoListen) setTimeout(() => updateHalfDuplex(), 250);
+    });
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
 
     // real end-session (take over the menu item from the local prototype handler)
@@ -392,6 +488,7 @@ function startLive() {
       try { s?.interrupt('user_end', s.getActiveTurn?.()); } catch (e) {}
       const status = await closeRemoteSession({ session_id: data.session_id, features: data.features }).catch(() => '本页对话已结束，未能确认服务端关闭状态。');
       ended = true; try { s?.disconnect(); } catch (e) {}
+      try { connection?.dispose?.(); } catch (e) {}
       connected = false; speechOn = false;
       if (brand) brand.textContent = '会话已结束';
       if (brandDot) brandDot.className = 'dot off';
@@ -400,6 +497,14 @@ function startLive() {
       updateDock();
       pop.innerHTML = '<h3>对话已结束</h3><div style="font-size:12.5px;line-height:1.7;opacity:.9;position:relative" data-end-status>' + status + '</div><div class="row"><button type="button" data-end-restart>重新开始</button></div>';
       pop.querySelector('[data-end-restart]').onclick = () => location.reload();
+      const life = window.__psycheSceneLife;
+      if (life) {
+        try {
+          const userTurns = conversation.filter((m) => m.role === 'user').length;
+          life.finish({ turns: userTurns, messages: conversation.slice() });
+          setTimeout(() => { try { life.showLetter(); } catch (e) {} }, 80);
+        } catch (e) {}
+      }
     };
   }
 
@@ -412,6 +517,11 @@ function startLive() {
       onBootstrap(data);
       session = mountSession(data, send, {
         startCapture,
+        streaming: true,
+        sceneContext: () => ({
+          scene_id: window.__psyche && window.__psyche.scene ? window.__psyche.scene() : undefined,
+          discovered: window.__psyche && window.__psyche.discovered ? window.__psyche.discovered() : [],
+        }),
         onView(next) { onView(next); },
         onEvent(event, result) { onEvent(event, result); },
       });
@@ -423,7 +533,17 @@ function startLive() {
           memoryBound = true; memoryView = bindMemories(host, { reveal: false }); memoryView.refresh();
         }).catch(() => {});
       }
-      devices = bindDevices(data, session, { startCapture, nowMs: () => performance.now(), onCameraState() { updateDock(); }, onVisionObservation() {} });
+      devices = bindDevices(data, session, {
+        startCapture, nowMs: () => performance.now(), onCameraState() { updateDock(); }, onVisionObservation() {},
+        shouldSuppressAudio: () => autoListen && !!halfState && halfState.suppressAudio,
+        onMicrophoneState(ok, error) {
+          if (ok) { micPermission = 'granted'; micManualOff = false; }
+          else if (error) { micPermission = 'denied'; }
+          else { micManualOff = true; }
+          updateDock();
+        },
+      });
+      applyRuntimeSettings(settingsNow());
       updateDock();
       return session;
     },

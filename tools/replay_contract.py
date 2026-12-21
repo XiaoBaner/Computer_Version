@@ -122,9 +122,9 @@ def expected_handling(message, cancelled):
         if turn in cancelled:
             return "already_cancelled"
         cancelled.add(turn)
-    if turn in cancelled and kind in {"reply.text", "reply.audio", "scene.set"}:
+    if turn in cancelled and kind in {"reply.text", "reply.delta", "reply.audio", "scene.set"}:
         return "drop_cancelled"
-    if turn in cancelled and kind == "turn.state" and message["state"] != "interrupted":
+    if turn in cancelled and kind == "turn.state" and message["state"] not in {"interrupted", "interrupting"}:
         return "drop_cancelled"
     if turn in cancelled and kind == "reply.playback" and message["state"] != "cancelled":
         return "drop_cancelled"

@@ -3,11 +3,12 @@
 import json
 import logging
 import os
+import struct
 from pathlib import Path
 from secrets import token_hex
 from uuid import uuid4
 
-from flask import Flask, jsonify, redirect, render_template, request, send_from_directory, session
+from flask import Flask, Response, jsonify, redirect, render_template, request, send_from_directory, session
 from flask_sock import Sock
 
 from conversation import service
@@ -194,6 +195,46 @@ def create_app(config=None):
     @app.get("/api/memories")
     def memories():
         return {"items": service.list_memories(current_user())}
+
+    @app.post("/api/voices/<voice_id>/preview")
+    def voice_preview(voice_id):
+        """Real TTS preview for one selectable voice; never fakes success."""
+        current_user()
+        known = {voice["id"] for voice in media.voices}
+        if voice_id not in known:
+            raise DomainError(404, "VOICE_NOT_FOUND", "这个音色当前不可用。")
+        if media.synthesize is None:
+            raise DomainError(503, "TTS_UNAVAILABLE", "当前语音服务暂不可用。")
+        sample = "你好，我在这里。今天想聊点什么？"
+        max_bytes = 8 * 24000 * 2
+        chunks = []
+        total = 0
+        rate = None
+        try:
+            for pcm, hz in media.synthesize(sample, "neutral", lambda: False,
+                                            speech_rate=1.0,
+                                            voice=media.cloud_voice(voice_id)):
+                if (not isinstance(pcm, bytes) or not pcm or len(pcm) % 2
+                        or type(hz) is not int or hz not in (16000, 22050, 24000)):
+                    raise ValueError("TTS returned invalid PCM")
+                if rate is None:
+                    rate = hz
+                elif rate != hz:
+                    raise ValueError("TTS sample rate changed mid-stream")
+                total += len(pcm)
+                if total > max_bytes:
+                    raise ValueError("TTS preview too long")
+                chunks.append(pcm)
+        except Exception:
+            app.logger.warning("音色试听失败 voice_id=%s", voice_id)
+            raise DomainError(503, "TTS_UNAVAILABLE", "当前语音服务暂不可用。")
+        if not chunks or rate is None:
+            raise DomainError(503, "TTS_UNAVAILABLE", "当前语音服务暂不可用。")
+        data = b"".join(chunks)
+        header = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(data), b"WAVE",
+                             b"fmt ", 16, 1, 1, rate, rate * 2, 2, 16, b"data", len(data))
+        return Response(header + data, mimetype="audio/wav",
+                        headers={"Cache-Control": "no-store", "X-Voice-ID": voice_id})
 
     @app.delete("/api/session/<session_id>")
     def close_session(session_id):

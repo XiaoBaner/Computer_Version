@@ -1,5 +1,6 @@
 // Local, single-frame reconstruction. Only the render rig lives past generation.
 import { createPortrait } from "./portrait-rig.mjs";
+import { qualityFromFace } from "./v4/avatar-contract.mjs";
 
 export function validateFace(faces, width, height) {
   if (!faces.length) throw Error("没看清脸部，请换一张清晰、光线均匀的正面照。");
@@ -63,7 +64,9 @@ export async function analyze(canvas, signal, report) {
     detector=await FaceLandmarker.createFromOptions(files,{...options("face_landmarker.task"),numFaces:2});
     signal.throwIfAborted();
     loading=false;
-    const p=validateFace(detector.detect(canvas).faceLandmarks,canvas.width,canvas.height);
+    const detected=detector.detect(canvas).faceLandmarks;
+    const p=validateFace(detected,canvas.width,canvas.height);
+    const quality=qualityFromFace({points:p,width:canvas.width,height:canvas.height,faceCount:detected.length});
     detector.close();
     detector=null;
     report("正在分离发丝和肩部…");
@@ -78,7 +81,18 @@ export async function analyze(canvas, signal, report) {
     report("正在连接眼神、表情和口型…");
     await new Promise(resolve=>requestAnimationFrame(resolve));
     signal.throwIfAborted();
-    return createPortrait(canvas,p,FaceLandmarker);
+    const rig=createPortrait(canvas,p,FaceLandmarker);
+    const transparentAsset=canvas.toDataURL("image/png");
+    rig.avatarMeta={
+      avatarId:"local-photo-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,7),
+      landmarks:{points:p,width:canvas.width,height:canvas.height},
+      quality:quality.quality,
+      qualityIssues:quality.issues,
+      transparentAsset,
+      sourceImage:transparentAsset,
+      rigManifest:{type:"pr65-webgl2",version:1,canvas:{width:1086,height:1448}},
+    };
+    return rig;
   } catch (error) {
     signal.throwIfAborted();
     if (loading) throw Error("本机的人像模型没有初始化成功。请刷新重试；如仍失败，请检查浏览器硬件加速、网络连接，或由部署者运行 python tools/setup_photo_fit.py 后刷新。");

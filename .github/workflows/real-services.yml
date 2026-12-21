@@ -1,0 +1,40 @@
+# Optional, manually triggered real-service smoke check (PR67).
+# Secrets are never printed; workflows triggered by pull_request do not receive them.
+name: real-services-optional
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type RUN to call the configured real LLM/TTS services"
+        required: true
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  real-smoke:
+    if: github.event.inputs.confirm == 'RUN'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: |
+          python -m pip install --upgrade pip==24.3.1
+          python -m pip install -r requirements.txt
+      - name: Real LLM stream + real TTS preview smoke
+        env:
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_REVIEW_MODEL: ${{ secrets.LLM_REVIEW_MODEL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          PSYCHE_TTS_BACKEND: ${{ secrets.PSYCHE_TTS_BACKEND }}
+          PSYCHE_TTS_URL: ${{ secrets.PSYCHE_TTS_URL }}
+          PSYCHE_TTS_TOKEN: ${{ secrets.PSYCHE_TTS_TOKEN }}
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          DASHSCOPE_API_HOST: ${{ secrets.DASHSCOPE_API_HOST }}
+        run: python tools/real_service_check.py

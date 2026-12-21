@@ -117,6 +117,7 @@ class ChatProvider:
         self._probing = False
         self.transport = transport or build_opener(NoRedirect(), WatchedHTTPHandler(), WatchedHTTPSHandler()).open
         self.generate_prompt = (PROMPTS / "generate.txt").read_text(encoding="utf-8")
+        self.generate_stream_prompt = (PROMPTS / "generate_stream.txt").read_text(encoding="utf-8")
         self.review_prompt = (PROMPTS / "review.txt").read_text(encoding="utf-8")
 
     @classmethod
@@ -207,6 +208,94 @@ class ChatProvider:
                               temperature=0.5, timeout=self.extended_timeout)
         return self._chat(self.model, self.generate_prompt, context, 600,
                           response_format=self.reply_format, temperature=0.5)
+
+    def generate_stream(self, context):
+        """Real streaming generation: yields text deltas as the provider sends them.
+
+        The streaming prompt requests plain text instead of the strict JSON
+        envelope; service.py buffers sentences, reviews every complete sentence
+        independently and only then hands it to captions/TTS.  A provider
+        response that ignores ``stream`` and returns one JSON body is still
+        accepted and yielded as a single delta.
+        """
+        extended = context.get("reply_mode") == "extended"
+        max_tokens = 2000 if extended else 600
+        timeout = self.extended_timeout if extended else None
+        yield from self._chat_stream(self.model, self.generate_stream_prompt, context,
+                                     max_tokens, temperature=0.5, timeout=timeout)
+
+    def _chat_stream(self, model, prompt, data, max_tokens, *, temperature=0,
+                     timeout=None):
+        payload = {"model": model, "temperature": temperature, "max_tokens": max_tokens,
+                   "stream": True, "messages": [
+                       {"role": "system", "content": prompt},
+                       {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]}
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        req = Request(self.endpoint, data=json.dumps(payload).encode(), headers=headers,
+                      method="POST")
+        turn_deadline = deadline.provider_deadline.get()
+        expires = deadline.monotonic() + (self.timeout if timeout is None else timeout)
+        if turn_deadline is not None:
+            expires = min(expires, turn_deadline)
+        remaining = deadline.remaining(expires)
+        if remaining <= 0:
+            raise TimeoutError("回复模型预算已用完。")
+        with RequestLease(expires) as lease:
+            with self.transport(req, timeout=remaining) as response:
+                for text in self._stream_text(response, lease):
+                    lease.checkpoint()
+                    yield text
+
+    @staticmethod
+    def _envelope_text(envelope):
+        if not isinstance(envelope, dict):
+            return
+        if envelope.get("error"):
+            raise ValueError("供应商流式响应返回错误。")
+        choices = envelope.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            return
+        choice = choices[0]
+        for key in ("delta", "message"):
+            part = choice.get(key)
+            if isinstance(part, dict) and isinstance(part.get("content"), str):
+                content = part["content"]
+                if content:
+                    yield content
+                    return
+
+    def _stream_text(self, response, lease):
+        readline = getattr(response, "readline", None)
+        if readline is None:
+            # Some injected transports only expose read(); split SSE lines ourselves.
+            body = _read_response(response, lease).decode("utf-8")
+            lines = iter(body.splitlines())
+        else:
+            def lines():
+                while True:
+                    lease.checkpoint()
+                    raw = readline()
+                    if not raw:
+                        return
+                    yield raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            lines = lines()
+        for raw in lines:
+            lease.checkpoint()
+            line = raw.strip()
+            if not line or line.startswith(":"):
+                continue
+            if line.startswith("data:"):
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    return
+                if not data:
+                    continue
+                yield from self._envelope_text(json.loads(data))
+            elif line.startswith("{"):
+                # Endpoint ignored stream=true and returned a normal envelope.
+                yield from self._envelope_text(json.loads(line))
 
     def review(self, context, candidate):
         # extended 的候选本身可能到 600 字、上下文含摘要；若仍用 brief 的 5 秒

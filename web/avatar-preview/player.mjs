@@ -22,6 +22,8 @@ export function createPlayer({ onPlayback, onLevel, onError, onTiming = () => {}
   let interval;
   let active;
   let disposed = false;
+  let gain;
+  let targetVolume = 1;
   const stopped = new Set();
 
   function outputClock() {
@@ -107,7 +109,10 @@ export function createPlayer({ onPlayback, onLevel, onError, onTiming = () => {}
     if (!meter) {
       meter = new AudioWorkletNode(context, "avatar-speech-meter", { outputChannelCount: [1] });
       meter.port.onmessage = onSamples;
-      meter.connect(context.destination);
+      gain = context.createGain();
+      gain.gain.value = targetVolume;
+      meter.connect(gain);
+      gain.connect(context.destination);
       context.addEventListener("statechange", () => {
         if (context.state === "running" || !active) return;
         const { turn, sentence } = active;
@@ -158,6 +163,12 @@ export function createPlayer({ onPlayback, onLevel, onError, onTiming = () => {}
 
   return {
     enable,
+    setVolume(value) {
+      const next = Math.max(0, Math.min(1, Number(value)));
+      if (!Number.isFinite(next)) return;
+      targetVolume = next;
+      if (gain) gain.gain.value = targetVolume;
+    },
     queueAudio,
     stopSentence,
     stopTurn: stopSentence,
@@ -167,6 +178,7 @@ export function createPlayer({ onPlayback, onLevel, onError, onTiming = () => {}
       stopped.clear();
       clearInterval(interval);
       meter?.disconnect();
+      gain?.disconnect();
       context?.close().catch(() => {});
     },
   };

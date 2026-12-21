@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-21",
+  "head": "b289bc6afda44fe6794b6487c634ad09ca9a2592",
+  "branch": "fix/pr69-p0-1-camera-state",
+  "status": "",
+  "python": "3.11.8",
+  "platform": "Windows-10-10.0.28000-SP0",
+  "node": "v20.20.2",
+  "gpu": "OrayIddDriver Device\nAMD Radeon(TM) Graphics\nNVIDIA GeForce RTX 5060 Ti",
+  "browser_chrome": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "browser_edge": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "ports_before": "none listening on 8400-8499 at freeze time",
+  "screenshots_baseline": "not captured at freeze (no Flask instance running); camera evidence after fix is in docs/evidence/camera-p0-1-chrome-20261221.json",
+  "baseline_tests": {
+    "pytest": "1574 passed, 1 skipped",
+    "node": "462 passed, 0 failed",
+    "replay_contract": "6/6 OK"
+  }
+}

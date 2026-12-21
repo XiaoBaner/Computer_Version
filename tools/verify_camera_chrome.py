@@ -1,0 +1,488 @@
+"""Reproducible Chrome/Chromium CDP check for the v4 camera state machine (P0-1).
+
+Examples:
+    python -X utf8 tools/verify_camera_chrome.py --url http://127.0.0.1:8422/web/avatar-preview/v4/index.html?live=1\\&ui=user --cycles 20 --output docs/evidence/camera-p0-1-chrome.json
+
+It records every camera-state transition, video/track readiness, persisted
+settings.camera and the vision runtime snapshot. It never prints cookies or tokens.
+Physical camera success, busy-device and unsupported-device cases on this machine
+are recorded honestly as blocked when the environment cannot exercise them.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+import websocket
+
+CHROME_CANDIDATES = [
+    os.environ.get("PSYCHE_BROWSER", ""),
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+]
+
+
+def find_browser() -> str:
+    for candidate in CHROME_CANDIDATES:
+        if candidate and Path(candidate).is_file():
+            return candidate
+    raise RuntimeError("Chrome/Edge not found; set PSYCHE_BROWSER")
+
+
+class Browser:
+    def __init__(self, *, fake_media: bool = True, deny_media: bool = False, width: int = 1600, height: int = 900):
+        self.browser = find_browser()
+        temp_root = tempfile.gettempdir()
+        self.profile = tempfile.mkdtemp(prefix="psyche-camera-", dir=temp_root)
+        self.console: list[dict] = []
+        self.exceptions: list[str] = []
+        self.ws = None
+        self.child = None
+        args = [
+            self.browser, "--headless=new", "--disable-gpu", "--no-sandbox",
+            "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+            "--disable-background-networking", "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
+            "--remote-debugging-port=0", "--remote-allow-origins=*",
+            f"--user-data-dir={self.profile}", f"--window-size={width},{height}",
+            "about:blank",
+        ]
+        if fake_media:
+            args.insert(1, "--use-fake-device-for-media-stream")
+        if deny_media:
+            args.insert(1, "--deny-permission-prompts")
+        else:
+            args.insert(1, "--use-fake-ui-for-media-stream")
+        self.child = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            port = self._wait_port()
+            targets = self._http_json(f"http://127.0.0.1:{port}/json/list")
+            page = next(t for t in targets if t.get("type") == "page")
+            self.ws = websocket.create_connection(
+                page["webSocketDebuggerUrl"], timeout=20, suppress_origin=True,
+                http_no_proxy=["127.0.0.1", "localhost"],
+            )
+            self.next_id = 0
+            self.call("Page.enable")
+            self.call("Runtime.enable")
+            self.call("Page.addScriptToEvaluateOnNewDocument", {"source": """(() => {
+                window.__cameraEvents = [];
+                const original = EventTarget.prototype.dispatchEvent;
+                EventTarget.prototype.dispatchEvent = function (event) {
+                    if (event && event.type === "camera-state") {
+                        window.__cameraEvents.push({ state: event.detail?.state || "", message: event.detail?.message || "", at: Date.now() });
+                    }
+                    return original.call(this, event);
+                };
+            })()"""})
+        except Exception:
+            self.close()
+            raise
+
+    def _wait_port(self) -> str:
+        port_file = Path(self.profile) / "DevToolsActivePort"
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if self.child.poll() is not None:
+                raise RuntimeError("browser exited early")
+            if port_file.is_file():
+                lines = port_file.read_text(encoding="utf-8").strip().splitlines()
+                if lines:
+                    return lines[0]
+            time.sleep(0.05)
+        raise RuntimeError("timed out waiting for DevTools port")
+
+    @staticmethod
+    def _http_json(url: str):
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def call(self, method: str, params: dict | None = None, *, timeout: float = 30):
+        self.next_id += 1
+        request_id = self.next_id
+        self.ws.settimeout(timeout)
+        self.ws.send(json.dumps({"id": request_id, "method": method, "params": params or {}}))
+        while True:
+            packet = json.loads(self.ws.recv())
+            if packet.get("id") == request_id:
+                if "error" in packet:
+                    raise RuntimeError(f"{method}: {packet['error']}")
+                return packet.get("result", {})
+            self._handle_event(packet)
+
+    def _handle_event(self, packet: dict) -> None:
+        method = packet.get("method")
+        params = packet.get("params", {})
+        if method == "Runtime.consoleAPICalled":
+            self.console.append({
+                "type": params.get("type"),
+                "text": " ".join(str(a.get("value", a.get("description", ""))) for a in params.get("args", [])),
+            })
+        elif method == "Runtime.exceptionThrown":
+            details = params.get("exceptionDetails", {})
+            self.exceptions.append(details.get("exception", {}).get("description") or details.get("text") or "exception")
+
+    def pump(self, seconds: float = 0.1) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.ws.settimeout(max(0.01, end - time.monotonic()))
+            try:
+                raw = self.ws.recv()
+            except Exception:
+                break
+            self._handle_event(json.loads(raw))
+
+    def eval(self, expression: str, *, timeout: float = 30):
+        result = self.call("Runtime.evaluate", {
+            "expression": expression, "returnByValue": True, "awaitPromise": True, "userGesture": True,
+        }, timeout=timeout)
+        if result.get("exceptionDetails"):
+            details = result["exceptionDetails"]
+            raise RuntimeError(details.get("exception", {}).get("description") or details.get("text") or "JS error")
+        return result.get("result", {}).get("value")
+
+    def wait_for(self, expression: str, *, timeout: float = 20, interval: float = 0.1):
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            try:
+                value = self.eval(expression)
+                if value:
+                    return value
+            except Exception as error:
+                last = error
+            self.pump(interval)
+        raise RuntimeError(f"wait_for timeout: {expression} ({last})")
+
+    def navigate(self, url: str, wait: float = 2.0) -> None:
+        self.call("Page.navigate", {"url": url})
+        self.pump(wait)
+
+    def click(self, selector: str) -> None:
+        point = self.eval(f"""(() => {{
+            const el = document.querySelector({json.dumps(selector)});
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return {{ x: r.left + r.width / 2, y: r.top + r.height / 2 }};
+        }})()""")
+        if not point:
+            raise RuntimeError("missing selector " + selector)
+        self.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": point["x"], "y": point["y"], "button": "left", "clickCount": 1})
+        self.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": point["x"], "y": point["y"], "button": "left", "clickCount": 1})
+
+    def close(self) -> None:
+        try:
+            if self.ws:
+                self.call("Browser.close", timeout=3)
+        except Exception:
+            pass
+        try:
+            if self.ws:
+                self.ws.close()
+        except Exception:
+            pass
+        try:
+            if self.child:
+                self.child.wait(timeout=4)
+        except Exception:
+            if self.child:
+                self.child.kill()
+        shutil.rmtree(self.profile, ignore_errors=True)
+
+
+SNAPSHOT_JS = """(() => {
+  const video = document.querySelector('#observation-video');
+  const track = video?.srcObject?.getVideoTracks?.()[0] || null;
+  const tel = window.__psycheTelemetry?.snapshot?.() || {};
+  const vision = tel.vision || {};
+  const settings = (() => { try { return JSON.parse(localStorage.getItem('psyche.live.settings.v1') || '{}'); } catch (e) { return {}; } })();
+  return {
+    at: Date.now(),
+    state: vision.cameraState || 'off',
+    message: vision.cameraMessage || '',
+    label: document.querySelector('#v4-cam-label')?.textContent || '',
+    checked: Boolean(document.querySelector('#camera')?.checked),
+    trackReadyState: track ? track.readyState : null,
+    trackLabel: track ? (track.label || '') : null,
+    videoReadyState: video ? video.readyState : null,
+    videoWidth: video ? video.videoWidth : 0,
+    srcActive: Boolean(video && video.srcObject),
+    settingsCamera: settings.camera === true,
+    vision: {
+      fps: vision.fps ?? null, processed: vision.processed ?? null,
+      useWorker: vision.useWorker ?? null, delegate: vision.delegate ?? null,
+      errors: vision.errors ?? null, calibrated: vision.calibrated ?? false,
+      lastError: vision.lastError || '',
+    },
+    events: (window.__cameraEvents || []).slice(-8),
+    consoleText: document.querySelector('#toast-title')?.textContent ? document.querySelector('#toast-title').textContent + ' / ' + (document.querySelector('#toast-text')?.textContent || '') : '',
+  };
+})()"""
+
+
+def snapshot(browser: Browser) -> dict:
+    return browser.eval(SNAPSHOT_JS)
+
+
+def wait_state(browser: Browser, states: set[str], timeout: float = 20) -> dict:
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        last = snapshot(browser)
+        if last["state"] in states:
+            return last
+        browser.pump(0.1)
+    raise RuntimeError(f"camera state {last and last['state']} not in {states}: {last}")
+
+
+def close_scenery(browser: Browser) -> None:
+    browser.eval("""(() => {
+        const button = [...document.querySelectorAll('#scenery-choice button')]
+          .find((item) => item.textContent.includes('使用原来的房间'));
+        if (button) button.click();
+        return Boolean(button);
+    })()""")
+    browser.pump(0.2)
+
+
+def wait_online(browser: Browser, timeout: float = 20) -> None:
+    browser.wait_for("document.querySelector('#brand-status')?.textContent.includes('会话已连接')", timeout=timeout)
+
+
+def prepare_camera_true(browser: Browser, origin: str, target_url: str) -> None:
+    browser.navigate(origin.rstrip("/") + "/health", wait=0.5)
+    browser.eval("""(() => {
+        const current = (() => { try { return JSON.parse(localStorage.getItem('psyche.live.settings.v1') || '{}'); } catch (e) { return {}; } })();
+        localStorage.setItem('psyche.live.settings.v1', JSON.stringify({ ...current, camera: true }));
+        return true;
+    })()""")
+    browser.navigate(target_url, wait=3.0)
+    close_scenery(browser)
+    wait_online(browser)
+
+
+def success_cycles(base: Browser, cycles: int) -> dict:
+    target = base.eval("location.href")
+    origin = base.eval("location.origin")
+    prepare_camera_true(base, origin, target)
+    first_mount = wait_state(base, {"on", "denied", "unavailable", "error"}, timeout=25)
+    result = {
+        "scenario": "P0-1 saved settings.camera=true first mount",
+        "firstMount": first_mount,
+        "firstMountPassed": first_mount["state"] == "on" and first_mount["trackReadyState"] == "live"
+            and first_mount["videoReadyState"] >= 2 and first_mount["srcActive"] and first_mount["settingsCamera"],
+        "cycles": [],
+    }
+    # Refresh restore check (settings.camera=true should survive reload).
+    base.call("Page.reload")
+    base.pump(3.0)
+    close_scenery(base)
+    wait_online(base)
+    reload_state = wait_state(base, {"on", "denied", "unavailable", "error"}, timeout=25)
+    result["reloadRestore"] = reload_state
+    result["reloadRestorePassed"] = reload_state["state"] == "on" and reload_state["settingsCamera"]
+
+    # 20 open/close cycles with the fake video device.
+    for index in range(cycles):
+        record = {"cycle": index + 1}
+        if snapshot(base)["state"] == "on":
+            base.click("#v4-cam")
+            off = wait_state(base, {"off", "stopping", "error"}, timeout=12)
+            record["off"] = off
+        opened_at = time.monotonic()
+        base.click("#v4-cam")
+        on = wait_state(base, {"on", "denied", "unavailable", "error"}, timeout=25)
+        record["on"] = on
+        record["openMs"] = round((time.monotonic() - opened_at) * 1000)
+        record["passed"] = on["state"] == "on" and on["trackReadyState"] == "live" \
+            and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"]
+        result["cycles"].append(record)
+        if not record["passed"]:
+            break
+    result["cyclesPassed"] = sum(1 for item in result["cycles"] if item["passed"])
+    result["cyclesRequested"] = cycles
+    return result
+
+
+def denial_runs(target_url: str, runs: int) -> list[dict]:
+    results = []
+    for index in range(runs):
+        browser = Browser(fake_media=True, deny_media=True)
+        try:
+            browser.navigate(target_url, wait=3.0)
+            close_scenery(browser)
+            wait_online(browser)
+            browser.click("#v4-cam")
+            denied = wait_state(browser, {"denied", "unavailable", "error"}, timeout=20)
+            results.append({
+                "run": index + 1,
+                "snapshot": denied,
+                "passed": denied["state"] == "denied" and not denied["checked"] and not denied["settingsCamera"],
+                "exceptions": list(browser.exceptions)[:5],
+            })
+        except Exception as error:
+            results.append({"run": index + 1, "passed": False, "error": str(error)})
+        finally:
+            browser.close()
+    return results
+
+
+def recovery_run(target_url: str) -> dict:
+    browser = Browser(fake_media=True, deny_media=False)
+    try:
+        browser.navigate(target_url, wait=3.0)
+        close_scenery(browser)
+        wait_online(browser)
+        browser.click("#v4-cam")
+        on = wait_state(browser, {"on", "denied", "unavailable", "error"}, timeout=25)
+        return {
+            "snapshot": on,
+            "passed": on["state"] == "on" and on["trackReadyState"] == "live" and on["videoReadyState"] >= 2,
+        }
+    finally:
+        browser.close()
+
+
+def real_device_run(target_url: str, cycles: int) -> dict:
+    """P0-1 saved camera restore + open/close cycles on the host's real camera device (if any)."""
+    browser = Browser(fake_media=False, deny_media=False)
+    try:
+        version = browser.call("Browser.getVersion")
+        browser.navigate(target_url, wait=3.0)
+        close_scenery(browser)
+        wait_online(browser)
+        origin = browser.eval("location.origin")
+        prepare_camera_true(browser, origin, target_url)
+        first = wait_state(browser, {"on", "denied", "unavailable", "error"}, timeout=25)
+        out = {
+            "browser": version.get("product"),
+            "firstMount": first,
+            "firstMountPassed": first["state"] == "on" and first["trackReadyState"] == "live"
+                and first["videoReadyState"] >= 2 and first["srcActive"] and first["settingsCamera"],
+            "opened": first["state"] == "on",
+            "cycles": [],
+        }
+        if first["state"] != "on":
+            out["status"] = "unavailable-" + first["state"]
+            return out
+        browser.call("Page.reload")
+        browser.pump(3.0)
+        close_scenery(browser)
+        wait_online(browser)
+        reload_state = wait_state(browser, {"on", "denied", "unavailable", "error"}, timeout=25)
+        out["reloadRestore"] = reload_state
+        out["reloadRestorePassed"] = reload_state["state"] == "on" and reload_state["settingsCamera"]
+        for index in range(cycles):
+            record = {"cycle": index + 1}
+            if snapshot(browser)["state"] == "on":
+                browser.click("#v4-cam")
+                off = wait_state(browser, {"off", "error"}, timeout=12)
+                record["off"] = off
+            opened_at = time.monotonic()
+            browser.click("#v4-cam")
+            on = wait_state(browser, {"on", "denied", "unavailable", "error"}, timeout=25)
+            record["on"] = on
+            record["openMs"] = round((time.monotonic() - opened_at) * 1000)
+            record["passed"] = on["state"] == "on" and on["trackReadyState"] == "live" \
+                and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"]
+            out["cycles"].append(record)
+            if not record["passed"]:
+                break
+        out["cyclesPassed"] = sum(1 for item in out["cycles"] if item["passed"])
+        out["cyclesRequested"] = cycles
+        out["exceptions"] = list(browser.exceptions)[:10]
+        out["consoleErrors"] = [item for item in browser.console if item.get("type") == "error"][:10]
+        return out
+    finally:
+        browser.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--cycles", type=int, default=20)
+    parser.add_argument("--denied-runs", type=int, default=5)
+    parser.add_argument("--real-cycles", type=int, default=20)
+    parser.add_argument("--skip-fake", action="store_true")
+    parser.add_argument("--skip-real", action="store_true")
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    if "127.0.0.1" not in args.url and "localhost" not in args.url:
+        raise SystemExit("Use a loopback URL only")
+    output = {"date": datetime.now(timezone.utc).isoformat(), "os": platform.platform(),
+              "python": sys.version.split()[0], "url": args.url,
+              "cyclesFakeDevice": args.cycles, "cyclesRealDevice": args.real_cycles,
+              "deniedRunsRequested": args.denied_runs}
+    passed_parts = []
+    if not args.skip_fake:
+        browser = Browser(fake_media=True, deny_media=False)
+        try:
+            version = browser.call("Browser.getVersion")
+            output["browser"] = version.get("product")
+            output["userAgent"] = version.get("userAgent")
+            browser.navigate(args.url, wait=3.0)
+            close_scenery(browser)
+            wait_online(browser)
+            output["initial"] = snapshot(browser)
+            output["successFakeDevice"] = success_cycles(browser, args.cycles)
+            output["consoleErrors"] = [item for item in browser.console if item.get("type") == "error"][:20]
+            output["exceptions"] = list(browser.exceptions)[:20]
+        finally:
+            browser.close()
+        passed_parts.append(bool(output["successFakeDevice"]["firstMountPassed"]))
+        passed_parts.append(bool(output["successFakeDevice"]["reloadRestorePassed"]))
+        passed_parts.append(output["successFakeDevice"]["cyclesPassed"] == args.cycles)
+    output["deniedRuns"] = denial_runs(args.url, args.denied_runs)
+    output["deniedPassed"] = sum(1 for item in output["deniedRuns"] if item.get("passed"))
+    passed_parts.append(output["deniedPassed"] == args.denied_runs)
+    output["recovery"] = recovery_run(args.url)
+    passed_parts.append(bool(output["recovery"]["passed"]))
+    if not args.skip_real:
+        output["successRealDevice"] = real_device_run(args.url, args.real_cycles)
+        real = output["successRealDevice"]
+        passed_parts.append(real.get("opened") is True and real.get("firstMountPassed") is True \
+            and real.get("reloadRestorePassed") is True and real.get("cyclesPassed") == args.real_cycles)
+    output["noDevice"] = {
+        "status": "BLOCKED-ON-THIS-HOST" if output.get("successRealDevice", {}).get("opened") else "no-device-result-recorded",
+        "reason": "A real host camera is available; NotFoundError path is covered by automated unit tests (camera-state.test.mjs).",
+    }
+    output["busyDevice"] = {
+        "status": "BLOCKED-NO-SECOND-PROCESS-LOCK",
+        "reason": "NotReadableError path is covered by automated unit tests (camera-state.test.mjs).",
+    }
+    output["unsupportedDevice"] = {
+        "status": "BLOCKED-NO-UNSUPPORTED-ENVIRONMENT",
+        "reason": "NotSupportedError / missing mediaDevices path is covered by automated unit tests (camera-state.test.mjs).",
+    }
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.output).write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
+    passed = all(passed_parts)
+    summary = {
+        "passed": passed,
+        "fakeCycles": output.get("successFakeDevice", {}).get("cyclesPassed"),
+        "realCycles": output.get("successRealDevice", {}).get("cyclesPassed"),
+        "denied": f"{output['deniedPassed']}/{args.denied_runs}",
+        "recovery": output["recovery"]["passed"],
+        "output": args.output,
+    }
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

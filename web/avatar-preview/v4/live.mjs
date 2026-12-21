@@ -5,7 +5,7 @@
 // the clearly-labelled local prototype mode.
 import { createConnection } from "../connection.mjs";
 import { mount as mountSession } from "../live-session.mjs";
-import { bindDevices } from "../devices.mjs";
+import { bindDevices, resolveCameraAction } from "../devices.mjs";
 import { closeRemoteSession } from "../user-ui.mjs";
 import { deriveUnifiedState, stateLabel, STATE_TONE } from "./session-state.mjs";
 import { initAvatar } from "./avatar.mjs";
@@ -234,6 +234,7 @@ function startLive() {
   let lastPlaybackKey = null;
   let lastNotice = '';
   let appliedCameraSetting = null;
+  let cameraSettingInitialized = false;
   let lastVisionEvent = '', lastVisionQuality = '';
   const shownLines = new Set();
   const loggedTurns = new Set();
@@ -408,10 +409,23 @@ function startLive() {
     const cam = $('camera'), camOpt = $('camera-option');
     if (cam && camOpt && !camOpt.hidden) {
       const want = s.camera === true;
-      if (appliedCameraSetting === null) appliedCameraSetting = want;
-      if (want !== appliedCameraSetting) {
-        appliedCameraSetting = want;
-        if (cam.checked !== want) { cam.checked = want; cam.dispatchEvent(new Event('change', { bubbles: true })); }
+      const action = resolveCameraAction({
+        initialized: cameraSettingInitialized, applied: appliedCameraSetting, want, canObserve: true,
+      });
+      cameraSettingInitialized = true;
+      if (action === 'enable') {
+        appliedCameraSetting = true;
+        if (!cam.checked) cam.checked = true;
+        // P0-1: first mount / remount with settings.camera=true must call the
+        // unified enableCamera() explicitly instead of waiting for a change event.
+        Promise.resolve(devices?.enableCamera?.()).catch(() => {});
+      } else if (action === 'disable') {
+        appliedCameraSetting = false;
+        if (cam.checked) cam.checked = false;
+        Promise.resolve(devices?.disableCamera?.()).catch(() => {});
+      } else if (action === 'init-off') {
+        appliedCameraSetting = false;
+        if (cam.checked) cam.checked = false;
       }
     }
     updateHalfDuplex();
@@ -429,9 +443,23 @@ function startLive() {
     const asrAvailable = !!(bootstrap && bootstrap.features && bootstrap.features.asr);
     if (micLabel) micLabel.textContent = !asrAvailable ? '麦克风不可用' : (autoListen && halfState ? halfState.label : (micOn ? '麦克风开' : '麦克风关'));
     if (camBtn) { camBtn.disabled = !camCan; camBtn.classList.toggle('on', camOn); camBtn.classList.toggle('off', !camOn); camBtn.setAttribute('aria-pressed', String(camOn)); }
-    if (camLabel) camLabel.textContent = !camCan ? '摄像头不可用' : cameraState === 'starting' ? '正在打开' : cameraState === 'error' ? '打不开' : cameraState === 'on' ? '摄像头开' : '摄像头关';
+    if (camLabel) {
+      camLabel.textContent = !camCan ? '摄像头不可用'
+        : cameraState === 'requesting' ? '正在打开'
+          : cameraState === 'on' ? '摄像头开'
+            : cameraState === 'stopping' ? '正在关闭'
+              : cameraState === 'denied' ? '权限被拒'
+                : cameraState === 'unavailable' ? '无摄像头'
+                  : cameraState === 'error' ? '打不开' : '摄像头关';
+    }
     const foot = document.querySelector('.foot-note');
-    if (foot) foot.textContent = '可用键盘输入 · ' + (cameraState === 'starting' ? '正在打开摄像头' : cameraState === 'on' ? '摄像头已开启' : cameraState === 'error' ? '摄像头不可用' : '摄像头已关闭');
+    if (foot) {
+      foot.textContent = '可用键盘输入 · ' + (
+        cameraState === 'requesting' ? '正在打开摄像头'
+          : cameraState === 'on' ? '摄像头已开启'
+            : cameraState === 'stopping' ? '正在关闭摄像头'
+              : ['denied', 'unavailable', 'error'].includes(cameraState) ? '摄像头不可用' : '摄像头已关闭');
+    }
     const roleId = window.__psycheRole ? window.__psycheRole() : 'psyche';
     const roleGroup = window.__psycheRoleGroup ? window.__psycheRoleGroup(roleId) : 'female';
     const roleVoices = bootstrap ? window.__psycheLiveVoices.list(roleId, roleGroup) : [];
@@ -830,7 +858,9 @@ function startLive() {
       if (devices) { try { devices.dispose(); } catch (e) {} devices = null; }
       if (session) { try { session.dispose(); } catch (e) {} session = null; }
       conversation.length = 0; seenInputs.clear(); shownLines.clear(); loggedTurns.clear();
-      pendingSubmitAt = null; lastPlaybackKey = null; lastNotice = ''; appliedCameraSetting = null;
+      pendingSubmitAt = null; lastPlaybackKey = null; lastNotice = '';
+      appliedCameraSetting = null; cameraSettingInitialized = false;
+      cameraState = 'off'; cameraMessage = '';
       telemetry.clear();
       bootstrap = data;
       onBootstrap(data);
@@ -855,13 +885,16 @@ function startLive() {
         onCameraState(state, message) {
           cameraState = state || 'off';
           cameraMessage = message || '';
-          const active = cameraState === 'starting' || cameraState === 'on';
+          const active = cameraState === 'requesting' || cameraState === 'on';
           appliedCameraSetting = active;
+          if (active) cameraSettingInitialized = true;
           try { window.__psycheSetCameraState?.(active); } catch (e) {}
           telemetry.setVision({ cameraState, cameraMessage });
           telemetry.log('vision', 'camera', { state: cameraState, message: cameraMessage });
-          if (state === 'error' && cameraMessage) toast('摄像头未能打开', cameraMessage);
-          else if (state === 'off' && cameraMessage) toast('摄像头', cameraMessage);
+          if (cameraState === 'denied' && cameraMessage) toast('摄像头权限被拒绝', cameraMessage);
+          else if (cameraState === 'unavailable' && cameraMessage) toast('摄像头不可用', cameraMessage);
+          else if (cameraState === 'error' && cameraMessage) toast('摄像头未能打开', cameraMessage);
+          else if (cameraState === 'off' && cameraMessage) toast('摄像头', cameraMessage);
           updateDock();
         },
         onVisionObservation(observation) {

@@ -23,9 +23,12 @@
 - **v4 接入 `startVision`**（`v4/live.mjs`）：沿用旧页面同一 `/vision/runtime/index.js` 适配器（本地模型目录探测失败回退 CDN），
   传入 `bindDevices`；`devices.mjs` 只有在 `features.vision && startVision && navigator.mediaDevices` 时显示摄像头按钮。
   `/web/audio/clock.js` 在建立连接前统一加载，`input.audio`、摄像头 `unavailable` 与视觉事件使用同一页面时钟原点。
-- **摄像头按钮真实可用**：`getUserMedia → video.play → startVision`；打开/成功/关闭/错误状态写入按钮标签、
-  底部提示与 `toast`，权限/无设备/占用/模型网络错误分开提示；摄像头 Dock 开关与设置 `settings.camera`
-  双向同步（改音量/字幕等设置不会静默关闭摄像头），后端 `features.vision=false` 时设置项显示为不可用。
+- **摄像头按钮真实可用与统一状态机（P0-1）**：`devices.mjs` 状态统一为
+  `off / requesting / on / denied / unavailable / stopping / error`；`getUserMedia → video.srcObject → video.play → video.readyState≥2 → startVision`
+  顺序执行并支持取消/重复调用幂等；关闭时停止全部 track、清空 `srcObject`、停止 vision loop 并持久化 off。
+  `settings.camera=true` 首次挂载、刷新与 `SESSION_EXPIRED` 重挂载都显式调用 `devices.enableCamera()`（`resolveCameraAction`），
+  不再依赖 checkbox change 偶然触发；页面 teardown (`dispose`) 不回调 settings，避免保存的 true 被重置。
+  摄像头 Dock 开关与设置 `settings.camera` 双向同步，后端 `features.vision=false` 时设置项显示为不可用。
 - **契约加载失败可重试**：`v4/contract-check.mjs` 校验 `data.events["turn.state"]`（修正点号键名 bug）、
   `session.ready`、`version/types`；失败时显示 `#boot-error` 遮罩与“重试 / 先以本地原型查看”，不再静默进 demoMode；
   `/api/session/bootstrap` 失败按退避自动重试并显示“初始化失败 · 重试中”。
@@ -118,16 +121,15 @@ Flask 联调实例：8422（worktree + `start-psyche.py --no-open --port 8422`�
 | 历史/看一眼/沉浸 | 浏览器面板点击 `#v4-history`、`#v4-look`、设置切换沉浸并点退出 | 历史显示本次会话；看一眼有反馈；沉浸可进入并经按钮退出 |
 | 照片上传向导 | 浏览器面板 8422 上传 `assets/avatar/psyche-v1/references/neutral.png` | 7 步检测全部通过；质量 人脸98%/眼睛100%/嘴部100%/抠图100%/姿态92%/遮挡100%/清晰度100%；确认后 `look=photo`、`role=custom`、本机保存；刷新后成功恢复 |
 | 自动检测失败 → 四点人工校正 | 浏览器面板上传无人物背景图 `lake.jpg` | 显示“自动检测未通过”与结构化失败步骤；进入四点校正，拖动四点并生成校正形象；保存为“人工校正形象”；刷新后恢复（manual-4pt） |
-| 摄像头真实错误路径 | 浏览器面板点击 `#v4-cam`（面板无物理摄像头） | 触发真实 `getUserMedia` → `NotFoundError`，按钮“打不开”、toast 说明、`settings.camera=false`；`tests/web/devices-camera.test.mjs` mock 验证 `getUserMedia→startVision→observe/report→关闭/断开` 与权限拒绝 |
+| 摄像头 P0-1 真实 Chrome 验证（2026-12-21） | `python -X utf8 tools/verify_camera_chrome.py --url http://127.0.0.1:8422/web/avatar-preview/v4/index.html?live=1\&ui=user --cycles 20 --denied-runs 5 --real-cycles 20 --output docs/evidence/camera-p0-1-chrome-20261221.json` | Chrome/159.0.8154.108 on Windows：fake device 首次挂载恢复 `settings.camera=true` 成功 + 刷新恢复成功 + 20/20 开关循环；真实主机摄像头（`AMD Privacy View camera`，videoWidth 1280，readyState 4）首次挂载恢复成功 + 刷新恢复成功 + 20/20 开关循环（首开 1078 ms，后续 204–719 ms）；权限拒绝 5/5 → `denied` 且 `settings.camera=false`，授权后再次开启成功；0 JS 异常/console error；证据 `docs/evidence/camera-p0-1-chrome-20261221.json` |
+| 摄像头错误路径单元测试 | `node --test tests/web/camera-state.test.mjs tests/web/devices-camera.test.mjs` | 9 passed：首次挂载显式 `enableCamera()`、幂等、取消 pending 流、`NotAllowedError/SecurityError→denied`、`NotFoundError/NotReadableError/NotSupportedError→unavailable`、`startVision` 异常→`error`、track ended→`unavailable`、dispose 保留 settings.camera。无设备/占用/不支持的真实浏览器场景在本机 BLOCKED（仅单元 mock 覆盖） |
 | 8421 / 8422 bootstrap 对比 | 两端口 `/api/session/bootstrap` | 字段完全一致：features 六项 + voices 5 + voice B；记录 `docs/evidence/bootstrap-compare-20261221.json` |
 
 **未完成 / 未验证（不得当作通过）**：
 - **30 分钟连续长稳**未运行（只完成 30 轮文本流式约 95 s，以及 2 次真实 TTS 单轮）。
 - **真实麦克风 + 真实 FunASR 长句**：本机可用内存不足以在当前会话再加载一份 FunASR 模型（warmup 失败），
   8422 联调用 fixture ASR；8421 旧服务的 FunASR 未用于新 UI 端到端录音测试。ASR 积压修复通过单元/集成测试验证。
-- **真实摄像头成功跟踪**：浏览器面板无物理摄像头；只验证了真实 `getUserMedia` 拒绝路径与 mock 的 `startVision` 接线，
-  以及 8422 上本地 MediaPipe 模型对上传图片的检测（非实时视频流）。`vision/runtime/models` 本地模型未部署，
-  实际摄像头模型仍依赖 CDN 回退。
+- **真实摄像头成功路径**：Windows Chrome 159 已用主机摄像头（`AMD Privacy View camera`）完成 P0-1 首次挂载/刷新恢复与 20/20 开关循环（见 `docs/evidence/camera-p0-1-chrome-20261221.json`）；但 macOS Chrome/Safari 未测，`NotFoundError/NotReadableError/NotSupportedError` 的真实设备场景在本机 BLOCKED（仅单元 mock 覆盖）。`vision/runtime/models` 本地模型未部署，实际摄像头模型仍依赖 CDN 回退；摄像头实时人脸跟踪视觉事件未做人工验收。
 - **真实 TTS 30 轮/30 分钟、听感验收、唇形与音频对齐人工检查、跨浏览器**未做；云端 CosyVoice 未测试。
 - **录屏**未生成；截图仅由浏览器面板 1600×900 舞台缩放生成，分辨率有限。
 - **未 commit / push / 开 PR**：按用户要求，提交与 PR 需当轮明确确认。

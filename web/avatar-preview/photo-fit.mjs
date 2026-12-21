@@ -1,4 +1,6 @@
-// Local, single-frame reconstruction. Only the render rig lives past generation.
+import { refineMatte, finishPortrait, MATTE_REVISION } from "./portrait-matte.mjs";
+import { preparePortrait } from "./portrait-prep.mjs";
+// Local, single-frame reconstruction. The V4 controller stores the prepared cutout.
 import { createPortrait } from "./portrait-rig.mjs";
 import { qualityFromFace } from "./v4/avatar-contract.mjs";
 
@@ -20,36 +22,31 @@ export function validateFace(faces, width, height) {
   return p;
 }
 
-function matte(canvas,mask) {
+// Inference uses a compact copy. Sample the original bitmap for the texture,
+// at most 4 MP and 3072 px on the long edge to bound working memory.
+export function textureSize(width,height) {
+  const k=Math.min(1,3072/Math.max(width,height),Math.sqrt(4000000/(width*height)));
+  return [Math.floor(width*k),Math.floor(height*k)];
+}
+
+function buildTexture(canvas,bitmap,p,mask) {
   const ctx=canvas.getContext("2d");
-  const frame=ctx.getImageData(0,0,canvas.width,canvas.height);
-  const {data}=frame;
-  const out=mask.getAsFloat32Array();
-  // Only remove colour spill if all four corners indicate a uniform backdrop.
-  const corners=[0,canvas.width-1,(canvas.height-1)*canvas.width,canvas.height*canvas.width-1];
-  const flat=corners.every(i=>data[i*4+3]>250 && [0,1,2].every(c=>Math.abs(data[i*4+c]-data[c])<9));
-  const background=data.slice(0,3);
-  let visible=0;
-  for (let i=0;i<canvas.height;i++) {
-    const row=Math.floor(i*mask.height/canvas.height)*mask.width;
-    for (let j=0;j<canvas.width;j++) {
-      const alpha=4*(i*canvas.width+j)+3;
-      const score=out[row+Math.floor(j*mask.width/canvas.width)];
-      const t=Math.max(0,Math.min(1,(score-.26)/.51));
-      let coverage=t*t*(3-2*t);
-      if (flat && score<.93 && coverage>0) {
-        const delta=Math.max(Math.abs(data[alpha-3]-background[0]),Math.abs(data[alpha-2]-background[1]),Math.abs(data[alpha-1]-background[2]));
-        coverage*=Math.max(0,Math.min(1,(delta-5)/13));
-      }
-      data[alpha]=Math.round(data[alpha]*coverage);
-      if (data[alpha]>128) visible++;
-    }
+  if(bitmap && (bitmap.width!==canvas.width || bitmap.height!==canvas.height)){
+    const [w,h]=textureSize(bitmap.width,bitmap.height);
+    const sx=w/canvas.width, sy=h/canvas.height;
+    canvas.width=w;canvas.height=h;
+    ctx.imageSmoothingQuality="high";
+    ctx.drawImage(bitmap,0,0,w,h);
+    for(const v of p){v[0]*=sx;v[1]*=sy;v[2]*=sx;}
   }
-  if (visible<.025*canvas.width*canvas.height) throw Error("没有分离出人物，请选用背景简单的半身照。");
+  const {width,height}=canvas;
+  const frame=ctx.getImageData(0,0,width,height);
+  const scale=Math.hypot(p[454][0]-p[234][0],p[454][1]-p[234][1]);
+  refineMatte(frame.data,width,height,mask,scale);
   ctx.putImageData(frame,0,0);
 }
 
-export async function analyze(canvas, signal, report) {
+export async function analyze(canvas, signal, report, bitmap) {
   const root=new URL("./forge/models/",import.meta.url);
   // 渲染器需要页面级 WebGL 2；先检查，避免模型加载后才在 createPortrait 报错。
   const probe=document.createElement("canvas").getContext("webgl2");
@@ -66,7 +63,6 @@ export async function analyze(canvas, signal, report) {
     loading=false;
     const detected=detector.detect(canvas).faceLandmarks;
     const p=validateFace(detected,canvas.width,canvas.height);
-    const quality=qualityFromFace({points:p,width:canvas.width,height:canvas.height,faceCount:detected.length});
     detector.close();
     detector=null;
     report("正在分离发丝和肩部…");
@@ -77,12 +73,22 @@ export async function analyze(canvas, signal, report) {
     signal.throwIfAborted();
     loading=false;
     const result=segmenter.segment(canvas);
-    try { matte(canvas,result.confidenceMasks[0]); } finally { result.close(); }
+    try { buildTexture(canvas,bitmap,p,result.confidenceMasks[0]); } finally { result.close(); }
+    segmenter.close();
+    segmenter=null;
+    const quality=qualityFromFace({points:p,width:canvas.width,height:canvas.height,faceCount:detected.length});
+    const faceWidth=Math.hypot(p[454][0]-p[234][0],p[454][1]-p[234][1]);
+    if(faceWidth<250)quality.issues.push("人脸在原图中较小，建议使用更清晰的正面近照");
+    report("正在校正角度、清理轮廓和增强面部细节…");
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    signal.throwIfAborted();
+    preparePortrait(canvas,p);
+    finishPortrait(canvas,p);
     report("正在连接眼神、表情和口型…");
     await new Promise(resolve=>requestAnimationFrame(resolve));
     signal.throwIfAborted();
-    const rig=createPortrait(canvas,p,FaceLandmarker);
     const transparentAsset=canvas.toDataURL("image/png");
+    const rig=createPortrait(canvas,p,FaceLandmarker);
     rig.avatarMeta={
       avatarId:"local-photo-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,7),
       landmarks:{points:p,width:canvas.width,height:canvas.height},
@@ -90,7 +96,7 @@ export async function analyze(canvas, signal, report) {
       qualityIssues:quality.issues,
       transparentAsset,
       sourceImage:transparentAsset,
-      rigManifest:{type:"pr65-webgl2",version:1,canvas:{width:1086,height:1448}},
+      rigManifest:{type:"pr65-webgl2",version:1,prepared:true,matteRevision:MATTE_REVISION,canvas:{width:rig.dimensions[0],height:rig.dimensions[1]}},
     };
     return rig;
   } catch (error) {

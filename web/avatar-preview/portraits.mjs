@@ -1,3 +1,4 @@
+import { drawLids, closure } from "./natural-lids.mjs";
 import { faces, bindSculpt } from "./sculpt.mjs";
 import { bindPhotoEditor, animateLips } from "./photo-editor.mjs";
 
@@ -42,7 +43,7 @@ export function paintCharacter(c, base, pose, thumbnail = false) {
   const concern = pose.expression === "concern";
   const thoughtful = pose.expression === "thoughtful";
   const soft = pose.expression === "relief";
-  const blink = { closed: 0, half: .5, open: 1 }[pose.eyelid] ?? 1;
+  const blink = pose.blinkAmount == null ? ({closed:0,half:.5}[pose.eyelid] ?? 1) : 1-pose.blinkAmount;
   const ink = "#45342f";
   c.lineCap = "round";
   for (const side of [-1, 1]) {
@@ -109,29 +110,7 @@ function paintReal(c, item, pose) {
   const { image, landmarks: f } = item;
   c.save();
   c.drawImage(image, 0, 0);
-  if (pose.eyelid === "closed" || pose.eyelid === "half") {
-    const half = pose.eyelid === "half";
-    const w = (item.base === "lin" ? 31 : 36) * (f.eye || 1);
-    for (const sign of [-1, 1]) {
-      const x = f.x + sign*f.span/2, y = f.y;
-      const shade = c.createLinearGradient(0, y - w*.5, 0, y + w*.4);
-      shade.addColorStop(0, f.lid);
-      shade.addColorStop(.65, f.lid);
-      shade.addColorStop(1, "#88544a");
-      c.fillStyle = shade;
-      c.beginPath();
-      c.moveTo(x-w, y+4);
-      c.quadraticCurveTo(x, y-w*1.15, x+w, y+4);
-      c.quadraticCurveTo(x, y + (half ? -7 : w*.65), x-w, y+4);
-      c.fill();
-      c.strokeStyle = "#583c35";
-      c.lineWidth = 3.1;
-      c.beginPath();
-      c.moveTo(x-w, y+4);
-      c.quadraticCurveTo(x, y + (half ? -7 : w*.65), x+w, y+4);
-      c.stroke();
-    }
-  }
+  drawLids(c,item,pose.blinkAmount ?? ({half:.5,closed:1}[pose.eyelid] || 0));
   animateLips(c, image, f.x, f.mouth, Math.round(f.radius), f.arc, mouthGap(pose));
   c.restore();
 }
@@ -164,11 +143,31 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
   let motionLevel = "full";
   try { preference = savedPreset(localStorage.getItem(storageKey)); } catch {}
 
+  async function attachFace(item) {
+    if(item.rig || item.loading || item.failed || !location.pathname.includes("/v4/")) return;
+    item.loading=true;
+    try {
+      const [{createPortrait},{FaceLandmarker},{points}]=await Promise.all([
+        import("./portrait-rig.mjs"),import("./forge/models/vision_bundle.mjs"),import("./preset-points.mjs"),
+      ]);
+      if(choices.get(selected)!==item) return;
+      const source=document.createElement("canvas");
+      source.width=item.image.naturalWidth; source.height=item.image.naturalHeight;
+      source.getContext("2d").drawImage(item.image,0,0);
+      item.rig=createPortrait(source,points[item.base],FaceLandmarker,true);
+      lastPose=undefined;
+      render();
+    } catch(err) {
+      item.failed=true;
+      console.warn("保留基础动画，面部网格未加载",err);
+    } finally {item.loading=false;}
+  }
+
   function setCamera() {
     const base = choices.get(selected).base;
     byId("framing").hidden = !base;
     if (base && base !== "custom") {
-      const { height, top } = choices.get(selected).rig?.framing(distance.valueAsNumber) ?? framing(base, distance.valueAsNumber);
+      const { height, top } = base==="photo" ? choices.get(selected).rig.framing(distance.valueAsNumber) : framing(base, distance.valueAsNumber);
       canvas.style.height = height + "%";
       canvas.style.top = top + "%";
       canvas.style.maxWidth = "none";
@@ -188,13 +187,19 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     if (!item || item.button.disabled) return;
     const previous = selected;
     cancelAnimationFrame(previewFrame);
+    previewFrame=undefined;
     choices.get(selected)?.rig?.pause();
     selected = id;
+    const [width,height]=id==="photo" && item.rig?.dimensions ? item.rig.dimensions : [1086,1448];
+    if(canvas.width!==width || canvas.height!==height){
+      canvas.width=width;canvas.height=height;
+    }
+    if (item.image && item.landmarks) attachFace(item);
     setCamera();
     canvas.hidden = id === "custom";
     byId("human-stage").hidden = id !== "custom";
     if (id === "custom") item.human.zoom(distance.valueAsNumber);
-    preview.hidden = id === "psyche" || (id === "photo" && motionLevel === "off");
+    preview.hidden = motionLevel === "off" || (id === "psyche" && !onSelect);
     lastPose = undefined;
     if (save) {
       preference = savedPreset(id);
@@ -203,7 +208,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
       } catch {}
     }
     for (const [key, { button }] of choices) button.setAttribute("aria-pressed", String(key === id));
-    status.textContent = id === "photo" ? "照片 · 仅本页" : "当前 · " + item.name;
+    status.textContent = id === "photo" ? (onSelect ? "照片 · 本机生成" : "照片 · 仅本页") : "当前 · " + item.name;
     canvas.dataset.look = id;
     canvas.setAttribute("aria-label", "数字人普绪喀，形象为" + item.name);
     appearance.textContent = id === "psyche" ? original : id === "photo"
@@ -256,6 +261,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
       if (item.landmarks) thumbnail(item);
       else paintCharacter(item.c, image, {}, true);
       item.button.disabled = false;
+      if (item.landmarks && id===selected) attachFace(item);
       if (preference === id && selected === "psyche") select(id, false);
     };
     image.onerror = () => { item.button.title = "缩略图加载失败，请刷新重试"; };
@@ -264,8 +270,10 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
   select("psyche", false);
   preview.addEventListener("click", () => {
     const item = choices.get(selected);
-    if (!item?.image || selected === "psyche") return;
+    if (!item?.image || (selected==="psyche" && !onSelect)) return;
     closeSettings();
+    const panel=byId("custom-dialog");
+    if(panel?.open) panel.close();
     cancelAnimationFrame(previewFrame);
     const c = canvas.getContext("2d");
     const start = performance.now();
@@ -273,6 +281,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
       const t = (now - start) / (item.rig ? 2950 : 1600);
       lastPose = undefined;
       if (t >= 1 || (item.rig && motionLevel === "off") || ["speaking", "interrupted", "closing"].includes(byId("stage").dataset.state)) {
+        previewFrame=undefined;
         render();
         return;
       }
@@ -281,9 +290,10 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
       paintItem(c, item, {
         motionLevel,
         mouthLevel: item.rig ? Math.min(1,level*(.95+.4*Math.sin(34*t))+.14*Math.abs(Math.sin(28*t))) : level,
-        expression: item.rig && t<.35 ? "attentive" : "relief",
+        expression: !item.rig ? "relief" : t<.24 ? "attentive" : t<.49 ? "thoughtful" : t<.73 ? "clarify" : "relief",
         mouth: item.rig && t>.23 && t<.36 ? "round" : "wide",
         gazeX: item.rig && t>.4 && t<.56 ? .36 : 0,
+        blinkAmount: closure(t-.21,item.rig ? .085 : .15),
         eyelid: t > .24 && t < (item.rig ? .29 : .32) ? "closed" : "open",
       });
       previewFrame = requestAnimationFrame(tick);
@@ -344,12 +354,18 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     photoRig() { return choices.get("photo")?.rig || null; },
     active: () => selected !== "psyche",
     draw(c, pose) {
+      if(previewFrame!=null) {
+        if(!["speaking","interrupted","closing","interrupting","cancelling"].includes(pose.state)) return;
+        cancelAnimationFrame(previewFrame);
+        previewFrame=undefined;
+        lastPose=undefined;
+      }
       const item = choices.get(selected);
       // Images load asynchronously; skip frames until the selected image is ready.
       if (!item || (!item.human && !item.rig && !item.image)) return;
       motionLevel = pose.motionLevel ?? "full";
       if (item.rig) preview.hidden = motionLevel === "off";
-      const key = [selected, pose.expression, pose.eyelid, pose.mouth, mouthGap(pose),
+      const key = [selected, pose.turn, pose.caption, pose.blinkAmount, pose.expression, pose.eyelid, pose.mouth, mouthGap(pose),
         pose.gazeX, pose.gazeY, pose.eyeExpression, pose.state, pose.motionLevel,
         pose.natural, pose.mouthTone, pose.jawLevel].join("/");
       if (lastPose === key) return;

@@ -64,11 +64,9 @@ export function bindPhotoEditor(trigger, apply) {
       canvas.width=Math.round(image.width*scale);
       canvas.height=Math.round(image.height*scale);
       canvas.getContext("2d",{willReadFrequently:true}).drawImage(image,0,0,canvas.width,canvas.height);
-      image.close();
-      image=null;
       const { analyze } = await import("./photo-fit.mjs");
       signal.throwIfAborted();
-      portrait=await analyze(canvas,signal,report);
+      portrait=await analyze(canvas,signal,report,image);
       if (signal.aborted || !dialog.open) return;
       apply(portrait);
       portrait=null;

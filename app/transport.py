@@ -333,7 +333,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         turn.voice_id = (media.cloud_voice(logical.voice)
                          or logical.voice or media.default_voice or "")
         turn.timing = {
-            "turnId": turn.id, "sentenceId": None, "sceneId": logical.scene_id,
+            "turnId": turn.id, "sentenceId": None,
+            "sceneId": logical.client_scene or logical.scene_id,
             "voiceId": turn.voice_id,
             "asrFinalAt": _now_ms() if reason == "voice_input" else None,
             "modelFirstTokenAt": None, "sentenceReadyAt": None, "ttsRequestAt": None,

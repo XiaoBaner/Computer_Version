@@ -111,14 +111,14 @@ def create_app(config=None):
     def user_page():
         ensure_user()
         if has_avatar():
-            return redirect("/web/avatar-preview/index.html?live=1&ui=user")
+            return redirect("/web/avatar-preview/v4/index.html?live=1&ui=user")
         return render_template("integration.html")
 
     @app.get("/demo")
     def demo_page():
         ensure_user()
         if has_avatar():
-            return redirect("/web/avatar-preview/index.html?live=1")
+            return redirect("/web/avatar-preview/v4/index.html?live=1")
         return render_template("integration.html")
 
     @app.get("/integration")
@@ -126,9 +126,16 @@ def create_app(config=None):
         ensure_user()
         return render_template("integration.html")
 
+    @app.get("/v4")
+    def v4_page():
+        ensure_user()
+        if has_avatar():
+            return redirect("/web/avatar-preview/v4/index.html?live=1")
+        return render_template("integration.html")
+
     @app.get("/web/avatar-preview/<path:name>")
     def avatar(name):
-        if name == "index.html":
+        if name in ("index.html", "v4/index.html"):
             ensure_user()
         return send_from_directory(avatar_page, name)
 

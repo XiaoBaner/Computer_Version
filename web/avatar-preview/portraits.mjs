@@ -143,7 +143,7 @@ function paintItem(c, item, pose) {
   else paintCharacter(c, item.image, pose);
 }
 
-export function bindPortraits({ canvas, render, appearance }) {
+export function bindPortraits({ canvas, render, appearance, onSelect }) {
   const list = byId("real-looks");
   const distance = byId("closeness");
   const distanceKey = "psyche-closeness-v1";
@@ -208,6 +208,9 @@ export function bindPortraits({ canvas, render, appearance }) {
     appearance.textContent = id === "psyche" ? original : id === "photo"
       ? "根据照片生成的动态形象，跟随对话调整口型、视线和表情。" : item.name + (item.base ? " · 写实形象" : " · 动态插画形象");
     render();
+    if (onSelect) {
+      try { onSelect(id, { save }); } catch (error) { console.warn("portrait selection listener failed", error); }
+    }
   }
 
   function tile(id, name, target = list) {
@@ -333,9 +336,13 @@ export function bindPortraits({ canvas, render, appearance }) {
     forget();
   });
   return {
+    select(id, save = true) { select(id, save); },
+    selected: () => selected,
     active: () => selected !== "psyche",
     draw(c, pose) {
       const item = choices.get(selected);
+      // Images load asynchronously; skip frames until the selected image is ready.
+      if (!item || (!item.human && !item.rig && !item.image)) return;
       motionLevel = pose.motionLevel ?? "full";
       if (item.rig) preview.hidden = motionLevel === "off";
       const key = [selected, pose.expression, pose.eyelid, pose.mouth, mouthGap(pose),

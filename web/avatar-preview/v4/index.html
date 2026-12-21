@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Psyche · 互动背景原型 v4</title>
+<style>
+*{box-sizing:border-box;-webkit-font-smoothing:antialiased}
+html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"Microsoft YaHei UI","PingFang SC","Segoe UI",sans-serif;color:#1e2a23}
+.viewport{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(1200px 800px at 50% 40%,#0d1b16,#040807)}
+.stage{position:relative;width:1600px;height:900px;overflow:hidden;background:#0a1410;isolation:isolate;transform-origin:center center;font-size:16px;box-shadow:0 40px 120px rgba(0,0,0,.5)}
+.bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 50%;transform:scale(1.05);transition:opacity .55s ease;will-change:transform}
+#bg-fx{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;transform:scale(1.05);will-change:transform;display:none}
+.stage.fx-ready #bg-fx{display:block}
+#fx{position:absolute;inset:0;width:1600px;height:900px;z-index:6;pointer-events:none}
+.scrim{position:absolute;inset:0;pointer-events:none;z-index:4}
+.grade-lake{background:radial-gradient(900px 500px at 78% 8%,rgba(255,244,214,.20),transparent 60%),linear-gradient(180deg,rgba(8,20,18,.20) 0%,transparent 24%,transparent 62%,rgba(6,14,12,.58) 100%)}
+.grade-room{background:radial-gradient(900px 520px at 88% 14%,rgba(255,244,214,.22),transparent 62%),linear-gradient(180deg,rgba(20,18,12,.10) 0%,transparent 26%,transparent 64%,rgba(10,12,8,.40) 100%)}
+.grade-rainy{background:linear-gradient(90deg,rgba(6,12,18,.10) 0 48%,rgba(10,16,18,.66) 60%,rgba(8,12,14,.86))}
+.grade-urban{background:radial-gradient(700px 460px at 90% 52%,rgba(255,168,96,.16),transparent 66%),linear-gradient(180deg,rgba(4,10,22,.44) 0%,transparent 32%,rgba(4,9,16,.70) 100%)}
+.grade-dian{background:radial-gradient(900px 520px at 20% 10%,rgba(255,250,235,.20),transparent 62%),linear-gradient(180deg,rgba(6,14,22,.14) 0%,transparent 26%,transparent 64%,rgba(4,12,14,.42) 100%)}
+.grade-forest{background:radial-gradient(800px 520px at 26% 14%,rgba(255,228,160,.20),transparent 60%),linear-gradient(180deg,rgba(6,12,8,.22) 0%,transparent 28%,transparent 66%,rgba(4,10,6,.44) 100%)}
+.grade-hills{background:radial-gradient(800px 480px at 78% 22%,rgba(255,206,120,.18),transparent 60%),linear-gradient(180deg,rgba(8,14,20,.16) 0%,transparent 28%,transparent 64%,rgba(5,10,8,.48) 100%)}
+.grade-fog{background:radial-gradient(700px 480px at 71% 37%,rgba(210,232,220,.14),transparent 62%),linear-gradient(180deg,rgba(4,10,10,.34) 0%,transparent 32%,rgba(3,8,8,.68) 100%)}
+.grade-dawn{background:radial-gradient(760px 480px at 26% 35%,rgba(255,200,120,.22),transparent 62%),linear-gradient(180deg,rgba(10,14,24,.18) 0%,transparent 30%,transparent 62%,rgba(8,8,4,.48) 100%)}
+.grade-sunset{background:radial-gradient(900px 520px at 82% 76%,rgba(255,150,80,.18),transparent 62%),linear-gradient(180deg,rgba(20,8,16,.28) 0%,transparent 28%,transparent 58%,rgba(10,6,4,.56) 100%)}
+.grade-night{background:radial-gradient(900px 520px at 50% 20%,rgba(80,110,180,.10),transparent 62%),linear-gradient(180deg,rgba(2,4,10,.30) 0%,transparent 30%,rgba(2,4,10,.58) 100%)}
+.grade-city{background:radial-gradient(900px 520px at 86% 8%,rgba(255,228,200,.18),transparent 62%),linear-gradient(180deg,rgba(8,12,22,.18) 0%,transparent 26%,transparent 64%,rgba(6,10,14,.48) 100%)}
+.grade-rain{background:linear-gradient(180deg,rgba(10,8,10,.34) 0%,transparent 26%,transparent 58%,rgba(10,8,6,.60) 100%)}
+.grade-snow{background:radial-gradient(900px 520px at 20% 20%,rgba(200,226,255,.18),transparent 62%),linear-gradient(180deg,rgba(8,16,26,.28) 0%,transparent 28%,transparent 60%,rgba(4,10,18,.58) 100%)}
+.rays{position:absolute;inset:0;z-index:5;pointer-events:none;mix-blend-mode:screen;opacity:.55;background:linear-gradient(118deg,transparent 30%,rgba(255,240,205,.10) 42%,transparent 50%),linear-gradient(128deg,transparent 46%,rgba(255,245,220,.08) 55%,transparent 63%),linear-gradient(150deg,transparent 52%,rgba(255,240,210,.06) 60%,transparent 68%);animation:rays 9s ease-in-out infinite alternate}
+@keyframes rays{0%{opacity:.38}100%{opacity:.64}}
+.dust-css{position:absolute;inset:0;z-index:5;pointer-events:none;opacity:.5;mix-blend-mode:screen;background:radial-gradient(circle at 18% 28%,rgba(255,248,230,.55) 0 1px,transparent 2px),radial-gradient(circle at 34% 18%,rgba(255,248,230,.42) 0 1px,transparent 2px),radial-gradient(circle at 72% 26%,rgba(255,248,230,.45) 0 1px,transparent 2px),radial-gradient(circle at 86% 34%,rgba(255,248,230,.38) 0 1px,transparent 2px),radial-gradient(circle at 58% 12%,rgba(255,248,230,.40) 0 1px,transparent 2px)}
+.cursor-light{position:absolute;z-index:7;width:520px;height:520px;left:0;top:0;margin:-260px 0 0 -260px;border-radius:50%;pointer-events:none;mix-blend-mode:screen;opacity:0;transition:opacity .4s ease;background:radial-gradient(circle,rgba(255,238,200,.16),rgba(255,230,180,.05) 42%,transparent 70%);will-change:transform}
+/* lake lit overlays */
+.lamp-glow{position:absolute;z-index:5;left:1120px;top:490px;width:430px;height:360px;pointer-events:none;border-radius:50%;mix-blend-mode:screen;filter:blur(12px);background:radial-gradient(circle,rgba(255,190,104,.55),rgba(255,165,80,.16) 42%,transparent 70%);opacity:0;transition:opacity .55s ease}
+.lamp-reflect{position:absolute;z-index:5;left:930px;top:676px;width:220px;height:132px;pointer-events:none;border-radius:50%;mix-blend-mode:screen;filter:blur(14px);background:radial-gradient(ellipse,rgba(255,190,105,.30),rgba(255,170,90,.10) 46%,transparent 72%);opacity:0;transition:opacity .6s ease}
+.lamp-window{position:absolute;z-index:7;left:1330px;top:660px;width:11px;height:20px;border-radius:5px 5px 2px 2px;pointer-events:none;background:radial-gradient(circle at 50% 45%,#fff3cf,#ffbf66 58%,#a5652d);box-shadow:0 0 24px 10px rgba(255,180,96,.60),0 0 60px 20px rgba(255,170,85,.26);opacity:0;transition:opacity .35s ease}
+.stage[data-scene="lake"].lit .lamp-glow,.stage[data-scene="lake"].lit .lamp-reflect,.stage[data-scene="lake"].lit .lamp-window{opacity:1}
+.stage:not([data-scene="lake"]) .lake-only{display:none}
+/* room lit overlay */
+.room-glow{position:absolute;inset:0;z-index:5;pointer-events:none;mix-blend-mode:screen;opacity:0;transition:opacity .55s ease;background:radial-gradient(380px 300px at 33% 43%,rgba(255,196,110,.60),rgba(255,180,90,.12) 46%,transparent 72%),radial-gradient(320px 250px at 47% 43%,rgba(255,196,110,.38),rgba(255,180,90,.08) 46%,transparent 72%)}
+.stage[data-scene="room"].lit .room-glow{opacity:1}
+.stage:not([data-scene="room"]) .room-only{display:none}
+/* urban shop overlay */
+.shop-glow{position:absolute;z-index:5;right:0;bottom:18%;width:460px;height:420px;pointer-events:none;border-radius:50%;mix-blend-mode:screen;filter:blur(18px);opacity:0;transition:opacity .55s ease;background:radial-gradient(circle at 70% 55%,rgba(255,176,92,.55),rgba(255,150,70,.16) 46%,transparent 72%)}
+.stage[data-scene="urban"].lit .shop-glow{opacity:1}
+.stage:not([data-scene="urban"]) .urban-only{display:none}
+/* avatar */
+.avatar-wrap{position:absolute;z-index:8;left:50%;bottom:-112px;width:780px;height:1020px;transform:translateX(-50%);pointer-events:none;will-change:transform}
+.avatar{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:bottom center;filter:drop-shadow(0 30px 44px rgba(4,12,10,.42)) saturate(1.02) brightness(1.01)}
+.avatar-halo{position:absolute;z-index:7;left:50%;bottom:120px;width:820px;height:780px;transform:translateX(-50%);pointer-events:none;border-radius:50%;filter:blur(40px);background:radial-gradient(ellipse at 50% 46%,rgba(255,244,220,.24),rgba(210,230,220,.08) 46%,transparent 70%)}
+.stage[data-scene="urban"] .avatar{filter:drop-shadow(0 30px 44px rgba(0,0,0,.5)) saturate(.94) brightness(.97) contrast(1.01)}
+.stage[data-scene="urban"] .avatar-halo{background:radial-gradient(ellipse at 54% 46%,rgba(255,188,112,.20),rgba(100,150,200,.10) 48%,transparent 72%)}
+.stage[data-scene="rain"] .avatar,.stage[data-scene="rainy"] .avatar,.stage[data-scene="fog"] .avatar,.stage[data-scene="night"] .avatar{filter:drop-shadow(0 30px 44px rgba(0,0,0,.5)) saturate(.93) brightness(.9)}
+.stage[data-scene="snow"] .avatar{filter:drop-shadow(0 30px 44px rgba(4,14,26,.4)) saturate(.98) brightness(1.0)}
+.stage[data-scene="sunset"] .avatar,.stage[data-scene="dawn"] .avatar{filter:drop-shadow(0 30px 44px rgba(20,10,4,.42)) saturate(1.03) brightness(.99)}
+.stage[data-scene="forest"].lit .rays,.stage[data-scene="fog"].lit .rays,.stage[data-scene="hills"].lit .rays,.stage[data-scene="dawn"].lit .rays,.stage[data-scene="sunset"].lit .rays{filter:brightness(1.4) saturate(1.15)}
+.stage[data-scene="night"] .rays,.stage[data-scene="rain"] .rays,.stage[data-scene="rainy"] .rays,.stage[data-scene="city"] .rays,.stage[data-scene="dian"] .rays{opacity:.42}
+.vignette-bottom{position:absolute;left:0;right:0;bottom:0;height:300px;z-index:9;pointer-events:none;background:linear-gradient(180deg,transparent,rgba(6,14,12,.55) 72%,rgba(4,10,9,.80))}
+/* Liquid Glass */
+.glass{position:relative;overflow:hidden;color:#1f2e26;background:linear-gradient(135deg,rgba(255,255,255,.56) 0%,rgba(255,255,255,.20) 28%,rgba(255,255,255,.34) 55%,rgba(255,255,255,.14) 100%);-webkit-backdrop-filter:blur(30px) saturate(185%) brightness(1.06);backdrop-filter:blur(30px) saturate(185%) brightness(1.06);border:1px solid rgba(255,255,255,.64);box-shadow:0 20px 48px rgba(8,20,15,.28),inset 0 1.5px 0 rgba(255,255,255,.92),inset 1px 0 0 rgba(255,255,255,.4),inset 0 -1px 0 rgba(0,0,0,.16),inset 0 0 22px rgba(255,255,255,.14)}
+.glass::before{content:"";position:absolute;left:-20%;right:-20%;top:-78%;height:130%;border-radius:50%;pointer-events:none;opacity:.55;transform:rotate(-9deg);background:radial-gradient(ellipse at 34% 68%,rgba(255,255,255,.72),rgba(255,255,255,.14) 36%,transparent 62%)}
+.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(180deg,rgba(255,255,255,.20),transparent 20%,transparent 80%,rgba(0,0,0,.06));box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+.glass.dark{color:#f7f4ea;background:linear-gradient(135deg,rgba(24,36,46,.66) 0%,rgba(10,17,24,.42) 36%,rgba(38,44,48,.46) 70%,rgba(14,20,26,.36) 100%);-webkit-backdrop-filter:blur(30px) saturate(175%) brightness(.96);backdrop-filter:blur(30px) saturate(175%) brightness(.96);border-color:rgba(255,255,255,.36);box-shadow:0 20px 48px rgba(0,0,0,.40),inset 0 1.5px 0 rgba(255,255,255,.58),inset 1px 0 0 rgba(255,255,255,.20),inset 0 -1px 0 rgba(0,0,0,.36),inset 0 0 22px rgba(255,255,255,.06)}
+.glass.dark::before{opacity:.30}
+.top{position:absolute;z-index:40;left:26px;right:26px;top:22px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.brand-pill{height:58px;border-radius:30px;padding:0 22px 0 20px;display:flex;align-items:center;gap:11px;white-space:nowrap}
+.brand-pill .word{font:500 29px/1 Georgia,"Times New Roman",serif;letter-spacing:-.02em;color:inherit}
+.brand-pill .dot{width:8px;height:8px;border-radius:50%;background:#35b47c;box-shadow:0 0 0 4px rgba(53,180,124,.16),0 0 12px rgba(53,180,124,.6)}
+.brand-pill .st{font-size:14px;color:inherit;opacity:.74}
+.menu-pill{height:58px;border-radius:30px;padding:0 8px 0 10px;display:flex;align-items:center;gap:2px;white-space:nowrap}
+.menu-pill .it{height:42px;padding:0 13px;border-radius:22px;display:flex;align-items:center;gap:7px;font-size:14px;color:inherit;opacity:.88;letter-spacing:.02em}
+.menu-pill .it svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.menu-pill .it#bg-switch{cursor:pointer}
+.menu-pill .it#bg-switch:hover{background:rgba(255,255,255,.18)}
+.menu-pill .sep{width:1px;height:24px;background:currentColor;opacity:.18;margin:0 5px}
+.menu-pill .it.end{font-weight:600;opacity:1}
+.time-card{position:absolute;z-index:35;left:26px;top:100px;width:154px;height:96px;border-radius:20px;padding:13px 16px 12px}
+.time-card .time{font:600 29px/1 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.time-card .wx{display:flex;align-items:center;gap:6px;margin-top:9px;font-size:12.5px;opacity:.88}
+.state-chip{position:absolute;z-index:35;left:26px;top:210px;height:40px;border-radius:22px;padding:0 15px;display:flex;align-items:center;gap:8px;font-size:13.5px;letter-spacing:.03em}
+.state-chip .dot{width:7px;height:7px;border-radius:50%;background:#f0b65a;box-shadow:0 0 0 4px rgba(240,182,90,.16),0 0 10px rgba(240,182,90,.5)}
+.state-chip .wave{display:flex;align-items:center;gap:2px;height:14px;margin-left:2px}
+.state-chip .wave i{width:2px;border-radius:2px;background:#e0a955;height:6px;display:block;animation:wave 1.1s ease-in-out infinite}
+.state-chip .wave i:nth-child(2){height:11px;animation-delay:.12s}.state-chip .wave i:nth-child(3){height:8px;animation-delay:.24s}.state-chip .wave i:nth-child(4){height:12px;animation-delay:.36s}.state-chip .wave i:nth-child(5){height:6px;animation-delay:.48s}
+@keyframes wave{0%,100%{transform:scaleY(.55)}50%{transform:scaleY(1.15)}}
+.flow{position:absolute;z-index:45;left:50%;bottom:118px;transform:translateX(-50%);min-width:460px;max-width:780px;padding:15px 30px 13px;border-radius:24px;text-align:center;overflow:hidden;color:#fff8ea;background:linear-gradient(155deg,rgba(30,32,30,.62) 0%,rgba(14,18,18,.46) 46%,rgba(26,24,20,.54) 100%);-webkit-backdrop-filter:blur(32px) saturate(150%) brightness(.98);backdrop-filter:blur(32px) saturate(150%) brightness(.98);border:1px solid rgba(255,255,255,.32);box-shadow:0 24px 60px rgba(0,0,0,.42),inset 0 1.5px 0 rgba(255,255,255,.58),inset 1px 0 0 rgba(255,255,255,.18),inset 0 -1px 0 rgba(0,0,0,.34)}
+.flow::before{content:"";position:absolute;left:-20%;right:-20%;top:-90%;height:150%;border-radius:50%;pointer-events:none;opacity:.22;transform:rotate(-8deg);background:radial-gradient(ellipse at 34% 66%,rgba(255,238,204,.85),transparent 60%)}
+.flow .prev{font-size:14px;letter-spacing:.05em;color:rgba(255,244,224,.44);margin-bottom:3px;position:relative;white-space:nowrap}
+.flow .current{font-size:30px;line-height:1.36;font-weight:500;letter-spacing:.045em;color:#fffaf0;text-shadow:0 2px 14px rgba(0,0,0,.35);white-space:nowrap;position:relative}
+.flow .current .ch{color:rgba(255,250,240,.42);transition:color .14s linear}
+.flow .current .ch.on{color:#ffe6b0;text-shadow:0 0 16px rgba(255,214,150,.38)}
+.flow .bar{height:2px;border-radius:2px;background:rgba(255,255,255,.14);margin:12px auto 0;width:86%;overflow:hidden;position:relative}
+.flow .bar i{display:block;height:100%;width:0%;border-radius:2px;background:linear-gradient(90deg,#d9a85c,#ffe7b4);box-shadow:0 0 14px rgba(255,206,130,.6)}
+.flow .meta{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:9px;font-size:12px;letter-spacing:.1em;color:rgba(255,240,214,.58);position:relative}
+.flow .meta .wv{display:flex;align-items:center;gap:2px;height:12px}
+.flow .meta .wv i{display:block;width:2px;border-radius:2px;background:#e8c284;height:5px;animation:wave 1s ease-in-out infinite}
+.flow .meta .wv i:nth-child(2){height:10px;animation-delay:.1s}.flow .meta .wv i:nth-child(3){height:7px;animation-delay:.2s}.flow .meta .wv i:nth-child(4){height:11px;animation-delay:.3s}.flow .meta .wv i:nth-child(5){height:6px;animation-delay:.4s}
+.dock{position:absolute;z-index:45;left:26px;right:26px;bottom:22px;height:82px;border-radius:34px;display:flex;align-items:center;gap:9px;padding:0 13px 0 26px}
+.dock .type{flex:1;font-size:17px;color:inherit;opacity:.58;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
+.dock .send{width:50px;height:50px;flex:none;border-radius:50%;display:grid;place-items:center;position:relative;background:linear-gradient(160deg,#4b8a6c,#2c5b46);box-shadow:0 8px 18px rgba(14,40,28,.30),inset 0 1.5px 0 rgba(255,255,255,.45);color:#fff}
+.dock .send svg{width:22px;height:22px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;position:relative}
+.dock .circ{width:46px;height:46px;flex:none;border-radius:50%;display:grid;place-items:center;border:1px solid rgba(255,255,255,.38);background:linear-gradient(160deg,rgba(255,255,255,.34),rgba(255,255,255,.10));box-shadow:inset 0 1px 0 rgba(255,255,255,.55);color:inherit;position:relative}
+.dock .circ svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.82;position:relative}
+.dock .tp{height:46px;flex:none;display:flex;align-items:center;gap:6px;padding:0 14px;border-radius:24px;border:1px solid rgba(255,255,255,.34);background:linear-gradient(160deg,rgba(255,255,255,.28),rgba(255,255,255,.08));box-shadow:inset 0 1px 0 rgba(255,255,255,.5);color:inherit;font-size:13px;white-space:nowrap;position:relative}
+.dock .tp svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.82;position:relative}
+.dock .tp.on{color:#2a6a4c;border-color:rgba(120,220,170,.4);background:linear-gradient(160deg,rgba(200,250,225,.34),rgba(160,230,195,.10))}
+.dock .tp.off{opacity:.62}
+.toast{position:absolute;z-index:50;right:26px;top:100px;width:326px;padding:15px 17px 14px;border-radius:20px;color:#fff6e4;opacity:0;transform:translateY(-8px);pointer-events:none;transition:opacity .35s ease,transform .35s ease;background:linear-gradient(150deg,rgba(26,36,34,.62),rgba(14,20,20,.46) 44%,rgba(42,38,28,.38));-webkit-backdrop-filter:blur(30px) saturate(160%) brightness(.98);backdrop-filter:blur(30px) saturate(160%) brightness(.98);border:1px solid rgba(255,214,140,.46);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(0,0,0,.3),0 22px 50px rgba(0,0,0,.38)}
+.toast.show{opacity:1;transform:translateY(0)}
+.toast .k{font-size:10px;letter-spacing:.24em;color:#f0cf92}
+.toast h4{margin:6px 0 5px;font-size:16px;font-weight:600;letter-spacing:.04em}
+.toast p{margin:0;font-size:12px;line-height:1.65;color:rgba(245,237,220,.76)}
+.foot-note{position:absolute;z-index:46;left:50%;bottom:5px;transform:translateX(-50%);font-size:11.5px;letter-spacing:.06em;color:rgba(255,255,255,.82);text-shadow:0 1px 8px rgba(0,0,0,.7);white-space:nowrap}
+.design-note{position:absolute;z-index:60;left:26px;bottom:10px;font-size:10px;letter-spacing:.16em;color:rgba(255,255,255,.42);text-shadow:0 1px 6px rgba(0,0,0,.5)}
+</style>
+<link rel="stylesheet" href="../portraits.css">
+<link rel="stylesheet" href="./v4.css">
+</head>
+<body>
+<div class="viewport">
+  <div class="stage" id="stage" data-scene="lake">
+    <img class="bg" id="bg" alt="">
+    <canvas id="bg-fx" width="1600" height="900"></canvas>
+    <div class="scrim grade-lake" id="grade"></div>
+    <div class="rays" id="rays"></div>
+    <div class="dust-css" id="dust"></div>
+    <div class="lamp-glow lake-only"></div>
+    <div class="lamp-reflect lake-only"></div>
+    <div class="lamp-window lake-only"></div>
+    <div class="room-glow room-only"></div>
+    <div class="shop-glow urban-only"></div>
+    <div class="avatar-halo"></div>
+    <div class="avatar-wrap" id="avatar-wrap"><canvas class="avatar" id="avatar" width="1086" height="1448" role="img" aria-label="普绪喀"></canvas></div>
+    <canvas id="fx" width="1600" height="900"></canvas>
+    <div class="cursor-light" id="cursor-light"></div>
+    <div class="vignette-bottom"></div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite">
+      <div class="k">DISCOVERY</div>
+      <h4 id="toast-title"></h4>
+      <p id="toast-text"></p>
+    </div>
+
+    <div class="top">
+      <div class="brand-pill glass" id="brand-pill"><span class="word">Psyche</span><span class="dot"></span><span class="st" id="brand-status">本地原型 · 未连接</span></div>
+      <div class="menu-pill glass" id="menu-pill">
+        <span class="it" id="menu-voice" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M9 18V5l10-2v13M9 9l10-2M6 18a3 3 0 1 0 3-3v3"/></svg>声音</span>
+        <span class="it" id="bg-switch" role="button" tabindex="0" title="选择背景"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-4 3 2 4-5 5 6"/></svg>背景</span>
+        <span class="it" id="menu-role" role="button" tabindex="0"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c.8-4 3.4-6 7-6s6.2 2 7 6"/></svg>角色</span>
+        <span class="it" id="menu-profile" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>我的档案</span>
+        <span class="it" id="menu-settings" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></svg>设置</span>
+        <span class="sep"></span><span class="it end" id="menu-end" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>结束对话</span>
+      </div>
+    </div>
+    <div class="time-card glass dark" id="time-card"><div class="time" id="time">15:40</div><div class="wx"><i id="wx-icon">☀</i><span id="wx-text">昆明　晴　13°</span></div></div>
+    <div class="state-chip glass" id="state-chip"><span class="dot"></span><span id="state-text">字幕流预览</span><span class="wave"><i></i><i></i><i></i><i></i><i></i></span></div>
+
+    <div class="flow" id="flow">
+      <div class="prev" id="flow-prev">你好。</div>
+      <div class="current" id="flow-current"></div>
+      <div class="bar"><i id="flow-bar"></i></div>
+      <div class="meta"><span class="wv"><i></i><i></i><i></i><i></i><i></i></span><span id="flow-meta">普绪喀 · 字幕流预览 · 第 2 句</span></div>
+    </div>
+
+    <form class="dock glass" id="dock" autocomplete="off">
+      <input class="type" id="v4-input" type="text" maxlength="500" placeholder="说说你此刻的想法…" aria-label="给普绪喀发消息" enterkeyhint="send">
+      <button type="submit" class="send" id="v4-send" aria-label="发送"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      <button type="button" class="circ" id="v4-look" aria-label="看一眼" title="看一眼"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01"/></svg></button>
+      <button type="button" class="circ" id="v4-history" aria-label="对话记录" title="对话记录"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 5v4h4"/><path d="M12 8v4l3 2"/></svg></button>
+      <button type="button" class="tp off" id="v4-mic" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M4 4l16 16"/></svg><span id="v4-mic-label">麦克风关</span></button>
+      <button type="button" class="tp off" id="v4-cam" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4M3 3l18 18"/></svg><span id="v4-cam-label">摄像头关</span></button>
+      <button type="button" class="tp off" id="v4-speak" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg><span id="v4-speak-label">语音不可用</span></button>
+      <button type="button" class="tp" id="v4-interrupt" disabled><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg><span>打断</span></button>
+    </form>
+    <div id="live-hidden" style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden" aria-hidden="true">
+      <label id="microphone-option" hidden><input id="microphone" type="checkbox"></label>
+      <label id="camera-option" hidden><input id="camera" type="checkbox"></label>
+      <p id="device-status" role="status"></p>
+      <video id="observation-video" muted playsinline hidden></video>
+    </div>
+    <div id="object-layer" aria-label="场景生活物件"></div>
+    <div id="note-card" class="note-card" hidden></div>
+    <div id="perf-hud" class="perf-hud" hidden></div>
+    <div id="bg-popover" class="popover glass" hidden role="dialog" aria-label="选择背景"></div>
+    <div id="voice-popover" class="popover glass" hidden role="dialog" aria-label="选择音色"></div>
+    <div id="end-popover" class="popover glass" hidden role="dialog" aria-label="结束对话"></div>
+    <div id="settings-window" class="float-win glass" hidden role="dialog" aria-label="设置"></div>
+    <div id="profile-window" class="float-win glass" hidden role="dialog" aria-label="我的档案"></div>
+    <div class="foot-note">可用键盘输入 · 摄像头已关闭</div>
+    <div class="design-note">PSYCHE · v4 · 点击「背景」选择 14 个场景 · 点击场景里的真实物件试试</div>
+  </div>
+</div>
+
+<dialog id="custom-dialog" class="v4-custom" aria-labelledby="custom-title">
+  <div class="custom-head">
+    <div>
+      <h2 id="custom-title">自定义数字人</h2>
+      <p class="custom-sub">照片生成动态形象 · 3D 捏脸 · 也可选择内置形象</p>
+    </div>
+    <button type="button" class="custom-close" data-custom-close aria-label="关闭自定义数字人">×</button>
+  </div>
+  <details class="settings" id="looks-settings" open>
+    <summary>形象选择</summary>
+    <div class="settings-content">
+      <section class="portraits" aria-labelledby="look-label">
+        <div class="look-header">
+          <strong id="look-label">数字人形象</strong>
+          <span id="look-status" role="status"></span>
+          <button type="button" id="try-look" hidden>预览动作</button>
+        </div>
+        <div class="look-list" id="real-looks" role="group" aria-label="写实形象"></div>
+        <div class="photo-actions">
+          <button type="button" id="choose-photo">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/>
+              <path d="m4 18 5-4 3 2 4-5 5 6"/>
+            </svg>
+            <span>照片生成</span>
+          </button>
+          <button type="button" id="choose-sculpt">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M4 6h8m4 0h4M4 12h3m4 0h9M4 18h9m4 0h3"/><circle cx="14" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>
+            </svg>创建角色
+          </button>
+        </div>
+        <button type="button" id="remove-photo" hidden>移除本页数字人</button>
+        <label id="framing">镜头距离 <span>远</span><input id="closeness" type="range" min="0" max="100" value="72" aria-label="拉近镜头"><span>近</span></label>
+        <details class="more-looks">
+          <summary>插画形象</summary>
+          <div class="look-list" id="drawn-looks" role="group" aria-label="插画形象"></div>
+        </details>
+        <p class="hint" id="avatar-appearance"></p>
+        <p class="hint">切换形象不会改变对话记录；自定义形象（照片 / 3D）可使用全部可用音色。</p>
+      </section>
+    </div>
+  </details>
+</dialog>
+
+<dialog id="sculpt-dialog" aria-labelledby="sculpt-heading">
+  <div class="look-header">
+    <h2 id="sculpt-heading">创建 3D 角色</h2>
+    <button type="button" id="sculpt-close" aria-label="取消捏脸">×</button>
+  </div>
+  <div class="sculpt-body">
+    <div class="mirror">
+      <canvas width="620" height="750" id="sculpt-view" aria-label="拖动旋转 3D 角色" tabindex="0"></canvas>
+      <span id="forge-loading" role="status"></span>
+      <button type="button" id="compare-face" aria-pressed="false">查看全身</button>
+    </div>
+    <div class="sculpt-tools">
+      <div id="bases" role="group" aria-label="角色性别">
+        <button type="button" data-base="male" disabled>男生</button>
+        <button type="button" data-base="female" disabled>女生</button>
+      </div>
+      <div id="edit-mode" role="group" aria-label="编辑类别"></div>
+      <div id="outfit"></div>
+    </div>
+  </div>
+  <div class="sculpt-footer">
+    <button type="button" id="undo-face" disabled>撤销</button>
+    <button type="button" id="random-face">随机</button>
+    <button type="button" id="reset-face">重置</button>
+    <button type="button" id="save-face">保存并使用</button>
+  </div>
+  <p class="hint">拖动预览可旋转角色，双击回正。保存会在此浏览器覆盖上次的搭配。</p>
+</dialog>
+
+<dialog id="portrait-dialog" aria-labelledby="portrait-heading">
+  <div class="look-header">
+    <h2 id="portrait-heading">用照片生成数字人</h2>
+    <button type="button" id="crop-close" aria-label="取消生成并关闭">×</button>
+  </div>
+  <p class="hint">选择本人或已获授权的单人正面照。数字人生成后会自动出现在对话中。</p>
+  <div class="photo-tips">
+    <svg width="74" height="88" viewBox="0 0 74 88" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6">
+      <path d="M3 17V5h12m44 0h12v12M3 70v12h12m44 0h12V70"/>
+      <path d="M20 33c0-26 34-26 34 0 0 13-9 23-17 23S20 46 20 33ZM10 73c2-14 19-10 19-19m16 0c0 9 17 5 19 19"/>
+      <path d="M21 32q11-3 16-13 3 10 16 13M28 35h3m12 0h3m-13 9q4 3 8 0"/>
+    </svg>
+    <div><strong>自然平视，露出双肩</strong><br>双眼睁开，嘴唇轻合<br>光线均匀，背景简单</div>
+  </div>
+  <button type="button" id="pick-image">选择照片并生成</button>
+  <input id="portrait-input" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+  <p id="photo-progress" role="status" hidden></p>
+  <p role="alert" id="photo-error" hidden></p>
+  <p class="hint" id="photo-privacy">仅在本机处理，刷新后清除。支持 JPG、PNG、WebP，最大 8 MB。</p>
+</dialog>
+
+<script src="./assets/manifest.js"></script>
+<script src="./objects-manifest.js"></script>
+<script src="./app.js"></script>
+<script type="module" src="./live.mjs"></script>
+
+</body>
+</html>

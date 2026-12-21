@@ -24,6 +24,7 @@ def app(tmp_path):
 def avatar_assets(tmp_path):
     for name, contents in {
         "web/avatar-preview/index.html": "<title>Avatar route test</title>",
+        "web/avatar-preview/v4/index.html": "<title>Avatar route test</title>",
         "assets/avatar/manifest.json": "{}",
         "assets/scene/manifest.json": "{}",
     }.items():
@@ -37,15 +38,15 @@ def test_home_uses_the_user_mode_when_avatar_is_available(app, avatar_assets):
 
     assert [redirect.location for redirect in response.history] == [
         "/user",
-        "/web/avatar-preview/index.html?live=1&ui=user",
+        "/web/avatar-preview/v4/index.html?live=1&ui=user",
     ]
     assert response.status_code == 200
     assert "<title>Avatar route test</title>" in response.text
 
 
 @pytest.mark.parametrize(("path", "destination"), [
-    ("/user", "/web/avatar-preview/index.html?live=1&ui=user"),
-    ("/demo", "/web/avatar-preview/index.html?live=1"),
+    ("/user", "/web/avatar-preview/v4/index.html?live=1&ui=user"),
+    ("/demo", "/web/avatar-preview/v4/index.html?live=1"),
 ])
 def test_each_entry_point_selects_its_mode_and_initializes_session(
     app, avatar_assets, path, destination,

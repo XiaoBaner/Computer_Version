@@ -205,3 +205,115 @@
 .stage[data-avatar-kind="illustration"] .avatar-halo{width:500px;height:440px;bottom:140px}
 .avatar-wrap.role-swap .avatar{animation:roleIn .45s ease-out}
 @keyframes roleIn{0%{opacity:0}100%{opacity:1}}
+
+/* ---------------- custom digital human (photo / 3D / presets) inside v4 ---------------- */
+/* Canvas avatar follows the PR65 rig framing (height/top set inline by portraits.mjs).
+   The wrap matches the 1600x900 stage height so framing percentages match PR65's stage. */
+.avatar-wrap{height:900px;bottom:0}
+.avatar-wrap .avatar{inset:auto auto 0 50%;left:50%;top:auto;bottom:0;width:auto;height:94%;max-width:92%;transform:translateX(-50%);object-fit:contain}
+.stage[data-avatar-kind="illustration"] .avatar-wrap{width:560px;height:760px;bottom:-10px}
+.stage[data-avatar-kind="illustration"] .avatar-halo{width:500px;height:440px;bottom:140px}
+#stage > #human-stage{z-index:8}
+
+#custom-dialog,#sculpt-dialog,#portrait-dialog{
+  --text-main:#1f2e26;--text-muted:#5d6b62;--panel-surface:rgba(247,245,236,.95);--panel-border:rgba(255,255,255,.62);
+  --float-shadow:0 30px 80px rgba(4,12,10,.5);--stage-accent:#3f6b58;--control-surface:rgba(255,255,255,.42);
+  --alert-ink:#9c3d2c;color:var(--text-main);
+}
+#custom-dialog::backdrop,#sculpt-dialog::backdrop,#portrait-dialog::backdrop{background:rgba(5,14,11,.5);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+#custom-dialog{
+  width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:22px 24px 20px;
+  border:1px solid rgba(255,255,255,.68);border-radius:26px;
+  background:linear-gradient(150deg,rgba(250,248,241,.96) 0%,rgba(236,240,232,.92) 100%);
+  box-shadow:0 34px 90px rgba(3,10,8,.6),inset 0 1px 0 rgba(255,255,255,.85);
+  -webkit-backdrop-filter:blur(30px) saturate(1.35);backdrop-filter:blur(30px) saturate(1.35);
+}
+.custom-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+.custom-head h2{margin:0;font-size:18px;font-weight:600;letter-spacing:.05em}
+.custom-sub{margin:4px 0 0;font-size:12px;opacity:.66;line-height:1.5}
+.custom-close{width:32px;height:32px;flex:none;border-radius:50%;border:1px solid rgba(255,255,255,.65);background:rgba(255,255,255,.42);color:#1f2e26;font-size:18px;line-height:1;cursor:pointer}
+.custom-close:hover{background:rgba(255,255,255,.7)}
+#custom-dialog .settings>summary{list-style:none;cursor:default;font-size:12px;font-weight:600;letter-spacing:.08em;opacity:.62;margin-bottom:8px}
+#custom-dialog .settings>summary::-webkit-details-marker{display:none}
+#custom-dialog .settings-content{width:auto;max-height:none;padding:0;overflow:visible}
+#custom-dialog .portraits{border-bottom:0;padding-bottom:0;margin-bottom:0}
+#custom-dialog .look-header strong{font-size:14px;letter-spacing:.04em}
+#custom-dialog #look-status{color:#2f5a47;font-size:11.5px;font-weight:600;letter-spacing:.03em}
+#custom-dialog #try-look{border:1px solid rgba(255,255,255,.6);border-radius:11px;padding:4px 9px;color:#2f5a47;font-size:11.5px;background:rgba(255,255,255,.45);cursor:pointer}
+#custom-dialog .look-list{gap:8px;margin:10px 0}
+#custom-dialog .look-list button{border-radius:14px;border:1px solid rgba(255,255,255,.55);background:rgba(255,255,255,.3);color:#1f2e26;font-size:11.5px;cursor:pointer;transition:transform .15s ease,background .15s ease}
+#custom-dialog .look-list button:hover:not(:disabled){background:rgba(255,255,255,.55);transform:translateY(-1px)}
+#custom-dialog .look-list button[aria-pressed="true"]{border-color:#3f6b58;background:#3f6b58;color:#fff}
+#custom-dialog .look-list canvas{border-radius:9px}
+#custom-dialog .photo-actions{gap:8px;margin-top:4px}
+#custom-dialog #choose-photo,#custom-dialog #choose-sculpt{
+  flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 6px;border-radius:14px;
+  border:1px solid rgba(255,255,255,.45);background:linear-gradient(160deg,#4b8a6c,#2c5b46);color:#fff;
+  font-size:12.5px;font-weight:600;letter-spacing:.03em;cursor:pointer;box-shadow:0 8px 18px rgba(14,40,28,.22),inset 0 1px 0 rgba(255,255,255,.3);
+}
+#custom-dialog #choose-photo:hover,#custom-dialog #choose-sculpt:hover{filter:brightness(1.07)}
+#custom-dialog #remove-photo{margin-top:8px;border-radius:12px;border:1px solid rgba(255,255,255,.55);background:rgba(255,255,255,.36);font-size:11.5px;cursor:pointer}
+#custom-dialog #framing{margin:12px 0 8px;font-size:12.5px;color:#31463b}
+#custom-dialog #closeness{accent-color:#3f6b58}
+#custom-dialog .more-looks>summary{font-size:12.5px;font-weight:600;color:#2f5a47;cursor:pointer;margin-top:4px}
+#custom-dialog .hint{margin-top:7px;font-size:11.5px;line-height:1.6;color:#55665b;opacity:.9}
+#portrait-dialog .photo-tips{background:rgba(255,255,255,.45);color:#42584c}
+#portrait-dialog .photo-tips strong{color:#2c4638}
+
+/* role popover: custom entry replaces the legacy-window link */
+.role-custom{margin-top:10px;width:100%;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;border:1px solid rgba(255,255,255,.5);background:linear-gradient(160deg,rgba(255,255,255,.34),rgba(255,255,255,.14));cursor:pointer;text-align:left;font:inherit;color:inherit;transition:background .15s ease,transform .15s ease;position:relative}
+.role-custom:hover{background:rgba(255,255,255,.46);transform:translateY(-1px)}
+.role-custom.active{outline:2px solid #ffe2a6;outline-offset:1px;background:rgba(255,236,196,.42)}
+.role-custom-ico{width:34px;height:34px;flex:none;border-radius:12px;display:grid;place-items:center;background:rgba(63,107,88,.16);color:#2f5a47;font-size:16px}
+.role-custom-txt{flex:1;min-width:0}
+.role-custom-txt b{display:block;font-size:13px;letter-spacing:.03em}
+.role-custom-txt small{display:block;font-size:10.5px;opacity:.72;margin-top:2px;line-height:1.35}
+.role-custom-go{font-size:11.5px;padding:4px 9px;border-radius:11px;background:rgba(255,255,255,.35);border:1px solid rgba(255,255,255,.5);white-space:nowrap}
+
+/* ---------------- entry background choice (camera / local time / manual / original room) ---------------- */
+#scenery-choice.scenery-choice{
+  width:min(540px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:0;
+  border:1px solid rgba(255,255,255,.68);border-radius:26px;color:#1f2e26;
+  background:linear-gradient(150deg,rgba(250,248,241,.97) 0%,rgba(236,240,232,.94) 100%);
+  box-shadow:0 34px 90px rgba(3,10,8,.6),inset 0 1px 0 rgba(255,255,255,.85);
+  -webkit-backdrop-filter:blur(30px) saturate(1.35);backdrop-filter:blur(30px) saturate(1.35);
+}
+#scenery-choice::backdrop{background:rgba(5,14,11,.5);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+#scenery-choice .view-strip{height:150px;overflow:hidden;background:#dfe6da}
+#scenery-choice .view-strip img{display:block;width:100%;height:100%;object-fit:cover}
+#scenery-choice .choice-body{display:flex;flex-direction:column;gap:9px;padding:20px 24px 18px}
+#scenery-choice h2{margin:0;font-size:18px;font-weight:600;letter-spacing:.04em}
+#scenery-choice .choice-desc{margin:0;font-size:12.5px;line-height:1.7;color:#55665b}
+#scenery-choice .scenery-primary,#scenery-choice .scenery-ghost{
+  width:100%;padding:10px 12px;border-radius:14px;font:inherit;font-size:13px;cursor:pointer;
+  transition:transform .15s ease,background .15s ease,filter .15s ease;
+}
+#scenery-choice .scenery-primary{
+  border:1px solid rgba(255,255,255,.45);color:#fff;font-weight:600;letter-spacing:.03em;
+  background:linear-gradient(160deg,#4b8a6c,#2c5b46);
+  box-shadow:0 8px 18px rgba(14,40,28,.22),inset 0 1px 0 rgba(255,255,255,.3);
+}
+#scenery-choice .scenery-primary:hover{filter:brightness(1.07);transform:translateY(-1px)}
+#scenery-choice .scenery-ghost{border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.4);color:#1f2e26}
+#scenery-choice .scenery-ghost:hover{background:rgba(255,255,255,.65)}
+#scenery-choice .pick-photo>summary{list-style:none;cursor:pointer;font-size:12.5px;font-weight:600;color:#2f5a47;padding:2px 0}
+#scenery-choice .pick-photo>summary::-webkit-details-marker{display:none}
+#scenery-choice .pick-photo>summary::before{content:"▸ ";display:inline-block;transition:transform .15s ease}
+#scenery-choice .pick-photo[open]>summary::before{transform:rotate(90deg)}
+#scenery-choice .pick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:8px;max-height:236px;overflow:auto;padding:2px;scrollbar-width:thin}
+#scenery-choice .pick-grid button{display:grid;gap:3px;padding:0 0 4px;overflow:hidden;border-radius:11px;border:1px solid rgba(255,255,255,.55);background:rgba(255,255,255,.34);font:inherit;font-size:10.5px;line-height:1.4;color:#1f2e26;cursor:pointer}
+#scenery-choice .pick-grid button:hover{background:rgba(255,255,255,.6)}
+#scenery-choice .pick-grid img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+#scenery-choice .pick-grid b{font-weight:500;padding:0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#scenery-choice .scenery-credit{display:block;text-align:center;font-size:10px;line-height:1.5;color:#5f7064;opacity:.85}
+#scenery-choice .scenery-credit a{color:inherit}
+
+.scenery-loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:58;display:flex;align-items:center;gap:10px;padding:13px 18px;border-radius:20px;font-size:14px;letter-spacing:.03em;color:#1f2e26;white-space:nowrap}
+.scenery-loading[hidden]{display:none!important}
+.scenery-loading i{width:15px;height:15px;border-radius:50%;border:2px solid rgba(47,90,71,.25);border-top-color:#2f5a47;animation:scenerySpin .9s linear infinite}
+@keyframes scenerySpin{to{transform:rotate(360deg)}}
+.scenery-loading button{border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.45);color:#1f2e26;border-radius:11px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
+.scenery-loading button[hidden]{display:none}
+
+.bg-scenery-btn{margin-top:11px;width:100%;padding:9px 12px;border-radius:14px;border:1px dashed rgba(40,70,55,.3);background:rgba(255,255,255,.24);color:inherit;font:inherit;font-size:12px;letter-spacing:.03em;cursor:pointer}
+.bg-scenery-btn:hover{background:rgba(255,255,255,.45)}

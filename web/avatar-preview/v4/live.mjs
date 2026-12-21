@@ -8,6 +8,8 @@ import { mount as mountSession } from "../live-session.mjs";
 import { bindDevices } from "../devices.mjs";
 import { closeRemoteSession } from "../user-ui.mjs";
 import { deriveUnifiedState, stateLabel, STATE_TONE } from "./session-state.mjs";
+import { initAvatar } from "./avatar.mjs";
+import { initSceneryEntry } from "./scenery-entry.mjs";
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -30,6 +32,17 @@ if (params.get('live') !== '0') {
 const rolePop = ensureRolePopover();
 wireRoleMenu();
 wireDemoDock();
+
+// Custom digital human (photo -> dynamic portrait, 3D forge, presets) lives inside v4.
+// Both live and local prototype modes share the same avatar controller and role sync.
+let avatarCtl = null;
+window.__psycheOnRole = (id, role, opts) => {
+  if (window.__psycheLiveVoices) window.__psycheLiveVoices.setRole(id, role.voices);
+  if (avatarCtl) avatarCtl.onRole(id, role, opts);
+};
+avatarCtl = initAvatar();
+window.__psycheAvatar = avatarCtl;
+initSceneryEntry();
 
 if (catalog) startLive();
 else demoMode();
@@ -63,14 +76,22 @@ function renderRolePopover() {
     html += '<button type="button" class="role-card' + (r.kind === 'illustration' ? ' illustration' : '') + (id === cur ? ' active' : '') + '" data-role="' + id + '" aria-pressed="' + (id === cur) + '"><span class="thumb"><img src="' + url + '" alt=""></span><span><b>' + r.name + '</b><small>' + r.tag + '</small></span>' + (id === cur ? '<span class="badge">当前</span>' : '') + '</button>';
   }
   html += '</div>';
-  if (live) html += '<div class="role-link"><span>自定义形象：上传照片（PR65 实时驱动）或 3D 捏脸在主应用窗口完成，可使用全部可用音色。</span><a href="/web/avatar-preview/index.html?live=1" target="_blank" rel="noopener">打开自定义窗口</a></div>';
-  else html += '<div class="role-link"><span>自定义形象（照片生成 / 3D 捏脸）在接入 Flask 主应用后可用。</span></div>';
+  const customActive = cur === 'custom';
+  html += '<button type="button" class="role-custom' + (customActive ? ' active' : '') + '" id="role-custom-open" aria-pressed="' + customActive + '">'
+    + '<span class="role-custom-ico" aria-hidden="true">✦</span>'
+    + '<span class="role-custom-txt"><b>' + (customActive ? '自定义形象 · 使用中' : '自定义数字人') + '</b><small>上传照片生成动态形象 · 3D 捏脸 · 可使用全部可用音色</small></span>'
+    + '<span class="role-custom-go">打开 ›</span></button>';
   rolePop.innerHTML = html;
   rolePop.querySelectorAll('[data-role]').forEach((b) => b.addEventListener('click', () => {
     const id = b.dataset.role; if (!window.__psycheSetRole) return;
     window.__psycheSetRole(id);
     showRoleToast(id);
   }));
+  rolePop.querySelector('#role-custom-open')?.addEventListener('click', () => {
+    rolePop.hidden = true;
+    if (window.__psycheOpenCustom) window.__psycheOpenCustom();
+    else toast('自定义数字人', '形象系统尚未加载完成，请稍后重试。');
+  });
 }
 function showRoleToast(id) {
   const r = (window.__psycheRoles || {})[id]; if (!r) return;
@@ -186,7 +207,11 @@ function startLive() {
       updateDock();
     }
   };
-  window.__psycheOnRole = (id, role) => { window.__psycheLiveVoices.setRole(id, role.voices); };
+  window.__psycheOnRole = (id, role, opts) => {
+    window.__psycheLiveVoices.setRole(id, role.voices);
+    if (avatarCtl) avatarCtl.onRole(id, role, opts);
+    if (currentView) renderFlow(currentView);
+  };
 
   function updateDock() {
     const micBox = $('microphone'), micOpt = $('microphone-option');
@@ -287,6 +312,7 @@ function startLive() {
   function onView(next) {
     if (ended) return;
     currentView = next;
+    if (avatarCtl) avatarCtl.setView(next);
     if (next.connected && !connected) { connected = true; if (brand) brand.textContent = '会话已连接'; if (brandDot) brandDot.className = 'dot'; }
     if (next.transcriptDraft || next.transcript) asrFinal = false;
     renderState(next);

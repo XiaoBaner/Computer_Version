@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Psyche · 互动背景原型 v4</title>
 <style>
@@ -115,6 +116,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
 .foot-note{position:absolute;z-index:46;left:50%;bottom:5px;transform:translateX(-50%);font-size:11.5px;letter-spacing:.06em;color:rgba(255,255,255,.82);text-shadow:0 1px 8px rgba(0,0,0,.7);white-space:nowrap}
 .design-note{position:absolute;z-index:60;left:26px;bottom:10px;font-size:10px;letter-spacing:.16em;color:rgba(255,255,255,.42);text-shadow:0 1px 6px rgba(0,0,0,.5)}
 </style>
+<link rel="stylesheet" href="../portraits.css">
 <link rel="stylesheet" href="./v4.css">
 </head>
 <body>
@@ -131,7 +133,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
     <div class="room-glow room-only"></div>
     <div class="shop-glow urban-only"></div>
     <div class="avatar-halo"></div>
-    <div class="avatar-wrap" id="avatar-wrap"><img class="avatar" id="avatar" alt=""></div>
+    <div class="avatar-wrap" id="avatar-wrap"><canvas class="avatar" id="avatar" width="1086" height="1448" role="img" aria-label="普绪喀"></canvas></div>
     <canvas id="fx" width="1600" height="900"></canvas>
     <div class="cursor-light" id="cursor-light"></div>
     <div class="vignette-bottom"></div>
@@ -191,6 +193,101 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
     <div class="design-note">PSYCHE · v4 · 点击「背景」选择 14 个场景 · 点击场景里的真实物件试试</div>
   </div>
 </div>
+
+<dialog id="custom-dialog" class="v4-custom" aria-labelledby="custom-title">
+  <div class="custom-head">
+    <div>
+      <h2 id="custom-title">自定义数字人</h2>
+      <p class="custom-sub">照片生成动态形象 · 3D 捏脸 · 也可选择内置形象</p>
+    </div>
+    <button type="button" class="custom-close" data-custom-close aria-label="关闭自定义数字人">×</button>
+  </div>
+  <details class="settings" id="looks-settings" open>
+    <summary>形象选择</summary>
+    <div class="settings-content">
+      <section class="portraits" aria-labelledby="look-label">
+        <div class="look-header">
+          <strong id="look-label">数字人形象</strong>
+          <span id="look-status" role="status"></span>
+          <button type="button" id="try-look" hidden>预览动作</button>
+        </div>
+        <div class="look-list" id="real-looks" role="group" aria-label="写实形象"></div>
+        <div class="photo-actions">
+          <button type="button" id="choose-photo">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/>
+              <path d="m4 18 5-4 3 2 4-5 5 6"/>
+            </svg>
+            <span>照片生成</span>
+          </button>
+          <button type="button" id="choose-sculpt">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M4 6h8m4 0h4M4 12h3m4 0h9M4 18h9m4 0h3"/><circle cx="14" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>
+            </svg>创建角色
+          </button>
+        </div>
+        <button type="button" id="remove-photo" hidden>移除本页数字人</button>
+        <label id="framing">镜头距离 <span>远</span><input id="closeness" type="range" min="0" max="100" value="72" aria-label="拉近镜头"><span>近</span></label>
+        <details class="more-looks">
+          <summary>插画形象</summary>
+          <div class="look-list" id="drawn-looks" role="group" aria-label="插画形象"></div>
+        </details>
+        <p class="hint" id="avatar-appearance"></p>
+        <p class="hint">切换形象不会改变对话记录；自定义形象（照片 / 3D）可使用全部可用音色。</p>
+      </section>
+    </div>
+  </details>
+</dialog>
+
+<dialog id="sculpt-dialog" aria-labelledby="sculpt-heading">
+  <div class="look-header">
+    <h2 id="sculpt-heading">创建 3D 角色</h2>
+    <button type="button" id="sculpt-close" aria-label="取消捏脸">×</button>
+  </div>
+  <div class="sculpt-body">
+    <div class="mirror">
+      <canvas width="620" height="750" id="sculpt-view" aria-label="拖动旋转 3D 角色" tabindex="0"></canvas>
+      <span id="forge-loading" role="status"></span>
+      <button type="button" id="compare-face" aria-pressed="false">查看全身</button>
+    </div>
+    <div class="sculpt-tools">
+      <div id="bases" role="group" aria-label="角色性别">
+        <button type="button" data-base="male" disabled>男生</button>
+        <button type="button" data-base="female" disabled>女生</button>
+      </div>
+      <div id="edit-mode" role="group" aria-label="编辑类别"></div>
+      <div id="outfit"></div>
+    </div>
+  </div>
+  <div class="sculpt-footer">
+    <button type="button" id="undo-face" disabled>撤销</button>
+    <button type="button" id="random-face">随机</button>
+    <button type="button" id="reset-face">重置</button>
+    <button type="button" id="save-face">保存并使用</button>
+  </div>
+  <p class="hint">拖动预览可旋转角色，双击回正。保存会在此浏览器覆盖上次的搭配。</p>
+</dialog>
+
+<dialog id="portrait-dialog" aria-labelledby="portrait-heading">
+  <div class="look-header">
+    <h2 id="portrait-heading">用照片生成数字人</h2>
+    <button type="button" id="crop-close" aria-label="取消生成并关闭">×</button>
+  </div>
+  <p class="hint">选择本人或已获授权的单人正面照。数字人生成后会自动出现在对话中。</p>
+  <div class="photo-tips">
+    <svg width="74" height="88" viewBox="0 0 74 88" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6">
+      <path d="M3 17V5h12m44 0h12v12M3 70v12h12m44 0h12V70"/>
+      <path d="M20 33c0-26 34-26 34 0 0 13-9 23-17 23S20 46 20 33ZM10 73c2-14 19-10 19-19m16 0c0 9 17 5 19 19"/>
+      <path d="M21 32q11-3 16-13 3 10 16 13M28 35h3m12 0h3m-13 9q4 3 8 0"/>
+    </svg>
+    <div><strong>自然平视，露出双肩</strong><br>双眼睁开，嘴唇轻合<br>光线均匀，背景简单</div>
+  </div>
+  <button type="button" id="pick-image">选择照片并生成</button>
+  <input id="portrait-input" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+  <p id="photo-progress" role="status" hidden></p>
+  <p role="alert" id="photo-error" hidden></p>
+  <p class="hint" id="photo-privacy">仅在本机处理，刷新后清除。支持 JPG、PNG、WebP，最大 8 MB。</p>
+</dialog>
 
 <script src="./assets/manifest.js"></script>
 <script src="./objects-manifest.js"></script>

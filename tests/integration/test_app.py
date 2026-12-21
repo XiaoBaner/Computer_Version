@@ -183,6 +183,7 @@ def test_bootstrap_identity_and_handshake_checks(app):
 def test_avatar_routes_share_the_session_cookie(app, tmp_path):
     files = {
         "web/avatar-preview/index.html": "<title>数字人</title>",
+        "web/avatar-preview/v4/index.html": "<title>数字人</title>",
         "assets/avatar/manifest.json": "{}",
         "assets/scene/manifest.json": "{}",
     }
@@ -193,7 +194,7 @@ def test_avatar_routes_share_the_session_cookie(app, tmp_path):
     client = app.test_client()
     response = client.get("/", follow_redirects=True)
     assert response.status_code == 200
-    assert response.request.path == "/web/avatar-preview/index.html"
+    assert response.request.path == "/web/avatar-preview/v4/index.html"
     assert "数字人" in response.text
     assert bootstrap(client)
     assert client.get("/assets/avatar/manifest.json").json == {}

@@ -23,18 +23,19 @@
     tang: { name: '小棠', tag: '小女孩 · 女声', avatar: 'tang', voices: 'female', kind: 'photo', note: '好奇、直率、爱问为什么' },
     he: { name: '小禾', tag: '插画角色 · 不限音色', avatar: 'he', voices: 'all', kind: 'illustration', note: '插画形象，可使用全部可用音色' },
     yu: { name: '知屿', tag: '插画角色 · 不限音色', avatar: 'yu', voices: 'all', kind: 'illustration', note: '插画形象，可使用全部可用音色' },
-    qiu: { name: '秋棠', tag: '插画角色 · 不限音色', avatar: 'qiu', voices: 'all', kind: 'illustration', note: '插画形象，可使用全部可用音色' }
+    qiu: { name: '秋棠', tag: '插画角色 · 不限音色', avatar: 'qiu', voices: 'all', kind: 'illustration', note: '插画形象，可使用全部可用音色' },
+    custom: { name: '自定义形象', tag: '照片 / 3D · 不限音色', avatar: 'psyche', voices: 'all', kind: 'photo', note: '照片生成的动态形象或 3D 捏脸，可使用全部可用音色' }
   };
-  const ROLE_IDS = Object.keys(ROLES);
+  const ROLE_IDS = Object.keys(ROLES).filter((id) => id !== 'custom');
   const roleOf = (id) => ROLES[id] || ROLES.psyche;
   const currentRoleId = () => (ROLES[settings.char] ? settings.char : 'psyche');
   function applyRole(id, opts = {}) {
     if (!ROLES[id]) id = 'psyche';
     settings.char = id; store.set(SETTINGS_KEY, settings);
     const role = ROLES[id];
-    const url = assetUrl('avatar', role.avatar);
-    if (avatar && url) avatar.src = url;
+    if (avatar && avatar.tagName === 'IMG') { const url = assetUrl('avatar', role.avatar); if (url) avatar.src = url; }
     stage.dataset.role = id; stage.dataset.avatarKind = role.kind;
+    if (opts.customKind) stage.dataset.customKind = opts.customKind;
     if (!stage.classList.contains('live') && flowMeta) flowMeta.textContent = flowMeta.textContent.replace(/^[^·]+ ·/, role.name + ' ·');
     if (window.__psycheOnRole) { try { window.__psycheOnRole(id, role, opts); } catch (e) {} }
     if (!$('voice-popover').hidden) renderVoicePopover();
@@ -1782,10 +1783,16 @@
       const thumb = assetUrl('thumbs', k) || assetUrl('bg', k);
       html += '<button type="button" class="bg-item' + (k === sceneKey ? ' active' : '') + '" data-bg="' + k + '" aria-label="切换到' + (SCENE_NAMES[k] || k) + '"><img src="' + thumb + '" alt="" loading="lazy"><b>' + (SCENE_NAMES[k] || k) + '</b></button>';
     }
-    bgPop.innerHTML = html + '</div>';
+    html += '</div><button type="button" class="bg-scenery-btn" id="bg-open-scenery">用摄像头 / 当地时间 / 原房间 帮我配景…</button>';
+    bgPop.innerHTML = html;
     bgPop.querySelectorAll('[data-bg]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.bg; hidePopovers(); if (k !== sceneKey) setScene(k); else renderBgPopover();
     }));
+    bgPop.querySelector('#bg-open-scenery')?.addEventListener('click', () => {
+      hidePopovers();
+      if (window.__psycheOpenScenery) window.__psycheOpenScenery();
+      else if (window.__psycheToast) window.__psycheToast({ title: '自动配景', body: '配景模块尚未加载完成，请稍后重试。' });
+    });
   }
   function roleVoiceRule(group) {
     return group === 'male' ? '男角色可选：小奥 / 小林' : group === 'all' ? '该角色可使用全部可用音色' : '女角色可选：小红 / 小卡 / 小优';

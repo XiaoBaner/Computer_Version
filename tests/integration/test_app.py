@@ -544,6 +544,7 @@ def test_voice_interrupt_and_text_fallback(app, origin, media):
         failed = receive(ws, sid, "session.error")
         assert failed["code"] == "TTS_UNAVAILABLE"
         assert failed["sentence_id"] == second["sentence_id"]
+        assert "语音合成超时" in failed["message"]
         send(ws, sid, "reply.playback", turn_id=first["turn_id"],
              sentence_id=first["sentence_id"], state="started", t_ms=10)
         assert receive(ws, sid, "turn.state")["state"] == "speaking"
@@ -603,6 +604,7 @@ def test_audio_deadline_cancels_the_synthesis_thread(app, origin, media, monkeyp
         failed = receive_matching(ws, sid, "session.error",
                                   lambda m: m["code"] == "TTS_UNAVAILABLE")
         assert failed["turn_id"]
+        assert "语音首包等待超时" in failed["message"]
         # 交付期限（这里缩短到 50 ms）到期后必须取消合成线程，而不是让它
         # 继续算一段用户已经听不到的音频。
         assert observed.wait(3)

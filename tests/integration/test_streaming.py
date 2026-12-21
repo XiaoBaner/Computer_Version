@@ -494,3 +494,46 @@ def test_websocket_input_forwards_scene_and_discovered_context(origin_app):
         send(ws, sid, "reply.playback", turn_id=reply["turn_id"],
              sentence_id=reply["sentence_id"], state="shown", t_ms=2)
         wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+
+
+def test_websocket_input_forwards_object_and_environment_context(origin_app):
+    app, media, origin = origin_app
+    captured = []
+
+    def stream(context):
+        captured.append({
+            "scene_id": context.get("scene_id"),
+            "object_id": context.get("object_id"),
+            "environment": context.get("environment"),
+        })
+        yield "好的，我在听。"
+
+    service.configure(store=app.extensions["psyche_memory"],
+                      generator=lambda _c: None,
+                      reviewer=lambda _c, _cand: True, stream_generator=stream)
+    client = app.test_client()
+    client.get("/")
+    sid = bootstrap(client)
+    with connect(client, origin) as ws:
+        send(ws, sid, "session.ready", audio_output=False, streaming=True,
+             scene_id="room", object_id="room.tea",
+             environment="scene=room;music=on;ducking=off;tea=warm")
+        wait_for(ws, sid, "turn.state", lambda m: m["reason"] == "greeting")
+        for _ in range(2):
+            reply = wait_for(ws, sid, "reply.text")
+            send(ws, sid, "reply.playback", turn_id=reply["turn_id"],
+                 sentence_id=reply["sentence_id"], state="shown", t_ms=1)
+        wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+
+        send(ws, sid, "input.text", input_id="ctx-obj-1", text="我在听音乐。",
+             scene_id="room", object_id="room.record",
+             environment="scene=room;music=on;ducking=on;objects=room.record:playingx1")
+        reply = wait_for(ws, sid, "reply.text")
+        assert reply["text"] == "好的，我在听。"
+        assert captured == [{
+            "scene_id": "room", "object_id": "room.record",
+            "environment": "scene=room;music=on;ducking=on;objects=room.record:playingx1",
+        }]
+        send(ws, sid, "reply.playback", turn_id=reply["turn_id"],
+             sentence_id=reply["sentence_id"], state="shown", t_ms=2)
+        wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")

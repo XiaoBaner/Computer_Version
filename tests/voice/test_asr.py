@@ -465,7 +465,7 @@ def test_input_validation_and_close_semantics():
         with pytest.raises(ValueError):
             stream.feed(pcm(20), 0, -1)
         with pytest.raises(ValueError):
-            stream.feed(pcm(2500), 0, 0)  # a single block above the 2 s cap
+            stream.feed(pcm(6100), 0, 0)  # a single block above the 6 s default cap
         stream.feed(pcm(20), 0, 0)
         assert stream.flush(2.0)
     finally:

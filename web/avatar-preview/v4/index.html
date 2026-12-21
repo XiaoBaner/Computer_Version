@@ -155,12 +155,13 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
         <span class="sep"></span><span class="it end" id="menu-end" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>结束对话</span>
       </div>
     </div>
-    <div class="time-card glass dark" id="time-card"><div class="time" id="time">15:40</div><div class="wx"><i id="wx-icon">☀</i><span id="wx-text">昆明　晴　13°</span></div></div>
+    <div class="time-card glass dark" id="time-card"><div class="time" id="time">--:--</div><div class="wx"><i id="wx-icon">◷</i><span id="wx-text">正在读取时间与天气…</span></div></div>
     <div class="state-chip glass" id="state-chip"><span class="dot"></span><span id="state-text">字幕流预览</span><span class="wave"><i></i><i></i><i></i><i></i><i></i></span></div>
 
     <div class="flow" id="flow">
       <div class="prev" id="flow-prev">你好。</div>
       <div class="current" id="flow-current"></div>
+      <div class="next" id="flow-next" hidden></div>
       <div class="bar"><i id="flow-bar"></i></div>
       <div class="meta"><span class="wv"><i></i><i></i><i></i><i></i><i></i></span><span id="flow-meta">普绪喀 · 字幕流预览 · 第 2 句</span></div>
     </div>
@@ -179,18 +180,40 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
       <label id="microphone-option" hidden><input id="microphone" type="checkbox"></label>
       <label id="camera-option" hidden><input id="camera" type="checkbox"></label>
       <p id="device-status" role="status"></p>
-      <video id="observation-video" muted playsinline hidden></video>
+      <video id="observation-video" muted playsinline></video>
     </div>
     <div id="object-layer" aria-label="场景生活物件"></div>
+    <div id="desk-layer" aria-label="中央桌面与桌面物件" hidden>
+      <img class="desk-art" src="../sound-room/desk.png" alt="" draggable="false">
+      <span class="desk-contact" aria-hidden="true"></span>
+      <button type="button" class="desk-item" data-desk="memo" aria-label="桌面便签：写一句想记住的话"><span aria-hidden="true"></span></button>
+      <button type="button" class="desk-item" data-desk="tea" aria-label="桌上的茶杯：喝口茶，慢慢来"><span aria-hidden="true"></span></button>
+      <button type="button" class="desk-item" data-desk="record" aria-label="桌上的唱片机：播放或停止背景音乐" aria-pressed="false"><span aria-hidden="true"></span></button>
+      <button type="button" class="desk-item" data-desk="envelope" aria-label="封好的回信：拆开看看"><span aria-hidden="true"></span></button>
+    </div>
     <div id="note-card" class="note-card" hidden></div>
     <div id="perf-hud" class="perf-hud" hidden></div>
     <div id="bg-popover" class="popover glass" hidden role="dialog" aria-label="选择背景"></div>
     <div id="voice-popover" class="popover glass" hidden role="dialog" aria-label="选择音色"></div>
+    <div id="history-popover" class="popover glass" hidden role="dialog" aria-label="对话记录"></div>
     <div id="end-popover" class="popover glass" hidden role="dialog" aria-label="结束对话"></div>
     <div id="settings-window" class="float-win glass" hidden role="dialog" aria-label="设置"></div>
     <div id="profile-window" class="float-win glass" hidden role="dialog" aria-label="我的档案"></div>
+    <button type="button" id="immersive-exit" class="immersive-exit glass" hidden aria-label="退出沉浸模式">退出沉浸</button>
+    <aside id="defense-panel" class="defense-panel glass dark" hidden aria-label="答辩技术面板">
+      <div class="defense-head"><b>答辩技术面板</b><span>实时观测</span></div>
+      <div id="defense-body"></div>
+    </aside>
     <div class="foot-note">可用键盘输入 · 摄像头已关闭</div>
     <div class="design-note">PSYCHE · v4 · 点击「背景」选择 14 个场景 · 点击场景里的真实物件试试</div>
+    <div id="boot-error" class="boot-error glass" hidden role="alertdialog" aria-labelledby="boot-error-title" aria-describedby="boot-error-msg">
+      <h3 id="boot-error-title">无法连接真实会话</h3>
+      <p id="boot-error-msg" role="status"></p>
+      <div class="boot-error-row">
+        <button type="button" id="boot-retry">重试</button>
+        <button type="button" id="boot-demo">先以本地原型查看</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -299,6 +322,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
 
 <script src="./assets/manifest.js"></script>
 <script src="./objects-manifest.js"></script>
+<script src="./scene-manifest.js"></script>
 <script src="./app.js"></script>
 <script type="module" src="./live.mjs"></script>
 

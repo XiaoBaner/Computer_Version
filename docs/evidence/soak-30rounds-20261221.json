@@ -1,0 +1,265 @@
+{
+  "environment": "Windows, Flask 8422 (worktree, fixture ASR, real DashScope qwen-plus streaming, real lab TTS configured but speech toggle OFF for this text soak), Browser pane 1600x900",
+  "startedAt": 1797848647083,
+  "endedAt": 1797848741855,
+  "elapsedMs": 94772,
+  "rounds": 30,
+  "errors": 0,
+  "summary": {
+    "roundMs": {
+      "avg": 2854,
+      "max": 5100
+    },
+    "submitToFirstDeltaMs": {
+      "avg": 707,
+      "max": 1176
+    },
+    "totalMs": {
+      "avg": 2744,
+      "max": 5089
+    }
+  },
+  "items": [
+    {
+      "n": 1,
+      "ms": 2272,
+      "submitToFirstDeltaMs": 619,
+      "totalMs": 2109,
+      "error": null,
+      "firstDeltaToFirstTextMs": 624
+    },
+    {
+      "n": 2,
+      "ms": 2279,
+      "submitToFirstDeltaMs": 436,
+      "totalMs": 2111,
+      "error": null,
+      "firstDeltaToFirstTextMs": 748
+    },
+    {
+      "n": 3,
+      "ms": 2043,
+      "submitToFirstDeltaMs": 491,
+      "totalMs": 1981,
+      "error": null,
+      "firstDeltaToFirstTextMs": 620
+    },
+    {
+      "n": 4,
+      "ms": 2030,
+      "submitToFirstDeltaMs": 547,
+      "totalMs": 1984,
+      "error": null,
+      "firstDeltaToFirstTextMs": 571
+    },
+    {
+      "n": 5,
+      "ms": 2544,
+      "submitToFirstDeltaMs": 743,
+      "totalMs": 2483,
+      "error": null,
+      "firstDeltaToFirstTextMs": 866
+    },
+    {
+      "n": 6,
+      "ms": 2290,
+      "submitToFirstDeltaMs": 551,
+      "totalMs": 2225,
+      "error": null,
+      "firstDeltaToFirstTextMs": 746
+    },
+    {
+      "n": 7,
+      "ms": 2544,
+      "submitToFirstDeltaMs": 499,
+      "totalMs": 2360,
+      "error": null,
+      "firstDeltaToFirstTextMs": 806
+    },
+    {
+      "n": 8,
+      "ms": 2550,
+      "submitToFirstDeltaMs": 612,
+      "totalMs": 2540,
+      "error": null,
+      "firstDeltaToFirstTextMs": 810
+    },
+    {
+      "n": 9,
+      "ms": 2797,
+      "submitToFirstDeltaMs": 562,
+      "totalMs": 2611,
+      "error": null,
+      "firstDeltaToFirstTextMs": 992
+    },
+    {
+      "n": 10,
+      "ms": 2799,
+      "submitToFirstDeltaMs": 746,
+      "totalMs": 2731,
+      "error": null,
+      "firstDeltaToFirstTextMs": 867
+    },
+    {
+      "n": 11,
+      "ms": 3044,
+      "submitToFirstDeltaMs": 621,
+      "totalMs": 2978,
+      "error": null,
+      "firstDeltaToFirstTextMs": 938
+    },
+    {
+      "n": 12,
+      "ms": 3030,
+      "submitToFirstDeltaMs": 747,
+      "totalMs": 2984,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1060
+    },
+    {
+      "n": 13,
+      "ms": 3049,
+      "submitToFirstDeltaMs": 629,
+      "totalMs": 2870,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1063
+    },
+    {
+      "n": 14,
+      "ms": 2290,
+      "submitToFirstDeltaMs": 561,
+      "totalMs": 2237,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1119
+    },
+    {
+      "n": 15,
+      "ms": 1769,
+      "submitToFirstDeltaMs": 686,
+      "totalMs": 1677,
+      "error": null,
+      "firstDeltaToFirstTextMs": 991
+    },
+    {
+      "n": 16,
+      "ms": 3300,
+      "submitToFirstDeltaMs": 798,
+      "totalMs": 3104,
+      "error": null,
+      "firstDeltaToFirstTextMs": 995
+    },
+    {
+      "n": 17,
+      "ms": 3040,
+      "submitToFirstDeltaMs": 748,
+      "totalMs": 2804,
+      "error": null,
+      "firstDeltaToFirstTextMs": 810
+    },
+    {
+      "n": 18,
+      "ms": 3036,
+      "submitToFirstDeltaMs": 682,
+      "totalMs": 2854,
+      "error": null,
+      "firstDeltaToFirstTextMs": 931
+    },
+    {
+      "n": 19,
+      "ms": 1789,
+      "submitToFirstDeltaMs": 1176,
+      "totalMs": 1553,
+      "error": null,
+      "firstDeltaToFirstTextMs": 377
+    },
+    {
+      "n": 20,
+      "ms": 3560,
+      "submitToFirstDeltaMs": 859,
+      "totalMs": 3472,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1315
+    },
+    {
+      "n": 21,
+      "ms": 2290,
+      "submitToFirstDeltaMs": 624,
+      "totalMs": 2175,
+      "error": null,
+      "firstDeltaToFirstTextMs": 872
+    },
+    {
+      "n": 22,
+      "ms": 3299,
+      "submitToFirstDeltaMs": 685,
+      "totalMs": 3166,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1054
+    },
+    {
+      "n": 23,
+      "ms": 3306,
+      "submitToFirstDeltaMs": 812,
+      "totalMs": 3292,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1117
+    },
+    {
+      "n": 24,
+      "ms": 5100,
+      "submitToFirstDeltaMs": 864,
+      "totalMs": 5089,
+      "error": null,
+      "firstDeltaToFirstTextMs": 2550
+    },
+    {
+      "n": 25,
+      "ms": 2809,
+      "submitToFirstDeltaMs": 743,
+      "totalMs": 2735,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1183
+    },
+    {
+      "n": 26,
+      "ms": 3312,
+      "submitToFirstDeltaMs": 807,
+      "totalMs": 3174,
+      "error": null,
+      "firstDeltaToFirstTextMs": 996
+    },
+    {
+      "n": 27,
+      "ms": 3291,
+      "submitToFirstDeltaMs": 812,
+      "totalMs": 3043,
+      "error": null,
+      "firstDeltaToFirstTextMs": 930
+    },
+    {
+      "n": 28,
+      "ms": 3572,
+      "submitToFirstDeltaMs": 809,
+      "totalMs": 3537,
+      "error": null,
+      "firstDeltaToFirstTextMs": 992
+    },
+    {
+      "n": 29,
+      "ms": 3284,
+      "submitToFirstDeltaMs": 809,
+      "totalMs": 3167,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1065
+    },
+    {
+      "n": 30,
+      "ms": 3310,
+      "submitToFirstDeltaMs": 928,
+      "totalMs": 3282,
+      "error": null,
+      "firstDeltaToFirstTextMs": 1049
+    }
+  ],
+  "limits": "Text-only 30 turns; not a 30-minute soak; not real microphone/camera; TTS audio not enabled in these 30 turns (separate real-TTS turns verified 2 turns)."
+}

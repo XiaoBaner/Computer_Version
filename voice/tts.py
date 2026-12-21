@@ -225,7 +225,8 @@ def synthesize(
     scene: str | None = None,
     speech_rate: float = 1.0,
     timeout_s: float = 20.0,
-    first_packet_timeout_s: float = 3.0,
+    # 首包预算按实测留足：3 s 会把正常长句误判成不可用；外层另有交付期限。
+    first_packet_timeout_s: float = 8.0,
 ) -> Iterator[tuple[bytes, int]]:
     """把一句台词流式合成出来。
 

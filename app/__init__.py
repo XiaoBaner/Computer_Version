@@ -119,7 +119,7 @@ def create_app(config=None):
     def demo_page():
         ensure_user()
         if has_avatar():
-            return redirect("/web/avatar-preview/v4/index.html?live=1")
+            return redirect("/web/avatar-preview/v4/index.html?live=1&ui=defense")
         return render_template("integration.html")
 
     @app.get("/integration")
@@ -131,7 +131,7 @@ def create_app(config=None):
     def v4_page():
         ensure_user()
         if has_avatar():
-            return redirect("/web/avatar-preview/v4/index.html?live=1")
+            return redirect("/web/avatar-preview/v4/index.html?live=1&ui=defense")
         return render_template("integration.html")
 
     @app.get("/web/avatar-preview/<path:name>")

@@ -305,4 +305,26 @@ export function bindSculpt({ apply }) {
     menu.replaceChildren();
     options.replaceChildren();
   });
+  return {
+    // Clear a deleted 3D character so reopening the editor starts fresh instead of restoring the removed recipe.
+    reset() {
+      saved = undefined;
+      draft = undefined;
+      historyStack.length = 0;
+      try { localStorage.removeItem(storeKey); } catch {}
+      const old = current;
+      current = undefined;
+      lastKey = undefined;
+      try { old?.dispose(); } catch {}
+      try { figure?.dispose(); } catch {}
+      figure = undefined;
+      stageContext.clearRect(0, 0, stage.width, stage.height);
+    },
+    // Force the next draw to repaint after a texture/recipe refresh.
+    refresh() {
+      lastKey = undefined;
+      if (!current) return;
+      try { current.show(stageContext, { zoom }); } catch {}
+    },
+  };
 }

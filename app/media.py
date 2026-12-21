@@ -120,13 +120,15 @@ class Media:
                 tts_backend = "cloud"
         if tts_backend == "lab":
             # 实验室 IndexTTS-2.5：模型常驻 2×5090，本机只收发 PCM。
-            # 首包实测 1–2 s，比云端的 3 s 预算留一点余量。
+            # 首包实测 1–2 s；外层 17 s 交付期限只做卡死兜底。
             synthesize = partial(lab.synthesize)
             voices = tuple({"id": v["id"], "name": v["name"]} for v in lab.voices())
             default_voice = voices[0]["id"] if voices else None
         elif (environ.get("DASHSCOPE_API_KEY") and environ.get("DASHSCOPE_API_HOST")
                 and find_spec("dashscope")):
-            synthesize = partial(tts.synthesize, timeout_s=3, first_packet_timeout_s=3)
+            # 首包按 8 s 兜底，由 provider 先报自己的超时；外层的 17 s
+            # 交付期限再兜底一次。旧的 3 s 会把正常长句误判成不可用。
+            synthesize = partial(tts.synthesize, timeout_s=20, first_packet_timeout_s=8)
             catalog = tts.voices()
             voices = tuple({"id": v["id"], "name": v["name"]} for v in catalog)
             cloud_voices = {v["id"]: v["voice"] for v in catalog}
@@ -169,14 +171,21 @@ def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None,
                             cancelled, emit, voice,
                             extra=delivery.extra, pause_ms=delivery.pause_ms,
                             trim_silence=trim, voice_id=voice_id)
-        except (Exception, SystemExit):
+        except (Exception, SystemExit) as exc:
             if cancelled():
                 return
             # 任何一句没有声音，整轮到此为止：已经播出的保留，后面所有句子
-            # 只显示字幕。不能跳过失败句、让后一句孤立地响。
+            # 只显示字幕。不能跳过失败句、让后一句孤立地响。超时与普通失败
+            # 分开说明，前端/日志才能区分“首包等待超时”和“服务不可用”。
+            if isinstance(exc, TimeoutError):
+                detail = str(exc)
+                message = ("语音首包等待超时，已切换到字幕。" if "首包" in detail
+                           else "语音合成超时，已切换到字幕。")
+            else:
+                message = "当前语音服务暂不可用，已切换到字幕。"
             for pending_id, _ in items[index:]:
                 emit("session.error", sentence_id=pending_id, code="TTS_UNAVAILABLE",
-                     message="当前语音服务暂不可用，已切换到字幕。", retryable=True)
+                     message=message, retryable=True)
             return
 
 

@@ -79,7 +79,7 @@ def test_lab_backend_needs_no_cloud_credentials(monkeypatch):
     m = media.Media.from_environment(logger)
 
     assert m.synthesize is not None
-    assert [v["id"] for v in m.voices] == ["B", "01", "13"]
+    assert [v["id"] for v in m.voices] == ["B", "01", "13", "ao", "lin"]
     assert m.default_voice == "B"
     assert m.cloud_voices == {}
     # 实验室音色 id 就是服务端音色：选中 01 必须原样透传，不能被默认 B 覆盖。

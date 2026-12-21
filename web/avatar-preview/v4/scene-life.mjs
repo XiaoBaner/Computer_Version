@@ -61,7 +61,7 @@ export function reduceLifeState(prev, def, action = {}) {
   const pressed = action.pressed === true;
   const playing = action.playing === true;
   switch (id) {
-    case 'room.tea':
+    case 'room.tea': case 'desk.tea':
       item.state = 'warm'; state.flags.tea = true;
       state.events.push({ id, type: 'tea-warmed', at });
       break;
@@ -79,15 +79,19 @@ export function reduceLifeState(prev, def, action = {}) {
       if (id === 'room.lamp') state.flags.lampLit = pressed;
       state.events.push({ id, type: 'lamp-' + item.state, at });
       break;
-    case 'room.record':
+    case 'room.record': case 'desk.record':
       item.state = playing ? 'playing' : 'stopped';
       state.flags.musicOn = playing;
       if (playing) state.flags.musicPlayed = true;
       state.events.push({ id, type: playing ? 'record-started' : 'record-stopped', at });
       break;
-    case 'room.memo':
+    case 'room.memo': case 'desk.memo':
       item.state = 'read'; state.flags.memoRead = true;
       state.events.push({ id, type: 'memo-read', at });
+      break;
+    case 'desk.envelope':
+      item.state = 'opened'; state.flags.envelopeOpened = true;
+      state.events.push({ id, type: 'envelope-opened', at });
       break;
     default:
       if (action.pressed !== undefined) item.state = pressed ? 'on' : 'off';
@@ -184,8 +188,12 @@ export function initSceneLife() {
       }
       if (windGain) windGain.gain.setTargetAtTime(mix.windGain, now, tau);
       if (musicGain) musicGain.gain.setTargetAtTime(mix.musicGain, now, 0.75);
-      if (musicFilter) musicFilter.frequency.setTargetAtTime(mix.filter, now, 0.9);
+        if (musicFilter) musicFilter.frequency.setTargetAtTime(mix.filter, now, 0.9);
     }
+    window.__psycheTelemetry?.setScene({
+      scene: sceneKey, profile: profileFor(sceneKey), mix, engineState, ducking,
+      objects: Object.keys(lifeState.objects).length, flags: { ...lifeState.flags },
+    });
     return mix;
   }
 
@@ -333,8 +341,9 @@ export function initSceneLife() {
     const pressed = el.getAttribute('aria-pressed') === 'true'
       || el.classList.contains('on') || el.classList.contains('playing');
     const playing = el.classList.contains('playing');
+    const isRecord = def.id === 'room.record' || def.id === 'desk.record';
     lifeState = reduceLifeState(lifeState, def, {
-      kind: 'click', pressed, playing: def.id === 'room.record' ? playing : undefined,
+      kind: 'click', pressed, playing: isRecord ? playing : undefined,
       at: Date.now(),
     });
     persistState();
@@ -342,9 +351,9 @@ export function initSceneLife() {
     el.dataset.lifeState = item.state || 'touched';
     let message = '';
     switch (def.id) {
-      case 'room.tea':
+      case 'room.tea': case 'desk.tea':
         playFx('tea'); message = '茶还温着，慢慢来。'; break;
-      case 'room.record':
+      case 'room.record': case 'desk.record':
         userMusicOn = playing; applyMix(false);
         message = playing ? '唱片开始转动 · 窗边琴声' : '唱片停下了'; break;
       case 'room.cat':
@@ -353,8 +362,10 @@ export function initSceneLife() {
         message = item.state === 'open' ? '窗帘被风吹开了一点。' : '窗帘慢慢合上了。'; break;
       case 'room.lamp': case 'lake.lamp':
         playFx('lamp'); message = pressed ? '灯亮了，屋子暖了一点。' : '灯熄了。'; break;
-      case 'room.memo':
+      case 'room.memo': case 'desk.memo':
         playFx('paper'); break;
+      case 'desk.envelope':
+        playFx('paper'); message = '拆开信封，看看普绪喀写给你的回信。'; break;
       default:
         if (pressed) playFx('lamp');
         else if (String(def.id).includes('water') || def.id === 'lake.boat') playFx('water');
@@ -369,15 +380,58 @@ export function initSceneLife() {
       turns,
       tea: !!flags.tea,
       music: !!(flags.musicPlayed || flags.musicOn),
-      note: '', include: false,
+      note: flags.note || '', include: !!(flags.note && flags.includeNote),
     });
     const sceneLabel = SCENE_LABELS[sceneKey] || sceneKey;
     const discovered = (window.__psyche && window.__psyche.discovered) ? window.__psyche.discovered() : [];
     const extra = ['今天我们在「' + sceneLabel + '」里待了一会儿。'];
     if (discovered.length) extra.push('你点开过 ' + discovered.length + ' 个场景小物，它们都还记得你。');
+    if (flags.envelopeOpened && !flags.note) extra.push('信封已经被你拆开过一次，回信一直放在桌上。');
     const userTurns = messages.filter((m) => m.role === 'user').length;
-    const lines = [baseLines[0], extra[0], ...(extra[1] ? [extra[1]] : []), ...baseLines.slice(1)];
+    const lines = [baseLines[0], extra[0], ...(extra[1] ? [extra[1]] : []), ...(extra[2] ? [extra[2]] : []), ...baseLines.slice(1)];
     return { lines, turns: userTurns || turns, scene: sceneKey, flags: { ...flags }, discovered: [...discovered] };
+  }
+
+  function setNote(text, include) {
+    const note = String(text || '').trim().slice(0, 80);
+    lifeState.flags.note = note;
+    lifeState.flags.includeNote = !!(note && include);
+    lifeState.events.push({ id: 'desk.memo', type: note ? 'memo-written' : 'memo-cleared', at: Date.now() });
+    window.__psycheTelemetry?.log('object', 'memo', { chars: note.length, include: !!include });
+    return note;
+  }
+
+  function previewLetter() {
+    const messages = (typeof window.__psycheConversation === 'function' && window.__psycheConversation()) || [];
+    const turns = messages.filter((m) => m.role === 'user').length;
+    const built = buildLetter({ turns, messages });
+    lastLetter = built;
+    showLetter(built.lines, built.turns);
+    lifeState.events.push({ id: 'desk.envelope', type: 'letter-opened', at: Date.now() });
+    window.__psycheTelemetry?.log('letter', 'opened', { scene: sceneKey, turns: built.turns, lines: built.lines.length });
+    try { localStorage.setItem(LAST_LETTER_KEY, JSON.stringify(built)); } catch (error) {}
+    return built;
+  }
+
+  function contextState() {
+    const mix = mixSnapshot();
+    const flags = lifeState.flags || {};
+    const states = Object.entries(lifeState.objects || {})
+      .filter(([, item]) => item && item.state)
+      .slice(0, 6)
+      .map(([id, item]) => id + ':' + item.state + (item.clicks ? 'x' + item.clicks : ''));
+    const parts = [
+      'scene=' + sceneKey,
+      'ambience=' + mix.ambience,
+      'wind=' + (mix.windGain > 0.15 ? 'breeze' : 'calm'),
+      'music=' + (flags.musicOn ? 'on' : 'off'),
+      'ducking=' + (mix.ducking ? 'on' : 'off'),
+      'lamp=' + (flags.lampLit ? 'on' : 'off'),
+      'tea=' + (flags.tea ? 'warm' : 'cold'),
+      'engine=' + engineState,
+    ];
+    if (states.length) parts.push('objects=' + states.join(','));
+    return parts.join(';').slice(0, 240);
   }
 
   function finish(context = {}) {
@@ -431,6 +485,9 @@ export function initSceneLife() {
       objects: lifeState.objects, flags: { ...lifeState.flags }, events: [...lifeState.events],
       engineState, engineError, unlocked, scene: sceneKey,
     }),
+    contextState,
+    setNote,
+    previewLetter,
     setScene, applySettings, setDialogueState,
     objectClick, objectHover,
     unlock,

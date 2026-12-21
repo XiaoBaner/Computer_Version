@@ -70,3 +70,23 @@ test("end-of-session letter uses life flags and survives tea/music toggles", () 
   const plain = composeLetter({ turns: 0, tea: false, music: false, note: "", include: false }).join("\n");
   assert.match(plain, /很高兴今天与你见面/);
 });
+
+test("central desk life objects share state and envelope/letter events", () => {
+  let state = { objects: {}, flags: {}, events: [] };
+  state = reduceLifeState(state, { id: "desk.tea" }, { kind: "click", at: 1, pressed: true });
+  assert.equal(state.objects["desk.tea"].state, "warm");
+  assert.equal(state.flags.tea, true);
+  state = reduceLifeState(state, { id: "desk.record" }, { kind: "click", at: 2, pressed: true, playing: true });
+  assert.equal(state.objects["desk.record"].state, "playing");
+  assert.equal(state.flags.musicOn, true);
+  state = reduceLifeState(state, { id: "desk.envelope" }, { kind: "click", at: 3 });
+  assert.equal(state.flags.envelopeOpened, true);
+  assert.ok(state.events.some((e) => e.type === "envelope-opened"));
+});
+
+test("letter includes the memo only when the user opted in", () => {
+  const off = composeLetter({ turns: 2, tea: true, music: false, note: "秘密", include: false });
+  const on = composeLetter({ turns: 2, tea: true, music: false, note: "秘密", include: true });
+  assert.equal(off.join("").includes("秘密"), false);
+  assert.equal(on.join("").includes("秘密"), true);
+});

@@ -2998,6 +2998,8 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         context = {"text": text, "route": route, "history": history,
                    "scene_id": ctx.get("scene_id", "default"),
                    "discovered_objects": list(ctx.get("discovered_objects") or [])[:64],
+                   "object_id": ctx.get("object_id"),
+                   "environment": ctx.get("environment"),
                    "reply_mode": mode,
                    "summary": summary_record["fields"] if summary_record else None,
                    "memories": [{"kind": item["kind"], "text": item["text"][:300]} for item in selected],

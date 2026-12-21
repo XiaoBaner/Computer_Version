@@ -373,9 +373,11 @@ def test_cancelled_stops_before_first_chunk(monkeypatch):
     assert list(lab.synthesize("你好。", cancelled=lambda: True)) == []
 
 
-def test_voices_expose_the_three_personas():
+def test_voices_expose_the_five_personas():
     assert lab.voices() == (
         {"id": "B", "name": "小红", "voice": "B"},
         {"id": "01", "name": "小卡", "voice": "01"},
         {"id": "13", "name": "小优", "voice": "13"},
+        {"id": "ao", "name": "小奥", "voice": "ao"},
+        {"id": "lin", "name": "小林", "voice": "lin"},
     )

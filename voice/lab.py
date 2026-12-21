@@ -18,7 +18,8 @@
     给对白套 sad/angry/afraid 等重情绪，8 维其余情感只通过 ``emotion=``
     显式调用；
   * 小红 B、小优 13 用零样本，小卡 01 用 LoRA 合并模型（服务端按音色切换，
-    并给小卡固定 ×1.2 的时长补偿），本模块只传 voice id；
+    并给小卡固定 ×1.2 的时长补偿）；小奥 ao、小林 lin 是男声零样本，
+    服务端需同时支持这两个音色，本模块只传 voice id；
   * 强度沿用试听选中的 calm 0.24（alpha 0.4 × 服务端 0.6 权重），不同语调
     略有差异；neutral/steady 也给一点 calm，避免“干声”回到试听前的状态。
 
@@ -56,8 +57,9 @@ BASE_SPEECH_RATE = 1.05
 # 只作用于 01，小红和小优 的语速语义不变。
 VOICE_DURATION_SCALE = {"01": 1.1375}
 
-# 三个音色与人设一一对应，和云端版本同名，页面换音色时只传 id。
-VOICES = {"B": "小红", "01": "小卡", "13": "小优"}
+# 五个音色与人设一一对应，和云端版本同名，页面换音色时只传 id。
+# 前三个是女声；ao/lin 是男角色专用的男声（前端按角色限定可选范围）。
+VOICES = {"B": "小红", "01": "小卡", "13": "小优", "ao": "小奥", "lin": "小林"}
 
 # 语调 → (情绪名, alpha)。alpha 再乘服务端向量里的 0.6 权重，得到最终强度。
 # 每个语调都带向量（用户 2026-12-02 定稿）；neutral/steady/soft 用轻 calm，
@@ -297,7 +299,9 @@ def line_emotion(text: str, voice_style: str) -> tuple[str, float]:
 DEFAULT_URL = "http://127.0.0.1:8430"
 # 服务端返回的 X-Task-ID 是 uuid4().hex；只接受十六进制，防止拼进 URL 时注入。
 _TASK_ID = re.compile(r"^[0-9a-f]{16,64}$")
-FIRST_PACKET_TIMEOUT_S = 8.0
+# 实验室长句/男声首包实测接近 7–8 s，8 s 会误杀正常请求；
+# 15 s 只是卡死兜底，外层 AUDIO_DEADLINE_SECONDS 再留 2 s 余量。
+FIRST_PACKET_TIMEOUT_S = 15.0
 # 单句上限：整段合成实测 RTF≈0.7–1.5，30 s 足够覆盖合同层最长一句。
 CHUNK_TIMEOUT_S = 30.0
 

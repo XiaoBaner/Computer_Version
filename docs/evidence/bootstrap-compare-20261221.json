@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-21",
+  "note": "8421 is the legacy D: checkout; 8422 is the worktree new UI. ASR backend differs during this test because local FunASR warmup failed under memory pressure and 8422 was launched with VOICE_ASR_BACKEND=fixture; both report asr=true, tts=true, vision=true, five voices.",
+  "8421": {
+    "features": {
+      "archive_close": true,
+      "asr": true,
+      "memory": true,
+      "session_close": true,
+      "tts": true,
+      "vision": true,
+      "vision_revision": 2
+    },
+    "voices": [
+      "B",
+      "01",
+      "13",
+      "ao",
+      "lin"
+    ],
+    "voice": "B"
+  },
+  "8422": {
+    "features": {
+      "archive_close": true,
+      "asr": true,
+      "memory": true,
+      "session_close": true,
+      "tts": true,
+      "vision": true,
+      "vision_revision": 2
+    },
+    "voices": [
+      "B",
+      "01",
+      "13",
+      "ao",
+      "lin"
+    ],
+    "voice": "B"
+  }
+}

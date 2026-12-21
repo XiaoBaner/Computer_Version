@@ -352,6 +352,11 @@
       "type": "array",
       "items": "discovered_key",
       "maxItems": 64
+    },
+    "ui_environment": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
     }
   },
   "events": {
@@ -366,7 +371,9 @@
         "voice": "voice_id",
         "streaming": "bool",
         "scene_id": "ui_scene",
-        "discovered": "discovered_list"
+        "discovered": "discovered_list",
+        "object_id": "discovered_key",
+        "environment": "ui_environment"
       }
     },
     "input.audio": {
@@ -391,7 +398,9 @@
       },
       "optional": {
         "scene_id": "ui_scene",
-        "discovered": "discovered_list"
+        "discovered": "discovered_list",
+        "object_id": "discovered_key",
+        "environment": "ui_environment"
       }
     },
     "vision.event": {

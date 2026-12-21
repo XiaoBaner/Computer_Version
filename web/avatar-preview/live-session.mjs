@@ -2,7 +2,9 @@ import { createPlayer as createBrowserPlayer } from "./player.mjs";
 import { applyFrame, createReplay } from "./replay.mjs";
 
 const keyOf = (turn, sentence) => JSON.stringify([turn, sentence]);
-const playbackTimeout = 3000;
+// 服务端要等实验室 TTS 首包（长句/男声 LoRA 实测接近 8 s，provider 超时
+// 15 s），客户端不能提前把整轮降成字幕。比服务端的 17 s 兜底再留 2 s 余量。
+const playbackTimeout = 19000;
 const EXPRESSIONS = new Set([
   "neutral", "attentive", "concern", "thoughtful", "clarify", "relief", "interrupted",
 ]);
@@ -115,6 +117,8 @@ export function mount(bootstrap, send, {
       ...(streaming ? { streaming: true } : {}),
       ...(typeof context.scene_id === "string" ? { scene_id: context.scene_id } : {}),
       ...(Array.isArray(context.discovered) ? { discovered: context.discovered.slice(0, 64) } : {}),
+      ...(typeof context.object_id === "string" && context.object_id ? { object_id: context.object_id.slice(0, 80) } : {}),
+      ...(typeof context.environment === "string" && context.environment ? { environment: context.environment.slice(0, 240) } : {}),
     };
   };
 

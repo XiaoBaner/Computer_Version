@@ -69,7 +69,11 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
         session = mount(data, send);
         bootstrap = data;
       } catch {
-        if (!disposed) onStatus("offline", "会话初始化失败，可重试。");
+        if (!disposed) {
+          onStatus("offline", "会话初始化失败，正在自动重试。");
+          const delay = Math.min(5000, 350 * 2 ** retryCount++);
+          retryTimer = setTimeout(open, delay);
+        }
         return;
       } finally {
         request = undefined;
@@ -129,6 +133,12 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
         context.discovered = meta.discovered
           .filter((item) => typeof item === "string" && item.length > 0 && item.length <= 80)
           .slice(0, 64);
+      }
+      if (typeof meta.object_id === "string" && meta.object_id && meta.object_id.length <= 80) {
+        context.object_id = meta.object_id;
+      }
+      if (typeof meta.environment === "string" && meta.environment && meta.environment.length <= 240) {
+        context.environment = meta.environment;
       }
       pending.set(input_id, { text, context });
       session.emit("input.text", { input_id, text, ...context });

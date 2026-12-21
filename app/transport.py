@@ -41,9 +41,11 @@ _MODEL_RESULT_MAX_AGE_S = 1.5
 # final 转写到达后等待对应 segment 的宽限期。真实适配器在同一个回调里先发
 # final 再发 segment（间隔为 0），这里留足一个事件循环的余量即可。
 _FINAL_GRACE_SECONDS = 1.0
-# 首句语音的交付期限。超过这个时间就整轮转字幕；provider 自己的首包
-# 超时更长（实验室 8 s），所以降级时必须取消合成，不能让它继续占着单实例。
-AUDIO_DEADLINE_SECONDS = 3.0
+# 首句语音的交付期限。必须比 provider 自己的首包超时更长（实验室 15 s），
+# 否则长句/男声 LoRA 还在推理时就被 app 提前取消：实测小奥/小林 26–30 字
+# 首包接近 8 s，旧的 3 s 交付期限会把正常回复误杀成纯字幕。这里留 2 s 余量，
+# 让 provider 先按自己的超时报错；真正卡死时再由这个兜底期限降级并取消合成。
+AUDIO_DEADLINE_SECONDS = 17.0
 UI_SCENES = {'lake', 'room', 'rainy', 'urban', 'dian', 'forest', 'hills', 'fog', 'dawn', 'sunset', 'night', 'city', 'rain', 'snow'}
 
 
@@ -108,6 +110,8 @@ class LogicalSession:
         self.scene_id = "default"
         self.client_scene = "default"
         self.discovered = []
+        self.object_id = ""
+        self.environment = ""
         self.inputs = {}
         # ASR 分段适配器可能把同一个 input_id 的 segment 补发两次；只保留
         # 最近一批，既挡住重复入缓冲，又不随会话无限增长。
@@ -564,18 +568,21 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             finish_timing(turn)
             state(turn.id, "ready", "stream_complete")
 
-    def audio_error(turn_id, sentence_id):
-        error("TTS_UNAVAILABLE", "当前语音服务暂不可用，已切换到字幕。", retryable=True,
+    def audio_error(turn_id, sentence_id, reason=None):
+        error("TTS_UNAVAILABLE", reason or "当前语音服务暂不可用，已切换到字幕。", retryable=True,
               turn_id=turn_id, sentence_id=sentence_id)
 
-    def degrade_audio(turn):
+    def degrade_audio(turn, reason=None):
         # 一句没有声音，整轮都不再发声：已经播出的保留，后面的句子只显示
-        # 字幕。超时、显式错误、断流和空音频都走这一条路径。
+        # 字幕。超时、显式错误、断流和空音频都走这一条路径。reason 保留
+        # provider 的具体原因（例如“语音首包等待超时”）给 UI 和日志。
         if turn.audio_failed:
             return
         turn.audio_failed = True
         if turn.timing:
             turn.timing["errorCode"] = "TTS_UNAVAILABLE"
+            if reason:
+                turn.timing["errorMessage"] = reason
         waiting = list(turn.audio_wait)
         if turn.streaming:
             # Keep the model stream alive: only speech is downgraded. The
@@ -584,12 +591,12 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             turn.audio_wait.clear()
             for sentence in waiting:
                 turn.sentences_timing.setdefault(sentence, {"sentenceId": sentence})["errorCode"] = "TTS_UNAVAILABLE"
-                audio_error(turn.id, sentence)
+                audio_error(turn.id, sentence, reason)
         else:
             turn.cancelled.set()
             for sentence in waiting:
                 turn.sentences_timing.setdefault(sentence, {"sentenceId": sentence})["errorCode"] = "TTS_UNAVAILABLE"
-                audio_error(turn.id, sentence)
+                audio_error(turn.id, sentence, reason)
 
     def deliver_audio():
         turn = logical.active
@@ -612,7 +619,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             if kind == "session.error":
                 # 显式 TTS 错误立即让整轮降级；失败句和后面所有句子都发
                 # 一次统一的字幕回执，不能只丢一句后继续播下一句。
-                degrade_audio(turn)
+                degrade_audio(turn, fields.get("message"))
                 continue
             if sentence in turn.pending:
                 send(kind, turn_id=turn.id, **fields)
@@ -626,8 +633,11 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if (not turn.audio_failed and turn.audio_wait
                 and monotonic() >= turn.audio_deadline):
             # 队首句子缺音频时不能跳过它去播第二句。整轮语音一起降级为
-            # 字幕（文字已单独送达），迟到的音频块在下面被丢弃。
-            degrade_audio(turn)
+            # 字幕（文字已单独送达），迟到的音频块在下面被丢弃。已经出过
+            # 首包后中途卡住属于合成超时，不和首包等待超时混为一谈。
+            had_audio = bool(turn.audio_delivered or (turn.timing and turn.timing.get("firstAudioAt") is not None))
+            degrade_audio(turn, "语音合成超时，已切换到字幕。" if had_audio
+                          else "语音首包等待超时，已切换到字幕。")
 
     def remember_context(frame):
         scene_id = frame.get("scene_id")
@@ -637,6 +647,12 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if isinstance(discovered, list):
             logical.discovered = [item for item in discovered
                                   if isinstance(item, str) and 0 < len(item) <= 80][:64]
+        object_id = frame.get("object_id")
+        if isinstance(object_id, str) and 0 < len(object_id) <= 80:
+            logical.object_id = object_id
+        environment = frame.get("environment")
+        if isinstance(environment, str) and 0 < len(environment) <= 240:
+            logical.environment = environment
 
     def begin():
         if logical.opened:
@@ -651,6 +667,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         turn.ctx = logical.context(turn.id)
         turn.ctx["scene_id"] = logical.client_scene
         turn.ctx["discovered_objects"] = list(logical.discovered)
+        turn.ctx["object_id"] = logical.object_id or None
+        turn.ctx["environment"] = logical.environment or None
         init_timing(turn, "greeting")
         state(turn.id, "preparing", "greeting")
         reply = service.opening(turn.ctx)
@@ -683,6 +701,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         turn.ctx = logical.context(turn.id, input_id)
         turn.ctx["scene_id"] = logical.client_scene
         turn.ctx["discovered_objects"] = list(logical.discovered)
+        turn.ctx["object_id"] = logical.object_id or None
+        turn.ctx["environment"] = logical.environment or None
         turn.text = text
         init_timing(turn, reason)
         if turn.streaming:

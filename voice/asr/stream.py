@@ -8,7 +8,7 @@ Contract (``docs/weekend-modules.md`` section 3)::
 
 The wrapper owns what the contract assigns to the server: speech segmentation,
 the server-side voice ``input_id``, interim/final delivery, sequence-gap
-handling, the ~2 s upstream backlog limit and the ASR failure fallback.
+handling, the default 6 s upstream backlog limit and the ASR failure fallback.
 
 Callbacks run on one worker thread, never on the WebSocket receive thread, so
 ``feed`` is non-blocking.  The integration layer must put the resulting
@@ -60,7 +60,12 @@ AUDIO_GAP = "AUDIO_GAP"
 ASR_UNAVAILABLE = "ASR_UNAVAILABLE"
 
 GAP_MESSAGE = "音频序号不连续，已重新开始这一段，请再说一次。"
-BACKLOG_MESSAGE = "音频积压超过 2 秒，已丢弃未完成的这一段，请再说一次。"
+DEFAULT_MAX_BACKLOG_MS = 6000
+# 固件/前端仍以 20 ms 块发送；默认给 6 s 余量，CPU 版 FunASR 在同时跑
+# 浏览器视觉/合成时偶尔落后于实时，2 s 会把正常短句误判成积压并整段丢弃。
+
+def backlog_message(max_backlog_ms: int) -> str:
+    return f"音频积压超过 {max_backlog_ms / 1000:g} 秒，已丢弃未完成的这一段，请再说一次。"
 UNAVAILABLE_MESSAGE = "语音识别暂时不可用，请改用文字输入。"
 
 
@@ -117,7 +122,7 @@ class AsrStream:
         pre_roll_ms: int = 150,
         end_silence_ms: int = 700,
         max_segment_ms: int = 20000,
-        max_backlog_ms: int = 2000,
+        max_backlog_ms: int = DEFAULT_MAX_BACKLOG_MS,
         logger: Optional[logging.Logger] = None,
     ) -> None:
         if not isinstance(session_id, str) or not session_id:
@@ -159,6 +164,7 @@ class AsrStream:
         self._end_silence_samples = sample_rate * end_silence_ms // 1000
         self._max_segment_samples = sample_rate * max_segment_ms // 1000
         self._max_backlog_samples = sample_rate * max_backlog_ms // 1000
+        self._backlog_message = backlog_message(max_backlog_ms)
 
         self._cond = threading.Condition()
         self._stats_lock = threading.Lock()
@@ -203,7 +209,8 @@ class AsrStream:
         """Queue one ordered PCM block (non-blocking).
 
         ``pcm`` must contain complete 16-bit samples.  A block may be any
-        length up to the 2 s backlog limit; the browser normally sends 20 ms.
+        length up to the backlog limit (6 s by default); the browser normally
+        sends 20 ms frames.
         """
 
         if not isinstance(pcm, (bytes, bytearray, memoryview)):
@@ -223,9 +230,14 @@ class AsrStream:
             if self._closed:
                 raise RuntimeError("ASR stream is closed")
             if self._pending_samples + samples > self._max_backlog_samples:
-                dropped = len(self._pending)
-                self._pending.clear()
-                self._pending_samples = 0
+                # 溢出时保留最新音频：丢掉最旧的排队块，让恢复后的推理尽快
+                # 追上用户正在说的话；序号缺口仍由 _handle 重置整段并提示。
+                dropped = 0
+                while (self._pending
+                       and self._pending_samples + samples > self._max_backlog_samples):
+                    oldest = self._pending.popleft()
+                    self._pending_samples -= oldest.samples
+                    dropped += 1
                 self._backlog_gap = True
                 self._bump("dropped_blocks", dropped)
             self._pending.append(_Block(data, seq, t_ms, samples))
@@ -336,7 +348,7 @@ class AsrStream:
                 backlog_gap = False
             else:
                 self._reset_segment()
-                self._emit_error(AUDIO_GAP, BACKLOG_MESSAGE, True)
+                self._emit_error(AUDIO_GAP, self._backlog_message, True)
         elif self._last_seq is not None and block.seq != self._last_seq + 1:
             self._reset_segment()
             self._emit_error(AUDIO_GAP, GAP_MESSAGE, True)
@@ -551,7 +563,7 @@ def open_stream(
     pre_roll_ms: int = 150,
     end_silence_ms: int = 700,
     max_segment_ms: Optional[int] = None,
-    max_backlog_ms: int = 2000,
+    max_backlog_ms: Optional[int] = None,
     partial_every_blocks: int = 10,
     logger: Optional[logging.Logger] = None,
 ) -> AsrStream:
@@ -583,6 +595,14 @@ def open_stream(
         vad_threshold = 0.01
     if max_segment_ms is None:
         max_segment_ms = 20000
+    if max_backlog_ms is None:
+        raw = os.environ.get("VOICE_ASR_MAX_BACKLOG_MS", "").strip()
+        try:
+            max_backlog_ms = int(raw)
+        except ValueError:
+            max_backlog_ms = DEFAULT_MAX_BACKLOG_MS
+        if max_backlog_ms < 500:
+            max_backlog_ms = DEFAULT_MAX_BACKLOG_MS
 
     return AsrStream(
         session_id,

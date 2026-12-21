@@ -75,7 +75,7 @@ def test_devpack_and_guide_match_voice_source():
         assert needle in guide, f"guide missing {needle!r}"
     assert "replace-with-token" in example
     assert not re.search(r"sk-[A-Za-z0-9]{8,}", guide + example)
-    assert 'VOICES = {"B": "小红", "01": "小卡", "13": "小优"}' in lab_py
+    assert 'VOICES = {"B": "小红", "01": "小卡", "13": "小优", "ao": "小奥", "lin": "小林"}' in lab_py
     assert 'LAUGH_EMO_AUDIO = "happy_s11.wav"' in lab_py
     assert 'VOICE_DURATION_SCALE = {"01": 1.1375}' in lab_py
     assert (ROOT / "devpack" / "setup.ps1").is_file()

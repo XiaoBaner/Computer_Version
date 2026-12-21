@@ -11,24 +11,38 @@ import { deriveUnifiedState, stateLabel, STATE_TONE } from "./session-state.mjs"
 import { initAvatar } from "./avatar.mjs";
 import { initSceneryEntry } from "./scenery-entry.mjs";
 import { initSceneLife } from "./scene-life.mjs";
+import { initClockWeather } from "./clock-weather.mjs";
 import { decideHalfDuplex, shouldReleaseInterrupt } from "./half-duplex.mjs";
+import { createTelemetry, summarizeLatency } from "./telemetry.mjs";
+import { validateContractCatalog } from "./contract-check.mjs";
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
 const params = new URLSearchParams(location.search);
+const telemetry = createTelemetry();
+window.__psycheTelemetry = telemetry;
+// One page clock for input.audio, camera unavailable and vision events (clock.js origin).
+let clockNow = () => performance.now();
+const clockReady = import('/web/audio/clock.js').then((m) => { clockNow = m.nowMs; return m; }).catch(() => null);
+window.__psycheClientTimings = () => telemetry.snapshot().turns;
 const VOICE_NAMES = { B: '小红', '01': '小卡', '13': '小优', ao: '小奥', lin: '小林' };
 const ROLE_VOICES = { psyche: ['B', '01', '13'], lin: ['ao', 'lin'] };
 
 let catalog = null;
-if (params.get('live') !== '0') {
+let liveStarted = false;
+const explicitDemo = params.get('live') === '0';
+async function loadContracts() {
+  const res = await fetch('/contracts/events.v1.json', { cache: 'no-store' });
+  if (!res.ok) throw new Error('事件契约加载失败（HTTP ' + res.status + '）');
+  let data;
+  try { data = await res.json(); } catch (e) { throw new Error('事件契约不是有效 JSON'); }
+  const checked = validateContractCatalog(data);
+  if (!checked.ok) throw new Error(checked.error);
   try {
-    const res = await fetch('/contracts/events.v1.json', { cache: 'no-store' });
-    if (res.ok) {
-      catalog = await res.json();
-      const ex = await fetch('/contracts/examples.v1.json', { cache: 'no-store' });
-      if (ex.ok) await ex.json();
-    }
-  } catch (e) { catalog = null; }
+    const ex = await fetch('/contracts/examples.v1.json', { cache: 'no-store' });
+    if (ex.ok) await ex.json();
+  } catch (e) { /* 样例仅用于本地回放，缺失不阻塞真实会话 */ }
+  return data;
 }
 
 const rolePop = ensureRolePopover();
@@ -48,16 +62,60 @@ window.__psycheAvatar = avatarCtl;
 initSceneryEntry();
 const sceneLife = initSceneLife();
 window.__psycheSceneLife = sceneLife;
+if (sceneLife) telemetry.setScene({
+  scene: (window.__psyche && window.__psyche.scene && window.__psyche.scene()) || stage.dataset.scene || 'lake',
+  profile: sceneLife.profile ? sceneLife.profile() : null,
+  mix: sceneLife.mix ? sceneLife.mix() : null,
+});
+// Real local clock + weather for the top-left card (city picker lives in 设置).
+const clockWeather = initClockWeather({ onUpdate: () => window.__psycheWeatherChanged?.() });
+window.__psycheClockWeather = clockWeather;
 window.__psycheApplySettings = (next) => {
   if (sceneLife) sceneLife.applySettings(next);
   if (liveSettingsHook) liveSettingsHook(next);
 };
 if (sceneLife && window.__psycheGetSettings) sceneLife.applySettings(window.__psycheGetSettings());
 
-if (catalog) startLive();
-else demoMode();
+bootV4();
+async function bootV4() {
+  await clockReady;
+  if (explicitDemo) { demoMode(); return; }
+  const overlay = $('boot-error');
+  const message = $('boot-error-msg');
+  const retry = $('boot-retry');
+  const showError = (error) => {
+    stage.classList.add('boot-failed');
+    if (overlay) overlay.hidden = false;
+    if (message) message.textContent = '无法载入真实会话契约 /contracts/events.v1.json：' + (error && error.message ? error.message : '网络错误') + '。请确认通过 Flask 应用打开本页。';
+    if (retry) { retry.disabled = false; retry.textContent = '重试'; }
+  };
+  const tryLoad = async () => {
+    if (retry) { retry.disabled = true; retry.textContent = '正在重试…'; }
+    try {
+      catalog = await loadContracts();
+      stage.classList.remove('boot-failed');
+      if (overlay) overlay.hidden = true;
+      if (!liveStarted) { liveStarted = true; startLive(); }
+    } catch (error) {
+      showError(error);
+    }
+  };
+  retry?.addEventListener('click', tryLoad);
+  $('boot-demo')?.addEventListener('click', () => {
+    stage.classList.remove('boot-failed');
+    if (overlay) overlay.hidden = true;
+    demoMode();
+    toast('本地原型模式', '未连接真实会话；刷新页面可重新尝试连接。');
+  });
+  await tryLoad();
+}
 
+let lastToastKey = '', lastToastAt = 0;
 function toast(title, body) {
+  const key = String(title || '') + '|' + String(body || '');
+  const now = Date.now();
+  if (key === lastToastKey && now - lastToastAt < 1200) return;
+  lastToastKey = key; lastToastAt = now;
   if (window.__psycheToast) window.__psycheToast({ title, body });
 }
 
@@ -143,6 +201,12 @@ function wireDemoDock() {
     toast('本地原型 · 未连接会话', '当前输入仅作界面演示；由 Flask 应用提供页面时会接入真实对话。');
   });
   ['v4-mic', 'v4-cam', 'v4-speak', 'v4-interrupt'].forEach((id) => { const b = $(id); if (b) b.disabled = true; });
+  $('v4-look')?.addEventListener('click', () => {
+    const ok = !!(avatarCtl && avatarCtl.glance && avatarCtl.glance());
+    const name = (window.__psycheRoleName && window.__psycheRoleName()) || '普绪喀';
+    const state = $('state-text') ? $('state-text').textContent : '';
+    toast('看一眼', ok ? name + ' 正看向你' + (state ? ' · 当前状态：' + state : '') : '形象尚未加载完成，请稍后再试。');
+  });
 }
 function demoMode() {
   const speak = $('v4-speak'), label = $('v4-speak-label');
@@ -155,7 +219,7 @@ function demoMode() {
 function startLive() {
   const brand = $('brand-status'), brandDot = document.querySelector('#brand-pill .dot');
   const stateText = $('state-text'), stateDot = document.querySelector('#state-chip .dot'), stateChip = $('state-chip');
-  const flowPrev = $('flow-prev'), flowCurrent = $('flow-current'), flowBar = $('flow-bar'), flowMeta = $('flow-meta');
+  const flowPrev = $('flow-prev'), flowCurrent = $('flow-current'), flowBar = $('flow-bar'), flowMeta = $('flow-meta'), flowNext = $('flow-next');
   const form = $('dock'), input = $('v4-input'), sendBtn = $('v4-send');
   const micBtn = $('v4-mic'), micLabel = $('v4-mic-label'), camBtn = $('v4-cam'), camLabel = $('v4-cam-label');
   const speakBtn = $('v4-speak'), speakLabel = $('v4-speak-label'), interruptBtn = $('v4-interrupt');
@@ -164,8 +228,80 @@ function startLive() {
   let connected = false, everConnected = false, speechOn = false, ttsOn = false, voiceId = null, currentView = null, lastError = '';
   let greeting = false, asrFinal = false, ended = false;
   let autoListen = false, micPermission = 'unknown', forceListen = false, micManualOff = false, halfState = null;
+  let cameraState = 'off', cameraMessage = '';
+  let clockNow = () => performance.now();
+  let pendingSubmitAt = null;
+  let lastPlaybackKey = null;
+  let lastNotice = '';
+  let appliedCameraSetting = null;
+  let lastVisionEvent = '', lastVisionQuality = '';
+  const shownLines = new Set();
+  const loggedTurns = new Set();
   const conversation = [];
   const seenInputs = new Set();
+  window.__psycheConversation = () => conversation.slice();
+
+  function finishTurn(record, errorCode) {
+    if (!record || record.logged) return;
+    record.endedAt = Date.now();
+    if (errorCode !== undefined) record.errorCode = errorCode;
+    if (record.errorCode === undefined) record.errorCode = null;
+    record.latency = summarizeLatency(record);
+    record.logged = true;
+    loggedTurns.add(record.turnId);
+    try {
+      console.info('turn_timing_client ' + JSON.stringify({
+        turnId: record.turnId, submitAt: record.submitAt ?? null,
+        firstDeltaAt: record.firstDeltaAt ?? null, firstTextAt: record.firstTextAt ?? null,
+        firstAudioAt: record.firstAudioAt ?? null, playbackStartedAt: record.playbackStartedAt ?? null,
+        captionShownAt: record.captionShownAt ?? null, endedAt: record.endedAt,
+        errorCode: record.errorCode ?? null, latency: record.latency,
+      }));
+    } catch (e) {}
+  }
+  function trackTurnEvent(event) {
+    const tid = event.turn_id;
+    if (!tid) return;
+    const at = Date.now();
+    const rec = telemetry.ensureTurn(tid);
+    if (event.type === 'turn.state') {
+      if (event.state === 'preparing') {
+        if (pendingSubmitAt != null && event.reason !== 'greeting') {
+          rec.submitAt = pendingSubmitAt; pendingSubmitAt = null;
+        }
+        rec.preparingAt = rec.preparingAt || at;
+        rec.preparingReason = event.reason || '';
+      } else if (event.state === 'streaming') rec.streamingAt = rec.streamingAt || at;
+      else if (event.state === 'tts_preparing') rec.ttsPreparingAt = rec.ttsPreparingAt || at;
+      else if (event.state === 'speaking') rec.speakingAt = rec.speakingAt || at;
+      else if (event.state === 'interrupting') rec.interruptAt = at;
+      else if (event.state === 'interrupted') { rec.interruptedAt = at; finishTurn(rec); }
+      else if (event.state === 'closing') rec.closingAt = at;
+      else if (event.state === 'ready') finishTurn(rec);
+    } else if (event.type === 'reply.delta') {
+      if (event.text && rec.firstDeltaAt == null) rec.firstDeltaAt = at;
+    } else if (event.type === 'reply.text') {
+      if (rec.firstTextAt == null) rec.firstTextAt = at;
+      rec.sentences = (rec.sentences || 0) + 1;
+    } else if (event.type === 'reply.audio') {
+      if (rec.firstAudioAt == null) rec.firstAudioAt = at;
+      rec.audioFrames = (rec.audioFrames || 0) + 1;
+      if (event.is_last) rec.lastAudioAt = at;
+    } else if (event.type === 'session.error') {
+      rec.errorCode = event.code || 'SESSION_ERROR';
+      rec.errorMessage = event.message || '';
+    }
+  }
+  function syncAudioTelemetry() {
+    const s = settingsNow();
+    telemetry.setAudio({
+      speechOn, speechAvailable: ttsOn, voiceId: voiceId || null,
+      autoListen, micOn: !!($('microphone') && $('microphone').checked),
+      masterVolume: s.masterVolume ?? 100, voiceVolume: s.voiceVolume ?? 100,
+      ambientVolume: s.ambientVolume ?? 60, musicVolume: s.musicVolume ?? 50,
+      ambientEnabled: s.ambientEnabled !== false, musicEnabled: s.musicEnabled !== false,
+    });
+  }
 
   stage.classList.add('live');
   if (brand) brand.textContent = '连接中…';
@@ -209,13 +345,16 @@ function startLive() {
       if (!window.__psycheLiveVoices.list(roleId, group).some((x) => x[0] === id)) return;
       voiceId = id; if (session) session.setVoiceId(id); updateDock();
     },
-    setRole(roleId, group) {
+    async setRole(roleId, group) {
       const list = window.__psycheLiveVoices.list(roleId, group);
       if (list.length) {
         if (!list.some((x) => x[0] === voiceId)) { voiceId = list[0][0]; if (session) session.setVoiceId(voiceId); }
       } else {
         voiceId = null;
-        if (speechOn) { speechOn = false; if (session) session.setVoice(false); }
+        if (speechOn) {
+          speechOn = false;
+          if (session) { try { await session.setVoice(false); } catch (e) {} }
+        }
       }
       updateDock();
     }
@@ -269,9 +408,14 @@ function startLive() {
     const cam = $('camera'), camOpt = $('camera-option');
     if (cam && camOpt && !camOpt.hidden) {
       const want = s.camera === true;
-      if (cam.checked !== want) { cam.checked = want; cam.dispatchEvent(new Event('change', { bubbles: true })); }
+      if (appliedCameraSetting === null) appliedCameraSetting = want;
+      if (want !== appliedCameraSetting) {
+        appliedCameraSetting = want;
+        if (cam.checked !== want) { cam.checked = want; cam.dispatchEvent(new Event('change', { bubbles: true })); }
+      }
     }
     updateHalfDuplex();
+    syncAudioTelemetry();
   }
   liveSettingsHook = applyRuntimeSettings;
   function updateDock() {
@@ -282,9 +426,12 @@ function startLive() {
     let camCan = !!(camOpt && !camOpt.hidden && connected);
     if (ended) { micCan = false; camCan = false; }
     if (micBtn) { micBtn.disabled = !micCan; micBtn.classList.toggle('on', micOn); micBtn.classList.toggle('off', !micOn); micBtn.setAttribute('aria-pressed', String(micOn)); }
-    if (micLabel) micLabel.textContent = autoListen && halfState ? halfState.label : (micOn ? '麦克风开' : '麦克风关');
+    const asrAvailable = !!(bootstrap && bootstrap.features && bootstrap.features.asr);
+    if (micLabel) micLabel.textContent = !asrAvailable ? '麦克风不可用' : (autoListen && halfState ? halfState.label : (micOn ? '麦克风开' : '麦克风关'));
     if (camBtn) { camBtn.disabled = !camCan; camBtn.classList.toggle('on', camOn); camBtn.classList.toggle('off', !camOn); camBtn.setAttribute('aria-pressed', String(camOn)); }
-    if (camLabel) camLabel.textContent = camOn ? '摄像头开' : '摄像头关';
+    if (camLabel) camLabel.textContent = !camCan ? '摄像头不可用' : cameraState === 'starting' ? '正在打开' : cameraState === 'error' ? '打不开' : cameraState === 'on' ? '摄像头开' : '摄像头关';
+    const foot = document.querySelector('.foot-note');
+    if (foot) foot.textContent = '可用键盘输入 · ' + (cameraState === 'starting' ? '正在打开摄像头' : cameraState === 'on' ? '摄像头已开启' : cameraState === 'error' ? '摄像头不可用' : '摄像头已关闭');
     const roleId = window.__psycheRole ? window.__psycheRole() : 'psyche';
     const roleGroup = window.__psycheRoleGroup ? window.__psycheRoleGroup(roleId) : 'female';
     const roleVoices = bootstrap ? window.__psycheLiveVoices.list(roleId, roleGroup) : [];
@@ -299,18 +446,20 @@ function startLive() {
     if (sendBtn) sendBtn.disabled = !connected;
     if (input) input.disabled = !connected;
     updateHalfDuplex();
+    syncAudioTelemetry();
   }
   function renderFlow(view) {
     if (!view) return;
     const roleName = (window.__psycheRoleName && window.__psycheRoleName()) || '普绪喀';
     const lines = view.replyProgress?.lines || [];
-    const streamed = view.streaming ? (view.streamText || '') : '';
-    let prevText = '', curText = '', meta = '', barPct = 0, speaking = false;
+    const streamed = view.streamText || '';
+    let prevText = '', curText = '', nextText = '', meta = '', barPct = 0, speaking = false;
     let textOnly = false;
     let streaming = false;
     if (lines.length) {
       const started = lines.findIndex((l) => l.status === 'started');
       const done = lines.filter((l) => l.status === 'ended' || l.status === 'shown').length;
+      const total = Math.max(lines.length, Number(view.replyProgress?.received) || 0);
       const line = lines[started >= 0 ? started : 0];
       if (started < 0 && done === lines.length && !streamed) {
         // no audio was played (TTS unavailable / text-only): show the whole shown reply together
@@ -324,7 +473,7 @@ function startLive() {
         const tail = streamed.startsWith(approved) ? streamed.slice(approved.length) : streamed;
         curText = tail || streamed;
         prevText = '';
-        barPct = Math.min(92, Math.max(12, Math.round(done / Math.max(1, lines.length + (tail ? 1 : 0)) * 100)));
+        barPct = Math.min(92, Math.max(12, Math.round(done / Math.max(1, total + (tail ? 1 : 0)) * 100)));
         meta = roleName + ' · 文字生成中' + (tail ? ' · 第 ' + (lines.length + 1) + ' 句' : '');
         streaming = true;
       } else {
@@ -333,21 +482,29 @@ function startLive() {
         prevText = before.length ? before[before.length - 1].text : '';
         curText = line ? line.text : '';
         speaking = !!(line && line.status === 'started');
-        barPct = Math.round(done / lines.length * 100);
+        barPct = Math.round(done / Math.max(1, total) * 100);
         const zh = { started: '正在说', queued: '准备中', pending: '准备中', ended: '已播完', shown: '已显示', cancelled: '已打断', failed: '语音失败 · 仅字幕' }[line?.status] || '准备中';
-        meta = roleName + ' · 第 ' + (cur + 1) + ' 句 / 共 ' + lines.length + ' 句 · ' + zh;
+        meta = roleName + ' · 第 ' + (cur + 1) + ' 句 / 共 ' + total + ' 句 · ' + zh;
+        // TTS 正在播当前句时，后续句子可能还在模型流里：显示真实 reply.delta 尾巴。
+        if (streamed) {
+          const approvedAll = lines.map((l) => l.text).join('');
+          const tail = streamed.startsWith(approvedAll) ? streamed.slice(approvedAll.length) : '';
+          if (tail) { nextText = tail; meta += ' · 后续生成中'; }
+        }
       }
     } else if (streamed) {
       curText = streamed;
-      meta = roleName + ' · 文字生成中';
-      barPct = 16;
-      streaming = true;
+      const waitingTts = view.state === 'tts_preparing';
+      meta = roleName + ' · ' + (waitingTts ? '语音准备中' : (view.streaming ? '文字生成中' : '等待语音'));
+      barPct = waitingTts ? 22 : 16;
+      streaming = !!view.streaming;
     } else if (view.caption) { curText = view.caption; meta = roleName + ' · 字幕'; }
     if (view.transcriptDraft) prevText = '你：' + view.transcriptDraft;
     else if (view.transcript) prevText = '你：' + view.transcript;
     flowPrev.textContent = prevText;
     flowMeta.textContent = meta || roleName + ' · 等待回应';
     flowBar.style.width = barPct + '%';
+    if (flowNext) { flowNext.textContent = nextText ? '接下来：' + nextText : ''; flowNext.hidden = !nextText; }
     const chars = Array.from(curText || '');
     flowCurrent.replaceChildren(...chars.map((ch) => { const s = document.createElement('span'); s.className = 'ch' + (speaking || streaming || textOnly || !lines.length ? ' on' : ''); s.textContent = ch; return s; }));
   }
@@ -366,10 +523,19 @@ function startLive() {
     const group = window.__psycheRoleGroup ? window.__psycheRoleGroup(roleId) : 'female';
     const allowed = window.__psycheLiveVoices.list(roleId, group);
     voiceId = allowed.some((v) => v[0] === data.voice) ? data.voice : (allowed[0]?.[0] || null);
+    window.__psycheBootFeatures = Object.assign({}, data.features || {});
+    telemetry.log('session', 'bootstrap', {
+      asr: !!(data.features && data.features.asr), tts: ttsOn,
+      vision: !!(data.features && data.features.vision),
+      memory: !!(data.features && data.features.memory),
+      voices: (data.voices || []).map((v) => v.id), voice: data.voice || null,
+    });
+    syncAudioTelemetry();
     updateDock();
   }
   function onStatus(state, message) {
     if (ended) return;
+    telemetry.log('session', 'status', { state, message: message || '' });
     if (state === 'online') {
       connected = true; everConnected = true;
       if (brand) brand.textContent = '会话已连接';
@@ -377,10 +543,11 @@ function startLive() {
       if (input) input.placeholder = '说说你此刻的想法…';
     } else if (state === 'offline') {
       connected = false;
-      if (brand) brand.textContent = '连接中断 · 重连中';
+      const initFailed = String(message || '').includes('初始化失败');
+      if (brand) brand.textContent = initFailed ? '初始化失败 · 重试中' : '连接中断 · 重连中';
       if (brandDot) brandDot.className = 'dot off';
-      if (input) input.placeholder = '连接中断，正在重连…';
-      if (stateText) stateText.textContent = '重连中';
+      if (input) input.placeholder = initFailed ? '会话初始化失败，正在自动重试…' : '连接中断，正在重连…';
+      if (stateText) stateText.textContent = initFailed ? '初始化失败' : '重连中';
       if (stateDot) stateDot.className = 'dot thinking';
     } else if (state === 'connecting') {
       if (brand && !everConnected) brand.textContent = '连接中…';
@@ -390,8 +557,41 @@ function startLive() {
   function onView(next) {
     if (ended) return;
     currentView = next;
+    if (next.connected) devices?.ready?.();
     if (avatarCtl) avatarCtl.setView(next);
     if (window.__psycheSceneLife) window.__psycheSceneLife.setDialogueState(next.state);
+    if (next.playback && next.playback !== lastPlaybackKey) {
+      lastPlaybackKey = next.playback;
+      try {
+        const [tid, sid] = JSON.parse(next.playback);
+        telemetry.turn(tid, { playbackStartedAt: Date.now() });
+        telemetry.log('playback', 'started', { turnId: tid, sentenceId: sid });
+      } catch (e) {}
+    } else if (!next.playback) lastPlaybackKey = null;
+    const notice = next.notice || '';
+    if (notice && notice !== lastNotice) {
+      lastNotice = notice;
+      let title = '会话提示';
+      if (/首包/.test(notice)) title = '语音合成 · 首包超时';
+      else if (/超时/.test(notice)) title = '语音合成 · 超时';
+      else if (/语音|音频/.test(notice)) title = '语音提示';
+      toast(title, notice);
+      telemetry.log('notice', title, { message: notice });
+    } else if (!notice) lastNotice = '';
+    const progress = next.replyProgress;
+    if (progress && Array.isArray(progress.lines)) {
+      progress.lines.forEach((line, index) => {
+        if (line.status !== 'shown') return;
+        const key = String(progress.turn || next.turn || '') + ':' + index;
+        if (shownLines.has(key)) return;
+        shownLines.add(key);
+        const tid = progress.turn || next.turn;
+        if (tid) {
+          const rec = telemetry.ensureTurn(tid);
+          if (rec.captionShownAt == null) rec.captionShownAt = Date.now();
+        }
+      });
+    }
     if (next.connected && !connected) { connected = true; if (brand) brand.textContent = '会话已连接'; if (brandDot) brandDot.className = 'dot'; }
     if (next.transcriptDraft || next.transcript) asrFinal = false;
     renderState(next);
@@ -399,22 +599,57 @@ function startLive() {
     updateDock();
   }
   function onEvent(event, result) {
+    const summary = { result };
+    if (event.turn_id) summary.turnId = event.turn_id;
+    if (event.sentence_id) summary.sentenceId = event.sentence_id;
+    if (event.type === 'reply.audio') { summary.seq = event.seq; summary.isLast = !!event.is_last; summary.bytes = event.data ? event.data.length : 0; }
+    else if (event.type === 'reply.delta') { summary.seq = event.seq; summary.chars = (event.text || '').length; summary.isFinal = !!event.is_final; }
+    else if (event.type === 'reply.text') { summary.chars = (event.text || '').length; }
+    else if (event.type === 'turn.state') { summary.state = event.state; summary.reason = event.reason || ''; }
+    else if (event.type === 'session.error') { summary.code = event.code; summary.message = event.message || ''; }
+    else if (event.type === 'transcript') { summary.isFinal = !!event.is_final; summary.chars = (event.text || '').length; }
+    telemetry.log('ws', event.type, summary);
     if (result !== 'handle') return;
+    trackTurnEvent(event);
     if (event.type === 'transcript' && event.is_final && event.text && !seenInputs.has(event.input_id)) {
       seenInputs.add(event.input_id);
       conversation.push({ role: 'user', text: event.text });
+      window.__psycheRenderHistory?.();
     }
-    if (event.type === 'reply.text' && event.text) conversation.push({ role: 'assistant', text: event.text });
-    if (event.type === 'reply.text') greeting = event.reason === 'greeting' || greeting;
-    if (event.type === 'turn.state' && event.state === 'speaking') greeting = false;
+    if (event.type === 'reply.text' && event.text) {
+      const last = conversation[conversation.length - 1];
+      if (last && last.role === 'assistant' && last.turnId && last.turnId === event.turn_id) last.text += event.text;
+      else conversation.push({ role: 'assistant', text: event.text, turnId: event.turn_id });
+      window.__psycheRenderHistory?.();
+    }
+    if (event.type === 'turn.state' && event.state === 'preparing' && event.reason === 'greeting') greeting = true;
+    if (event.type === 'turn.state' && ['speaking', 'ready', 'interrupted', 'closing'].includes(event.state)) greeting = false;
     if (event.type === 'transcript' && event.is_final) { asrFinal = true; setTimeout(() => { asrFinal = false; if (currentView) renderState(currentView); }, 900); }
     if (event.type === 'session.error') {
       lastError = event.code || 'MODEL_ERROR';
-      toast('会话提示', event.message || event.code || '服务暂时不可用');
+      let title = '会话提示';
+      if (event.code === 'AUDIO_GAP') {
+        title = String(event.message || '').includes('积压') ? '语音识别 · 音频积压' : '语音识别 · 音频不连续';
+      } else if (event.code === 'TTS_UNAVAILABLE') {
+        const detail = String(event.message || '');
+        title = /首包/.test(detail) ? '语音合成 · 首包超时' : (/超时/.test(detail) ? '语音合成 · 超时' : '语音合成 · 已降级字幕');
+      } else if (event.code === 'ASR_UNAVAILABLE') title = '语音识别不可用';
+      else if (String(event.code || '').startsWith('MODEL_')) title = '对话模型暂不可用';
+      toast(title, event.message || event.code || '服务暂时不可用');
       if (currentView) renderState(currentView);
       setTimeout(() => { lastError = ''; if (currentView) renderState(currentView); }, 2600);
     }
     if (event.type.startsWith('memory.')) { memoryView?.apply(event); if (event.type === 'memory.propose') toast('有一条待确认的记忆', '打开「我的档案」确认保存或丢弃。'); }
+  }
+
+  function sceneContextNow() {
+    const life = window.__psycheSceneLife;
+    return {
+      scene_id: window.__psyche && window.__psyche.scene ? window.__psyche.scene() : undefined,
+      discovered: window.__psyche && window.__psyche.discovered ? window.__psyche.discovered() : [],
+      object_id: window.__psyche && window.__psyche.lastObject ? window.__psyche.lastObject() : undefined,
+      environment: life && life.contextState ? life.contextState() : undefined,
+    };
   }
 
   function bind(conn, getSession, getBootstrap) {
@@ -425,28 +660,36 @@ function startLive() {
       if (autoListen && currentView && ['speaking', 'tts_preparing', 'preparing'].includes(currentView.state)) {
         forceListen = true; updateHalfDuplex();
       }
-      const context = {
-        scene_id: window.__psyche && window.__psyche.scene ? window.__psyche.scene() : undefined,
-        discovered: window.__psyche && window.__psyche.discovered ? window.__psyche.discovered() : [],
-      };
+      const context = sceneContextNow();
+      pendingSubmitAt = Date.now();
+      telemetry.log('input', 'text', { chars: text.length, scene: context.scene_id || null });
       const ok = conn.submit(text, context);
-      if (ok === false) { toast('发送失败', '连接暂不可用，输入内容已保留。'); return; }
+      if (ok === false) { pendingSubmitAt = null; toast('发送失败', '连接暂不可用，输入内容已保留。'); return; }
       input.value = '';
     });
     micBtn.addEventListener('click', () => { const box = $('microphone'); if (!$('microphone-option').hidden) box.click(); setTimeout(updateDock, 60); });
     camBtn.addEventListener('click', () => { const box = $('camera'); if (!$('camera-option').hidden) box.click(); setTimeout(updateDock, 60); });
     $('microphone')?.addEventListener('change', updateDock);
     $('camera')?.addEventListener('change', updateDock);
-    speakBtn.addEventListener('click', () => {
-      const s = getSession(); if (!s || !ttsOn) return;
+    let voiceBusy = false;
+    speakBtn.addEventListener('click', async () => {
+      const s = getSession(); if (!s || !ttsOn || voiceBusy) return;
       const rid = window.__psycheRole ? window.__psycheRole() : 'psyche';
       const rg = window.__psycheRoleGroup ? window.__psycheRoleGroup(rid) : 'female';
       if (!window.__psycheLiveVoices.list(rid, rg).length) { toast('该角色暂无可用音色', '后端没有提供该角色允许的音色，不会用其它角色的声音代替。'); return; }
       const next = !speechOn;
-      const applied = s.setVoice(next);
-      speechOn = applied === false ? false : next;
-      updateDock();
-      if (!speechOn && next) toast('浏览器未允许播放语音', '请检查浏览器自动播放权限后重试。');
+      voiceBusy = true; speakBtn.disabled = true;
+      try {
+        const applied = await s.setVoice(next);
+        speechOn = applied === true;
+        if (next && !speechOn) toast('浏览器未允许播放语音', '请检查浏览器自动播放权限后重试。');
+      } catch (error) {
+        speechOn = false;
+        toast('播报开关失败', '浏览器音频未能启用，已保持字幕模式。');
+      } finally {
+        voiceBusy = false;
+        updateDock();
+      }
     });
     interruptBtn.addEventListener('click', () => {
       const s = getSession();
@@ -466,8 +709,6 @@ function startLive() {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopImmediatePropagation(); openEndPopover(getSession, getBootstrap); }
     }, true);
 
-    // caption mode hooks
-    $('v4-look').addEventListener('click', () => { toast('看一眼', '当前状态：' + (stateText ? stateText.textContent : '')); });
   }
   function openEndPopover(getSession, getBootstrap) {
     const pop = $('end-popover');
@@ -510,18 +751,94 @@ function startLive() {
 
   // --- mount real session ---
   const startCapture = async (options) => { const audio = await import('/web/audio/index.js'); return audio.startCapture(options); };
+  // Port of the legacy page's vision adapter: same runtime, same local-model check,
+  // same CDN fallback. devices.mjs only shows 摄像头 when startVision is supplied.
+  const startVision = async (video, observe, isCurrent, reportState) => {
+    const [runtime, clock] = await Promise.all([
+      import('/vision/runtime/index.js'), import('/web/audio/clock.js'),
+    ]);
+    clockNow = clock.nowMs;
+    let lastVisionError = '';
+    const settings = {
+      now: clockNow,
+      onError(message) {
+        if (!isCurrent()) return;
+        lastVisionError = String(message || '');
+        telemetry.setVision({ lastError: lastVisionError, cameraState: 'error' });
+        telemetry.log('vision', 'error', { message: lastVisionError });
+        if (lastVisionError) toast('视觉提示', lastVisionError);
+      },
+      onDebug(snapshot) {
+        if (!isCurrent() || !snapshot) return;
+        telemetry.setVision({ debug: {
+          face: snapshot.face, quality: snapshot.quality, brightness: snapshot.brightness,
+          faceRatio: snapshot.faceRatio, yaw: snapshot.yaw, mouthActive: snapshot.mouthActive,
+        } });
+      },
+      onEmotion(state) {
+        if (!isCurrent()) return;
+        reportState(state);
+        telemetry.setVision({ state: state ? {
+          t_ms: state.t_ms, event: state.event, quality: state.quality,
+          confidence: state.confidence, affect: state.affect || null,
+          labels: Array.isArray(state.labels) ? state.labels.slice(0, 3) : undefined,
+          model_version: state.model_version,
+        } : null });
+      },
+      onCalibration(result) {
+        if (!isCurrent()) return;
+        telemetry.setVision({ calibrated: true, calibrationIssues: result?.issues || [] });
+        telemetry.log('vision', 'calibrated', { issues: result?.issues || [] });
+      },
+      onStats(stats) {
+        if (!isCurrent() || !stats) return;
+        telemetry.setVision({ fps: stats.fps, processed: stats.processed, delegate: stats.delegate,
+          useWorker: stats.useWorker, errors: stats.errors, level: stats.level });
+      },
+      onNotice(message) {
+        if (!isCurrent() || !message) return;
+        telemetry.log('vision', 'notice', { message });
+        toast('视觉模块', message);
+      },
+      onClassifierError(message) {
+        if (!isCurrent() || !message) return;
+        telemetry.log('vision', 'classifier_error', { message });
+        toast('视觉分类器', message);
+      },
+    };
+    const models = '/vision/runtime/models';
+    const moduleUrl = models + '/vendor/vision_bundle.mjs';
+    const local = await fetch(moduleUrl, { method: 'HEAD' }).then((r) => r.ok, () => false);
+    if (local) {
+      try {
+        return await runtime.startVision(video, observe, {
+          ...settings,
+          moduleUrl,
+          umdUrlLocal: models + '/vendor/vision_bundle.js',
+          wasmRoot: models + '/wasm',
+          modelUrl: models + '/face_landmarker.task',
+        });
+      } catch (error) { if (!isCurrent()) throw error; }
+    }
+    return runtime.startVision(video, observe, settings);
+  };
   connection = createConnection({
     catalog,
     mount(data, send) {
+      // session.ready(new bootstrap) after SESSION_EXPIRED re-mounts here:
+      // release the old devices/session and start a clean history for the new session.
+      if (devices) { try { devices.dispose(); } catch (e) {} devices = null; }
+      if (session) { try { session.dispose(); } catch (e) {} session = null; }
+      conversation.length = 0; seenInputs.clear(); shownLines.clear(); loggedTurns.clear();
+      pendingSubmitAt = null; lastPlaybackKey = null; lastNotice = ''; appliedCameraSetting = null;
+      telemetry.clear();
       bootstrap = data;
       onBootstrap(data);
       session = mountSession(data, send, {
         startCapture,
         streaming: true,
-        sceneContext: () => ({
-          scene_id: window.__psyche && window.__psyche.scene ? window.__psyche.scene() : undefined,
-          discovered: window.__psyche && window.__psyche.discovered ? window.__psyche.discovered() : [],
-        }),
+        onTiming(mark) { telemetry.log('playback', (mark && mark.kind) || 'timing', mark || {}); },
+        sceneContext: () => sceneContextNow(),
         onView(next) { onView(next); },
         onEvent(event, result) { onEvent(event, result); },
       });
@@ -534,12 +851,42 @@ function startLive() {
         }).catch(() => {});
       }
       devices = bindDevices(data, session, {
-        startCapture, nowMs: () => performance.now(), onCameraState() { updateDock(); }, onVisionObservation() {},
+        startCapture, startVision, nowMs: () => clockNow(),
+        onCameraState(state, message) {
+          cameraState = state || 'off';
+          cameraMessage = message || '';
+          const active = cameraState === 'starting' || cameraState === 'on';
+          appliedCameraSetting = active;
+          try { window.__psycheSetCameraState?.(active); } catch (e) {}
+          telemetry.setVision({ cameraState, cameraMessage });
+          telemetry.log('vision', 'camera', { state: cameraState, message: cameraMessage });
+          if (state === 'error' && cameraMessage) toast('摄像头未能打开', cameraMessage);
+          else if (state === 'off' && cameraMessage) toast('摄像头', cameraMessage);
+          updateDock();
+        },
+        onVisionObservation(observation) {
+          avatarCtl?.observeVision?.(observation);
+          if (!observation) return;
+          telemetry.setVision({ lastObservation: {
+            event: observation.event, quality: observation.quality,
+            confidence: observation.confidence, t_ms: observation.t_ms,
+          } });
+          if (observation.event !== lastVisionEvent || observation.quality !== lastVisionQuality) {
+            lastVisionEvent = observation.event || '';
+            lastVisionQuality = observation.quality || '';
+            telemetry.log('vision', 'observation', {
+              event: lastVisionEvent, quality: lastVisionQuality,
+              confidence: observation.confidence, tMs: observation.t_ms,
+            });
+          }
+        },
         shouldSuppressAudio: () => autoListen && !!halfState && halfState.suppressAudio,
         onMicrophoneState(ok, error) {
           if (ok) { micPermission = 'granted'; micManualOff = false; }
-          else if (error) { micPermission = 'denied'; }
+          else if (error) { micPermission = 'denied'; toast('麦克风未能打开', '请检查浏览器麦克风权限或设备占用，仍可继续键盘输入。'); }
           else { micManualOff = true; }
+          telemetry.log('device', 'microphone', { ok: !!ok, error: error ? (error.name || 'error') : null });
+          syncAudioTelemetry();
           updateDock();
         },
       });

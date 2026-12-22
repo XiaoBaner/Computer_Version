@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  AVATAR_VERSION, buildAvatarContract, validateAvatarContract, qualityFromFace, qualitySummary,
+  AVATAR_VERSION, QUALITY_KEYS, EYELID_STATES, MOUTH_SHAPES,
+  buildAvatarContract, buildRigManifest, validateAvatarContract, validateRigManifest,
+  qualityFromFace, qualitySummary,
 } from "../../web/avatar-preview/v4/avatar-contract.mjs";
 import {
   stripTone, visemeForSyllable, mouthForViseme, buildVisemeTimeline, visemeAt,
@@ -25,7 +27,7 @@ function facePoints({ width = 1086, height = 1448, shift = 0, closeEyes = false,
 test("avatar contract requires versioned fields and clamps quality", () => {
   const record = buildAvatarContract({
     avatarId: "local-photo-1", source: "photo", sourceImage: "data:a", previewImage: "data:b",
-    transparentAsset: "data:c", landmarks: { points: [] }, rigManifest: { type: "webgl2" },
+    transparentAsset: "data:c", landmarks: { points: [] }, rigManifest: buildRigManifest({ source: "photo", rig: { type: "pr65-webgl2" } }),
     quality: { faceConfidence: 1.2, poseScore: 0.8, occlusionScore: -0.1, resolutionScore: 0.6 },
   });
   assert.equal(record.version, AVATAR_VERSION);
@@ -37,6 +39,9 @@ test("avatar contract requires versioned fields and clamps quality", () => {
   assert.equal(validateAvatarContract({ ...record, quality: { ...record.quality, poseScore: 2 } }).ok, false);
   assert.throws(() => buildAvatarContract({ avatarId: "x", source: "nope" }));
   assert.match(qualitySummary(record.quality), /人脸 100%/);
+  for (const key of QUALITY_KEYS) assert.equal(typeof record.quality[key], "number", key);
+  assert.equal(validateRigManifest(record.rigManifest).ok, true);
+  assert.equal(validateAvatarContract({ ...record, rigManifest: { ...record.rigManifest, version: 2, eyelids: ["open"], mouths: ["closed"] } }).ok, false);
 });
 
 test("quality gates flag multi-face, small faces, tilt, closed eyes and open mouth", () => {
@@ -46,6 +51,9 @@ test("quality gates flag multi-face, small faces, tilt, closed eyes and open mou
   assert.ok(good.quality.poseScore > 0.9);
   assert.ok(good.quality.occlusionScore > 0.9);
   assert.ok(good.quality.resolutionScore >= 1);
+  assert.ok(good.quality.eyesScore > 0.9);
+  assert.ok(good.quality.mouthScore > 0.9);
+  assert.ok("matteScore" in good.quality);
   const multi = qualityFromFace({ ...facePoints(), faceCount: 2 });
   assert.equal(multi.quality.faceConfidence, 0);
   assert.ok(multi.issues.some((x) => x.includes("多张人脸")));
@@ -74,8 +82,34 @@ test("quality gates flag multi-face, small faces, tilt, closed eyes and open mou
 
 test("invalid point input returns zero quality with an explicit issue", () => {
   const bad = qualityFromFace({ points: [], width: 0, height: 0 });
-  assert.deepEqual(bad.quality, { faceConfidence: 0, poseScore: 0, occlusionScore: 0, resolutionScore: 0 });
+  assert.deepEqual(bad.quality, {
+    faceConfidence: 0, eyesScore: 0, mouthScore: 0, matteScore: 0,
+    poseScore: 0, occlusionScore: 0, resolutionScore: 0,
+  });
   assert.ok(bad.issues.length > 0);
+});
+
+test("RigManifest is auto-built for all sources with 3 eyelids and 5 mouth shapes", () => {
+  assert.deepEqual([...EYELID_STATES], ["open", "half", "closed"]);
+  assert.deepEqual([...MOUTH_SHAPES], ["closed", "slightly_open", "wide", "round", "pressed"]);
+  for (const source of ["photo", "sculpt", "preset"]) {
+    const manifest = buildRigManifest({
+      source,
+      canvas: { width: 1086, height: 1448 },
+      anchors: { leftEye: { x: 1, y: 2 }, rightEye: { x: 3, y: 2 }, mouth: { x: 2, y: 4 }, chin: { x: 2, y: 6 } },
+      landmarks: { points: facePoints().points, width: 1086, height: 1448 },
+      rig: { type: source === "photo" ? "manual-4pt" : source === "sculpt" ? "humanforge" : "canvas-preset" },
+    });
+    assert.equal(manifest.version, 2);
+    assert.equal(manifest.source, source);
+    assert.equal(manifest.landmarks.count, 468);
+    assert.match(manifest.landmarks.digest, /^fnv1a-/);
+    assert.deepEqual([...manifest.eyelids], ["open", "half", "closed"]);
+    assert.deepEqual([...manifest.mouths], ["closed", "slightly_open", "wide", "round", "pressed"]);
+    assert.deepEqual(validateRigManifest(manifest), { ok: true, errors: [] });
+  }
+  const withMatte = qualityFromFace({ ...facePoints(), faceCount: 1, matteScore: 0.82 });
+  assert.equal(withMatte.quality.matteScore, 0.82);
 });
 
 test("syllable to viseme mapping covers main Mandarin finals and tones", () => {

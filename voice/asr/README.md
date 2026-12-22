@@ -9,7 +9,7 @@ stream.close()
 ```
 
 本模块负责服务端这一段：语音分段、语音 `input_id`、临时/最终转写、序号缺口与
-2 秒积压处理、识别失败时的文字兜底。它**不**决定话轮、不生成 `turn_id`，也不直接
+默认 6 秒积压处理（溢出保留最新块）、识别失败时的文字兜底。它**不**决定话轮、不生成 `turn_id`，也不直接
 发 WebSocket 帧；这些由陈尧武的 `app/` 把回调结果转成 `transcript` /
 `session.error` 事件。
 
@@ -80,8 +80,8 @@ stream.close()
 - `on_speech` 来自 120 ms 能量 VAD，比 FunASR 的 600 ms 首个临时结果快，适合先做
   “用户开口”候选；是否停声仍由前端播放状态和集成层决定。
 - 迟到/重复/回退的 `seq` 被忽略；跳号会重置该段并回调 `AUDIO_GAP`，集成层发
-  `session.error` 并让用户重说。积压超过 2 秒时丢弃未完成旧段，同样报
-  `AUDIO_GAP`。
+  `session.error` 并让用户重说。积压超过默认 6 秒时丢弃最旧的排队块、保留最新音频，
+  同样报 `AUDIO_GAP`（`VOICE_ASR_MAX_BACKLOG_MS` 可调）。
 - 识别不可用时只回调一次 `ASR_UNAVAILABLE`，用户继续用 `input.text`；致命失败后
   `stream.available` 为 `False`，后续音频不再产生转写。
 
@@ -95,7 +95,7 @@ stream.close()
 | `pre_roll_ms` | `150` | 开段时补送的前置音频，避免吞掉第一个字 |
 | `end_silence_ms` | `700` | 尾静音达到该值才给最终转写；句中的短停顿仍属同一段 |
 | `max_segment_ms` | fixture `2000` / 真实 `20000` | 超长连续说话强制切段，防缓存无限增长 |
-| `max_backlog_ms` | `2000` | 上行音频积压上限，与网络接口一致 |
+| `max_backlog_ms` | `6000`（`VOICE_ASR_MAX_BACKLOG_MS` 可覆盖） | 上行音频积压上限；溢出时保留最新块并重置该段，6 s 余量避免 CPU 版 FunASR 短暂落后时误丢正常短句 |
 | `partial_every_blocks` | `10` | 仅 fixture：每 10 块输出一次临时转写 |
 
 这些是首轮工程值。周日按演示电脑实测调整，并把改动和样本数写进联调记录。能量 VAD
@@ -128,7 +128,7 @@ torchaudio 降级 torch。首次运行若提示缺少 fbank 后端，先装
 默认仍是 CPU，MPS 的收益和风险见下面的实测。
 
 启动时预热，避免第一句话等模型下载/加载，并跑一段静音让惰性 kernel / 显存分配先
-完成（MPS 首次推理可达数秒，不预热会触发下面的 2 秒积压保护）；失败时让 bootstrap
+完成（MPS 首次推理可达数秒，不预热会触发积压保护）；失败时让 bootstrap
 把 `features.asr` 置为 `false`，文字入口仍可用：
 
 ```python
@@ -180,7 +180,7 @@ sha256 4fdfb48ed4471777c9a511e96a2acae17f77cac9d709cc756634622769192a64
   转写；周日要按真实麦克风和说话习惯决定是否缩短 `end_silence_ms`、调低
   `max_segment_ms`，或在前端提示用户一句一句说。
 - CPU 单独运行 RTF 0.65，余量不大；同时跑 Qwen3-4B、TTS、Chrome/MediaPipe 时若
-  RTF 超过 1，连续说话会让积压增长并在 2 s 处丢段。周日必须在演示电脑上按真实
+  RTF 超过 1，连续说话会让积压增长并在积压上限处丢段（默认 6 s）。周日必须在演示电脑上按真实
   负载复测 CPU/MPS 和失败情况，不能把这张表的数字当成演示机保证。
 - `say` 合成音没有环境噪声、回声和远场，VAD 阈值 0.01 与真实房间底噪仍需实测。
 - 两条带 BGM 的中文短视频台词（6.5 s / 7.5 s，文件名即台词）实测：把各段最终
@@ -202,7 +202,7 @@ sha256 4fdfb48ed4471777c9a511e96a2acae17f77cac9d709cc756634622769192a64
 - 同一段两次临时转写 + 一次最终转写，ID 一致，帧通过 `contracts/events.v1.json` 校验；
 - 能量 VAD 在句末切段，新段分配新 ID；
 - `seq` 跳号重置并报 `AUDIO_GAP`，重复/回退序号忽略；
-- 超过 2 秒积压时 `feed()` 不阻塞，丢旧段并报 `AUDIO_GAP`；
+- 超过积压上限（默认 6 秒）时 `feed()` 不阻塞，丢最旧块、保留最新音频并报 `AUDIO_GAP`；
 - 致命后端失败只报一次 `ASR_UNAVAILABLE` 并禁用；可重试失败在下一段恢复；
 - `on_speech` 的开口/收段顺序与电平范围；
 - 非法 PCM/序号/采样率、重复 `close()` 与关闭后 `feed()` 的行为；

@@ -24,7 +24,7 @@ def _chunks(*pieces):
 
 
 def test_streamed_sentences_release_incrementally_after_review():
-    deltas, sentences, reviews = [], [], []
+    deltas, sentences, reviews, model_deltas = [], [], [], []
 
     def stream(_context):
         yield from _chunks("你好", "。今天", "怎么样", "？")
@@ -37,11 +37,14 @@ def test_streamed_sentences_release_incrementally_after_review():
                       stream_generator=stream)
     c = ctx()
     c["_stream_hooks"] = {
+        "model_delta": model_deltas.append,
         "delta": deltas.append,
         "sentence": lambda text, style: sentences.append((text, style)),
     }
     reply = service.respond(c, "我想聊聊今天的事情。", lambda: False)
-    assert deltas == ["你好", "。今天", "怎么样", "？"]
+    assert model_deltas == ["你好", "。今天", "怎么样", "？"]
+    # P0-03: only reviewed/approved sentence snapshots are exposed as deltas.
+    assert deltas == ["你好。", "今天怎么样？"]
     assert [text for text, _ in sentences] == ["你好。", "今天怎么样？"]
     assert reply["sentences"] == ["你好。", "今天怎么样？"]
     assert reply["memory_draft"] is None

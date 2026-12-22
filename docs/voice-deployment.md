@@ -7,14 +7,19 @@
 
 ## 1. 当前分支的真实状态
 
-- 本分支 `voice/lab.py` 的 `VOICES = {"B": "小红", "01": "小卡", "13": "小优"}`；
-  `voice/tts.py` 的 `VOICES` 同样只有这三个云端复刻音色。
-- **小奥（`ao`）/ 小林（`lin`）不包含在本分支**。它们在另一检出中属于未合并的
-  实验室六音色 LoRA 工作，需要服务端先具备对应 voice id、参考音/LoRA 权重与
-  `/health` 清单，前端才会把它们列为可用。不要只改前端或只改本机映射。
+- `voice/lab.py` 的 `VOICES = {"B": "小红", "01": "小卡", "13": "小优", "ao": "小奥", "lin": "小林"}`：
+  前三个女声音色走实验室 IndexTTS-2.5（B/13 零样本，01 LoRA），`ao`/`lin` 为男声零样本，
+  由实验室 relay 服务端按 voice id 切换。`voice/tts.py` 的云端 `VOICES` 仍只登记
+  B/01/13 三个已复刻音色；需要云端男声时在 `voices.json` 与 `VOICES` 同时补齐。
+- 2026-12-21 在本机 8422 实测 `POST /api/voices/<id>/preview`：B、01、13、ao、lin
+  五个音色全部返回 `200 audio/wav`（单次 4.0–6.4 s，含完整短句合成；原始记录见
+  `docs/evidence/tts-preview-voices-20261221.json`）。这验证的是试听接口与对应音色
+  服务端可用，不代表 30 分钟稳定性或听感验收。
 - 可用性自检（不打印任何密钥）：
   `python -X utf8 -c "from app.media import Media; import logging; print(Media.from_environment(logging.getLogger()).voices)"`
   或启动 Flask 后查看 `GET /api/session/bootstrap` 的 `voices` 字段。
+  若更换到不包含 `ao`/`lin` 的实验室服务端，必须同步从 `voice/lab.py:VOICES` 移除，
+  避免 bootstrap 声明超出服务端真实能力的音色。
 
 ## 2. 选项 A：云端 CosyVoice（DashScope）
 
@@ -46,10 +51,10 @@
    - `PSYCHE_TTS_BACKEND=lab`
    - `PSYCHE_TTS_URL=http://127.0.0.1:8430`（默认值）
    - 服务端设置了令牌时再配 `PSYCHE_TTS_TOKEN`
-4. 本分支 `voice/lab.py` 只登记了 `B`/`01`/`13`；在服务端未实际提供 `ao`/`lin`
-   前，客户端不得提前把它们加入 `VOICES` 或伪造可用状态。服务端就绪后，在
-   `voice/lab.py:VOICES` 登记 `"ao": "小奥", "lin": "小林"` 并复测 `/health`、
-   `/api/session/bootstrap` 与试听接口。
+4. 本分支 `voice/lab.py:VOICES` 已登记 `B`/`01`/`13`/`ao`/`lin`；部署到新环境前
+   先确认服务端 `/health` 与试听接口确实支持 `ao`/`lin`，并复测
+   `/api/session/bootstrap` 与 `POST /api/voices/<id>/preview`。服务端未提供某音色时，
+   应从 `VOICES` 移除并重启 Flask，不得让界面显示实际不可用的音色。
 
 ## 4. 试听接口
 

@@ -32,7 +32,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 打开麦克风并持续产出 input.audio 帧。
  *
  * @param {object}   opts
- * @param {Function} opts.onAudio       每 20 ms 调一次，参数是 {seq,t_ms,sample_rate,codec,data}
+ * @param {Function} opts.onAudio       每 20 ms 调一次，参数是 {t_ms,sample_rate,codec,data}；
+ *                                     传输层负责给真正发出的帧分配 seq/epoch
  * @param {Function} opts.onInterrupt   确认插话时调一次，参数是 turnId
  * @param {Function} opts.getActiveTurn 返回当前准备/播报的 turnId，没有则 null
  * @param {object}   [opts.vad]         {threshold, holdMs, cooldownMs}
@@ -59,17 +60,15 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
   });
 
   const Ctx = window.AudioContext || window.webkitAudioContext;
-  const ctx = new Ctx();
-  if (ctx.state === "suspended") await ctx.resume();
-
-  const source = ctx.createMediaStreamSource(stream);
-  const resampler = new Resampler(ctx.sampleRate, SAMPLE_RATE_IN);
-  const framer = new Framer();
-
-  let seq = 0;
+  let ctx = null;
+  let source = null;
+  let node = null;
+  let silent = null;
   let closed = false;
   let loudMs = 0;
   let lastInterruptAt = -Infinity;
+  let resampler;
+  let framer;
 
   function handleBlock(block) {
     if (closed) return;
@@ -93,7 +92,6 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
       if (typeof onAudio === "function") {
         const i16 = float32ToInt16(frame);
         onAudio({
-          seq: seq++,
           t_ms: nowMs(),
           sample_rate: SAMPLE_RATE_IN,
           codec: "pcm_s16le",
@@ -103,29 +101,49 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
     }
   }
 
-  let node;
-  let silent;
-  if (ctx.audioWorklet) {
-    await ctx.audioWorklet.addModule(new URL("./capture-worklet.js", import.meta.url));
-    node = new AudioWorkletNode(ctx, "capture-forwarder", {
-      numberOfInputs: 1,
-      numberOfOutputs: 0,
-    });
-    node.port.onmessage = (e) => handleBlock(e.data);
-  } else {
-    // 老浏览器兜底。ScriptProcessor 只有接到 destination 才会被驱动，
-    // 所以串一个静音增益节点出去。
-    node = ctx.createScriptProcessor(1024, 1, 1);
-    node.onaudioprocess = (e) => {
-      const ch = e.inputBuffer.getChannelData(0);
-      handleBlock(new Float32Array(ch));
-    };
-    silent = ctx.createGain();
-    silent.gain.value = 0;
-    node.connect(silent);
-    silent.connect(ctx.destination);
+  // P0-07: every failure after getUserMedia resolves must release the tracks,
+  // nodes and AudioContext. Ownership stays here until stopCapture is returned.
+  try {
+    ctx = new Ctx();
+    if (ctx.state === "suspended") await ctx.resume();
+    source = ctx.createMediaStreamSource(stream);
+    resampler = new Resampler(ctx.sampleRate, SAMPLE_RATE_IN);
+    framer = new Framer();
+    if (ctx.audioWorklet) {
+      await ctx.audioWorklet.addModule(new URL("./capture-worklet.js", import.meta.url));
+      node = new AudioWorkletNode(ctx, "capture-forwarder", {
+        numberOfInputs: 1,
+        numberOfOutputs: 0,
+      });
+      node.port.onmessage = (e) => handleBlock(e.data);
+    } else {
+      // 老浏览器兜底。ScriptProcessor 只有接到 destination 才会被驱动，
+      // 所以串一个静音增益节点出去。
+      node = ctx.createScriptProcessor(1024, 1, 1);
+      node.onaudioprocess = (e) => {
+        const ch = e.inputBuffer.getChannelData(0);
+        handleBlock(new Float32Array(ch));
+      };
+      silent = ctx.createGain();
+      silent.gain.value = 0;
+      node.connect(silent);
+      silent.connect(ctx.destination);
+    }
+    source.connect(node);
+  } catch (error) {
+    closed = true;
+    try { source?.disconnect(); } catch {}
+    try {
+      node?.disconnect();
+      if (node?.port) node.port.onmessage = null;
+    } catch {}
+    try { silent?.disconnect(); } catch {}
+    for (const track of stream.getTracks()) {
+      try { track.stop(); } catch {}
+    }
+    try { await ctx?.close?.(); } catch {}
+    throw error;
   }
-  source.connect(node);
 
   let stopped = false;
   async function stopCapture() {
@@ -151,7 +169,6 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
     if (tail && typeof onAudio === "function") {
       const i16 = float32ToInt16(tail);
       onAudio({
-        seq: seq++,
         t_ms: nowMs(),
         sample_rate: SAMPLE_RATE_IN,
         codec: "pcm_s16le",

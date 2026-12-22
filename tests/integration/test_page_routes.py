@@ -46,7 +46,7 @@ def test_home_uses_the_user_mode_when_avatar_is_available(app, avatar_assets):
 
 @pytest.mark.parametrize(("path", "destination"), [
     ("/user", "/web/avatar-preview/v4/index.html?live=1&ui=user"),
-    ("/demo", "/web/avatar-preview/v4/index.html?live=1"),
+    ("/demo", "/web/avatar-preview/v4/index.html?live=1&ui=defense"),
 ])
 def test_each_entry_point_selects_its_mode_and_initializes_session(
     app, avatar_assets, path, destination,

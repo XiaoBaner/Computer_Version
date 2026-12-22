@@ -36,13 +36,41 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
   let retryCount = 0;
   let request;
   let disposed = false;
+  // P0-01: the WebSocket transport is the single owner of input.audio seq/epoch.
+  // A frame dropped under backpressure never consumes a seq, so the server sees
+  // a contiguous sequence and does not turn ordinary backpressure into AUDIO_GAP.
+  let audioSeq = 0;
+  let audioEpoch = 0;
+  let audioDropped = 0;
+  let audioSent = 0;
+
+  function beginAudioEpoch() {
+    audioEpoch += 1;
+    audioSeq = 0;
+  }
 
   function send(event) {
     if (socket?.readyState !== WebSocket.OPEN) return false;
-    if ((event.type === "input.audio" || event.event === "affect_state")
-        && socket.bufferedAmount > 90_000) return false;
+    if (event.type === "input.audio") {
+      if (socket.bufferedAmount > 90_000) {
+        audioDropped += 1;
+        return false;
+      }
+      event.seq = audioSeq;
+      event.epoch = audioEpoch;
+      try {
+        socket.send(JSON.stringify(event));
+      } catch {
+        return false;
+      }
+      audioSeq += 1;
+      audioSent += 1;
+      onSend?.(event);
+      return true;
+    }
+    if (event.event === "affect_state" && socket.bufferedAmount > 90_000) return false;
     socket.send(JSON.stringify(event));
-    onSend(event);
+    onSend?.(event);
     return true;
   }
 
@@ -69,7 +97,11 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
         session = mount(data, send);
         bootstrap = data;
       } catch {
-        if (!disposed) onStatus("offline", "会话初始化失败，可重试。");
+        if (!disposed) {
+          onStatus("offline", "会话初始化失败，正在自动重试。");
+          const delay = Math.min(5000, 350 * 2 ** retryCount++);
+          retryTimer = setTimeout(open, delay);
+        }
         return;
       } finally {
         request = undefined;
@@ -82,6 +114,7 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
     connection.addEventListener("open", () => {
       if (disposed || socket !== connection) return;
       retryCount = 0;
+      beginAudioEpoch();
       session.ready();
       onStatus("online");
       for (const [input_id, entry] of pending) session.emit("input.text", { input_id, text: entry.text, ...entry.context });
@@ -130,9 +163,21 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
           .filter((item) => typeof item === "string" && item.length > 0 && item.length <= 80)
           .slice(0, 64);
       }
+      if (typeof meta.object_id === "string" && meta.object_id && meta.object_id.length <= 80) {
+        context.object_id = meta.object_id;
+      }
+      if (typeof meta.environment === "string" && meta.environment && meta.environment.length <= 240) {
+        context.environment = meta.environment;
+      }
       pending.set(input_id, { text, context });
       session.emit("input.text", { input_id, text, ...context });
       return true;
+    },
+    resetAudioEpoch() {
+      beginAudioEpoch();
+    },
+    audioStats() {
+      return { epoch: audioEpoch, lastSeq: audioSeq - 1, sentAudioFrames: audioSent, droppedAudioFrames: audioDropped };
     },
     dispose() {
       disposed = true;

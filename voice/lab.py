@@ -18,7 +18,8 @@
     给对白套 sad/angry/afraid 等重情绪，8 维其余情感只通过 ``emotion=``
     显式调用；
   * 小红 B、小优 13 用零样本，小卡 01 用 LoRA 合并模型（服务端按音色切换，
-    并给小卡固定 ×1.2 的时长补偿），本模块只传 voice id；
+    并给小卡固定 ×1.2 的时长补偿）；小奥 ao、小林 lin 是男声零样本，
+    服务端需同时支持这两个音色，本模块只传 voice id；
   * 强度沿用试听选中的 calm 0.24（alpha 0.4 × 服务端 0.6 权重），不同语调
     略有差异；neutral/steady 也给一点 calm，避免“干声”回到试听前的状态。
 
@@ -38,9 +39,12 @@ import queue
 import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from time import monotonic
 from typing import Callable, Iterator
+
+from .catalog import VOICE_ROLE_GROUP
 
 SAMPLE_RATE = 22050
 
@@ -56,8 +60,9 @@ BASE_SPEECH_RATE = 1.05
 # 只作用于 01，小红和小优 的语速语义不变。
 VOICE_DURATION_SCALE = {"01": 1.1375}
 
-# 三个音色与人设一一对应，和云端版本同名，页面换音色时只传 id。
-VOICES = {"B": "小红", "01": "小卡", "13": "小优"}
+# 五个音色与人设一一对应，和云端版本同名，页面换音色时只传 id。
+# 前三个是女声；ao/lin 是男角色专用的男声（前端按角色限定可选范围）。
+VOICES = {"B": "小红", "01": "小卡", "13": "小优", "ao": "小奥", "lin": "小林"}
 
 # 语调 → (情绪名, alpha)。alpha 再乘服务端向量里的 0.6 权重，得到最终强度。
 # 每个语调都带向量（用户 2026-12-02 定稿）；neutral/steady/soft 用轻 calm，
@@ -297,23 +302,97 @@ def line_emotion(text: str, voice_style: str) -> tuple[str, float]:
 DEFAULT_URL = "http://127.0.0.1:8430"
 # 服务端返回的 X-Task-ID 是 uuid4().hex；只接受十六进制，防止拼进 URL 时注入。
 _TASK_ID = re.compile(r"^[0-9a-f]{16,64}$")
-FIRST_PACKET_TIMEOUT_S = 8.0
+# 实验室长句/男声首包实测接近 7–8 s，8 s 会误杀正常请求；
+# 15 s 只是卡死兜底，外层 AUDIO_DEADLINE_SECONDS 再留 2 s 余量。
+FIRST_PACKET_TIMEOUT_S = 15.0
 # 单句上限：整段合成实测 RTF≈0.7–1.5，30 s 足够覆盖合同层最长一句。
 CHUNK_TIMEOUT_S = 30.0
 
 
+def _token() -> str:
+    return os.environ.get("PSYCHE_TTS_TOKEN", "").strip()
+
+
 def url() -> str:
-    return os.environ.get("PSYCHE_TTS_URL", DEFAULT_URL).rstrip("/")
+    value = os.environ.get("PSYCHE_TTS_URL", DEFAULT_URL).rstrip("/")
+    token = _token()
+    parsed = urllib.parse.urlsplit(value)
+    host = (parsed.hostname or "").lower()
+    loopback = host in {"127.0.0.1", "localhost", "::1"}
+    if token and parsed.scheme != "https" and not loopback:
+        raise ValueError("PSYCHE_TTS_TOKEN 不允许发往非回环明文 HTTP；请改用 HTTPS 隧道")
+    return value
 
 
 def voices() -> tuple[dict[str, str], ...]:
-    """与 tts.voices() 同形：[{"id", "name", "voice"}]。"""
-    return tuple({"id": k, "name": v, "voice": k} for k, v in VOICES.items())
+    """与 tts.voices() 同形，只返回服务端真实健康且已部署的音色。
+
+    目录以服务端 /health 为唯一事实源；未知音色（例如服务端只注册了
+    B/01/13 时的 ao/lin）绝不在这里假装可用。
+    """
+    catalog, _ = voice_catalog(timeout_s=2.0)
+    return tuple({"id": e["id"], "name": e["name"], "voice": e["voice"]}
+                 for e in catalog if e["available"])
 
 
 def health(timeout_s: float = 2.0) -> dict:
     with urllib.request.urlopen(url() + "/health", timeout=timeout_s) as r:
         return json.loads(r.read())
+
+
+def voice_catalog(info: dict | None = None, timeout_s: float = 2.0):
+    """返回 (catalog, health_info)。
+
+    每条包含 id/name/voice/model/backend/ref/deployed/available/role_group/
+    health/reason。可用必须是服务端 /health 明确 ok=true、loaded=true、
+    worker 存活且该音色出现在 voices 清单里；拒绝把 HTTP 200 当作可用。
+    """
+    if info is None:
+        try:
+            info = health(timeout_s=timeout_s)
+        except Exception as exc:
+            info = {"ok": False, "loaded": False, "error": type(exc).__name__}
+    if not isinstance(info, dict):
+        info = {"ok": False, "loaded": False, "error": "invalid_health"}
+    loaded_ok = info.get("ok") is True and info.get("loaded") is True
+    queue = info.get("queue")
+    worker_alive = queue.get("worker_alive") if isinstance(queue, dict) else None
+    worker_ok = worker_alive is True
+    ok = loaded_ok and worker_ok
+    advertised = info.get("voices") if isinstance(info.get("voices"), dict) else {}
+    models = info.get("models") if isinstance(info.get("models"), list) else None
+    entries = []
+    for vid, display in VOICES.items():
+        meta = advertised.get(vid) if isinstance(advertised.get(vid), dict) else None
+        deployed = meta is not None
+        if deployed and models is not None:
+            backend = meta.get("backend")
+            deployed = not backend or backend in models
+        available = bool(ok and deployed)
+        if available:
+            reason = None
+        elif loaded_ok and not worker_ok:
+            reason = "worker_not_alive"
+        elif not ok:
+            reason = "server_unhealthy"
+        elif not deployed:
+            reason = "not_deployed"
+        else:
+            reason = "unavailable"
+        entries.append({
+            "id": vid,
+            "name": (meta or {}).get("name") or display,
+            "voice": vid,
+            "model": (meta or {}).get("backend") or None,
+            "backend": (meta or {}).get("backend") or None,
+            "ref": (meta or {}).get("ref") or None,
+            "deployed": bool(deployed),
+            "available": available,
+            "role_group": VOICE_ROLE_GROUP.get(vid, "all"),
+            "health": "ready" if available else ("degraded" if ok else "unavailable"),
+            "reason": reason,
+        })
+    return entries, info
 
 
 def _request(text: str, voice_style: str, voice: str | None,

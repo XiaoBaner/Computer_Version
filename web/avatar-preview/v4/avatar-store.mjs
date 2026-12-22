@@ -39,18 +39,28 @@ function writeLocalIndex(index) {
 
 export async function saveAvatar(record) {
   if (!record || !record.avatarId) throw new Error('invalid avatar record');
+  const existing = await getAvatar(record.avatarId).catch(() => null);
+  const now = Date.now();
+  const stamped = {
+    ...record,
+    baseId: record.baseId || record.source || 'avatar',
+    version: Number.isFinite(record.version) ? record.version : (existing?.version || 1),
+    label: record.label || existing?.label || (record.source === 'photo' ? '照片动态形象' : record.source === 'sculpt' ? '3D 角色' : '内置形象'),
+    createdAt: record.createdAt || existing?.createdAt || now,
+    updatedAt: now,
+  };
   const db = await openDb();
   if (db) {
     try {
       const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(record);
+      tx.objectStore(STORE).put(stamped);
       await new Promise((resolve, reject) => {
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error);
       });
       db.close();
-      return record;
+      return stamped;
     } catch (error) {
       try { db.close(); } catch (e) {}
     }
@@ -59,11 +69,11 @@ export async function saveAvatar(record) {
   // gracefully (the in-page avatar keeps working).
   const index = readLocalIndex();
   try {
-    localStorage.setItem(META_KEY, JSON.stringify({ ...index, [record.avatarId]: record }));
+    localStorage.setItem(META_KEY, JSON.stringify({ ...index, [stamped.avatarId]: stamped }));
   } catch (error) {
     throw error;
   }
-  return record;
+  return stamped;
 }
 
 export async function listAvatars() {
@@ -73,12 +83,46 @@ export async function listAvatars() {
       const tx = db.transaction(STORE, 'readonly');
       const rows = await requestResult(tx.objectStore(STORE).getAll());
       db.close();
-      return Array.isArray(rows) ? rows : [];
+      return sortNewest(Array.isArray(rows) ? rows : []);
     } catch (error) {
       try { db.close(); } catch (e) {}
     }
   }
-  return Object.values(readLocalIndex());
+  return sortNewest(Object.values(readLocalIndex()));
+}
+
+function sortNewest(rows) {
+  return rows.slice().sort((a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0));
+}
+
+export async function listVersions(baseId) {
+  const rows = await listAvatars();
+  return rows.filter((row) => (row.baseId || row.source) === baseId)
+    .sort((a, b) => (b.version || 1) - (a.version || 1));
+}
+
+export async function saveAvatarVersion(record, { label } = {}) {
+  if (!record || !record.avatarId) throw new Error('invalid avatar record');
+  const baseId = record.baseId || record.source || record.avatarId;
+  const versions = await listVersions(baseId);
+  const version = Math.max(0, ...versions.map((row) => Number(row.version) || 0)) + 1;
+  const avatarId = version === 1 ? record.avatarId : baseId + '-v' + version;
+  return saveAvatar({
+    ...record, avatarId, baseId, version,
+    label: label || record.label,
+    parentId: versions[0]?.avatarId || record.parentId || null,
+  });
+}
+
+export async function restoreVersion(avatarId) {
+  const record = await getAvatar(avatarId);
+  if (!record) return null;
+  setCurrentAvatarId(avatarId);
+  return record;
+}
+
+export async function deleteVersion(avatarId) {
+  return deleteAvatar(avatarId);
 }
 
 export async function getAvatar(avatarId) {

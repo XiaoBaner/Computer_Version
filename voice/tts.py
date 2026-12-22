@@ -16,6 +16,7 @@ reply.audio.data 要的就是这个，由陈尧武适配 base64 与分片编号�
 
 from __future__ import annotations
 
+import os
 import queue
 import threading
 from pathlib import Path
@@ -96,6 +97,21 @@ class Delivery(NamedTuple):
     pause_ms: int
 
 
+def delivery_at(index: int, total: int) -> Delivery:
+    """整轮第 index/total 句的发音参数；流式与批量共用同一位置规则。"""
+    if total <= 1:
+        extra = ""
+    elif index == 0:
+        # 位置提示也要短：官方 instruction 只有 100 计数字符，
+        # 长句会把整条提示挤掉（_instruction 会退回不带提示的版本）。
+        extra = "开口自然，别起太急"
+    elif index >= total - 1:
+        extra = "收尾稳，不拖长音"
+    else:
+        extra = ""
+    return Delivery(extra, 0 if index == 0 else 120)
+
+
 def delivery_plan(texts: Sequence[str]) -> tuple[Delivery, ...]:
     """按句子位置给出逐句参数。
 
@@ -109,38 +125,21 @@ def delivery_plan(texts: Sequence[str]) -> tuple[Delivery, ...]:
     停顿靠补静音实现，见 app/media.py 的 stream_sentence。
     """
     total = len(texts)
-    plan = []
-    for index in range(total):
-        if total == 1:
-            extra = ""
-        elif index == 0:
-            # 位置提示也要短：官方 instruction 只有 100 计数字符，
-            # 长句会把整条提示挤掉（_instruction 会退回不带提示的版本）。
-            extra = "开口自然，别起太急"
-        elif index == total - 1:
-            extra = "收尾稳，不拖长音"
-        else:
-            extra = ""
-        plan.append(Delivery(extra, 0 if index == 0 else 120))
-    return tuple(plan)
+    return tuple(delivery_at(index, total) for index in range(total))
 
 
 def load_creds(csv_path: str | Path | None = None) -> tuple[str, str]:
     """返回 (api_key, api_host)。不打印、不落盘。"""
     import os
+    from .config import read_credential_fields
 
     if csv_path:
-        fields = {}
-        # utf-8-sig 兼容 Excel 另存为 CSV 时写在文件头的 BOM；否则首列会变成
-        # "﻿apiKey"，凭据明明存在却被判成“没有凭据”。
-        for line in Path(csv_path).read_text(encoding="utf-8-sig").splitlines():
-            if "," in line:
-                k, v = line.split(",", 1)
-                fields[k.strip().lstrip("﻿")] = v.strip().strip('"')
-        key = fields.get("apiKey", "").strip()
-        host = fields.get("apiHost", "").strip()
-        if key and host:
+        # utf-8-sig 兼容 Excel 另存为 CSV 时写在文件头的 BOM；共享解析器与启动器自检一致。
+        try:
+            key, host = read_credential_fields(csv_path)
             return key, host
+        except ValueError:
+            pass
     key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
     host = os.environ.get("DASHSCOPE_API_HOST", "").strip()
     if key and host:
@@ -148,12 +147,20 @@ def load_creds(csv_path: str | Path | None = None) -> tuple[str, str]:
     raise SystemExit("没有凭据：传 --creds <控制台导出的 csv>，或设置 DASHSCOPE_API_KEY/HOST")
 
 
+def _state_path() -> Path:
+    override = os.environ.get("PSYCHE_TTS_VOICES_STATE", "").strip()
+    return Path(override) if override else STATE
+
+
 def voice_id(key: str = "B") -> str:
     """从 voices.json 取某个人设的复刻音色 id。"""
     import json
 
-    state = json.loads(STATE.read_text())
-    for k in (key, key.lower(), key.upper()):
+    state = json.loads(_state_path().read_text())
+    aliases = [key, key.lower(), key.upper()]
+    if key in VOICES:
+        aliases.append(VOICES[key][1])
+    for k in aliases:
         if k in state:
             return state[k]["voice"]
     raise KeyError(f"voices.json 里没有 {key}；现有 {list(state)}")
@@ -225,7 +232,8 @@ def synthesize(
     scene: str | None = None,
     speech_rate: float = 1.0,
     timeout_s: float = 20.0,
-    first_packet_timeout_s: float = 3.0,
+    # 首包预算按实测留足：3 s 会把正常长句误判成不可用；外层另有交付期限。
+    first_packet_timeout_s: float = 8.0,
 ) -> Iterator[tuple[bytes, int]]:
     """把一句台词流式合成出来。
 
@@ -264,7 +272,9 @@ def synthesize(
 
     kw = dict(format=AudioFormat.PCM_24000HZ_MONO_16BIT, callback=_Cb())
     prompt = _instruction(voice_style, extra, scene)
-    if prompt:
+    # CosyVoice v2 built-in voices reject the `instruction` field (engine 428);
+    # keep the v3.5 prompter behaviour for the repo's cloned voices.
+    if prompt and not model.startswith("cosyvoice-v2"):
         kw["instruction"] = prompt
     effective_rate = _effective_rate(speech_rate)
     if abs(effective_rate - 1.0) > 1e-3:
@@ -285,6 +295,7 @@ def synthesize(
     writer.start()
 
     got_first = False
+    completed = False
     deadline = monotonic() + first_packet_timeout_s
     try:
         while not (cancelled and cancelled()):
@@ -296,6 +307,7 @@ def synthesize(
             except queue.Empty:
                 continue
             if data is None:
+                completed = True
                 return
             if isinstance(data, Exception):
                 raise data
@@ -306,12 +318,17 @@ def synthesize(
             yield data, SAMPLE_RATE
     finally:
         try:
-            if cancelled and cancelled():
+            # P1-03: any non-success exit (first-packet timeout, mid-stream
+            # error, generator close, user interrupt) cancels remote work once.
+            if not completed:
                 synth.streaming_cancel(150)
         except Exception:
             pass
         finally:
-            synth.close()
+            try:
+                synth.close()
+            except Exception:
+                pass
 
 
 def synthesize_text(text: str, voice_style: str = "neutral", **kw) -> bytes:

@@ -237,7 +237,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     settings.open = false;
     settings.querySelector("summary").focus();
   }
-  bindSculpt({
+  const sculpt = bindSculpt({
     apply(human, save) {
       const item = choices.get("custom") || tile("custom", "自定义");
       Object.assign(item, { human, base: "custom", image: human });
@@ -358,5 +358,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
       paintItem(c, item, pose);
     },
     invalidate() { lastPose = undefined; },
+    sculptReset() { sculpt?.reset?.(); lastPose = undefined; },
+    sculptRefresh() { sculpt?.refresh?.(); lastPose = undefined; },
   };
 }

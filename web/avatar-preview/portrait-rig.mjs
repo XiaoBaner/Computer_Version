@@ -18,7 +18,17 @@ export function mouthTargets(pose, amount) {
     return {gap:0, width:1, jaw:0};
   // Convert the default character's pixel-based jaw excursion to mesh units.
   const [gap,width,,,,jaw] = speechPose(amount,pose.mouthTone,pose.jawLevel ?? amount);
-  return {gap:clamp(gap/.79), width, jaw:clamp(jaw/10.6)};
+  const base = {gap:clamp(gap/.79), width, jaw:clamp(jaw/10.6)};
+  // Five mouth groups map to explicit lip/jaw shapes for viseme/pose driven speech:
+  // closed, slightly_open, wide, round, pressed.
+  switch (pose.mouth) {
+    case "pressed": return {gap:0, width:0.82, jaw:0};
+    case "round": return {gap:clamp(base.gap*1.05), width:0.62, jaw:clamp(base.jaw*0.55)};
+    case "wide": return {gap:clamp(base.gap*1.12), width:1.1, jaw:clamp(base.jaw*1.08)};
+    case "slightly_open": return {gap:clamp(base.gap*0.55), width:0.94, jaw:clamp(base.jaw*0.6)};
+    case "closed": return {gap:0, width:1, jaw:0};
+    default: return base;
+  }
 }
 
 // 136112 = 94 * 1448: with `top = 6 - 68/1448*height` the photo bottom sits at

@@ -8,7 +8,7 @@
 // immediately after the single sample. If the scene model is unavailable or camera is
 // denied, it falls back to the local time-based scene and clearly tells the user.
 import { cityScene, names, choosePhoto } from '../scenery.mjs';
-import { inferScene, sampleFrame } from '../places365.mjs';
+import { inferScene, sampleFrame, placesModelFailureMessage, placesModelStatus } from '../places365.mjs';
 
 const CITY = '昆明';
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', hourCycle: 'h23' });
@@ -28,9 +28,9 @@ export function initSceneryEntry() {
   panel.innerHTML = `
     <div class="view-strip"><img alt=""></div>
     <div class="choice-body">
-      <h2 id="scenery-title">用摄像头为你搭配背景吗？</h2>
-      <p class="choice-desc">允许后，摄像头会短暂开启，在本机取一帧判断室内或室外。页面不展示、不保存或上传取景画面。对话摄像头单独控制。</p>
-      <button type="button" class="scenery-primary capture-view">允许取景</button>
+      <h2 id="scenery-title">选择场景或获取环境建议</h2>
+      <p class="choice-desc" data-scenery-model-note>自动识别场景需要额外的本地 Places365 模型包；模型缺失时入口会禁用，不会回退后假装识别成功。也可以直接手选实拍背景，或按当地时间配景。</p>
+      <button type="button" class="scenery-primary capture-view" disabled>允许取景（自动识别模型未就绪）</button>
       <button type="button" class="scenery-ghost local-view"></button>
       <details class="pick-photo"><summary>手选实拍背景 · 14 张</summary><div class="pick-grid"></div></details>
       <button type="button" class="scenery-ghost keep-room">使用原来的房间</button>
@@ -47,6 +47,8 @@ export function initSceneryEntry() {
   const loadingText = cover.querySelector('span');
 
   const strip = panel.querySelector('.view-strip img');
+  const captureButton = panel.querySelector('.capture-view');
+  const modelNote = panel.querySelector('[data-scenery-model-note]');
   const localButton = panel.querySelector('.local-view');
   const details = panel.querySelector('.pick-photo');
   const grid = panel.querySelector('.pick-grid');
@@ -55,6 +57,7 @@ export function initSceneryEntry() {
   let active = null;
   let cancelCapture = null;
   let generation = 0;
+  let sceneModel = { ready: false, missing: ['未检查'] };
 
   const hour = () => Number(clock.format(new Date()));
   const currentStyle = () => cityScene(CITY, hour());
@@ -78,11 +81,25 @@ export function initSceneryEntry() {
     grid.append(button);
   }
 
+  function renderSceneModel(status) {
+    sceneModel = status;
+    const ready = status?.ready === true;
+    captureButton.disabled = !ready;
+    captureButton.textContent = ready ? '允许取景（本机自动识别）' : '自动识别不可用（缺少本地模型包）';
+    modelNote.textContent = ready
+      ? '允许后，摄像头会短暂开启，在本机取一帧用本地 Places365 模型判断室内或室外。页面不展示、不保存或上传取景画面。对话摄像头单独控制。'
+      : placesModelFailureMessage(status)
+        + ' 不会回退后声称识别成功；请手选实拍背景或按当地时间配景。';
+    modelNote.dataset.error = ready ? 'false' : 'true';
+  }
+
   function openChoice() {
     if (!panel) return;
-    localButton.textContent = '不用摄像头，按' + CITY + '当地时间与天气配景';
+    localButton.textContent = '不用摄像头，按' + CITY + '当地时间与天气配景（手动建议）';
     strip.src = bgUrl(choosePhoto(currentStyle(), CITY, 'clear'));
     details.open = false;
+    renderSceneModel({ ready: false, missing: ['检查中'] });
+    placesModelStatus().then(renderSceneModel).catch(() => renderSceneModel({ ready: false, missing: ['预检失败'] }));
     if (!panel.open) panel.showModal();
   }
 
@@ -164,6 +181,13 @@ export function initSceneryEntry() {
     let reason = '';
     let match = null;
     if (source === 'capture') {
+      if (!sceneModel || sceneModel.ready !== true) {
+        // P0-09: never claim auto recognition succeeded when the local model
+        // package is missing; fail visibly instead of falling back silently.
+        hideLoading();
+        toast('自动识别不可用', '缺少本地 Places365 模型包，请手选场景或按当地时间配景。');
+        return;
+      }
       let frame;
       let result;
       try { frame = await capture(id); }

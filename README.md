@@ -137,7 +137,7 @@ flowchart LR
 
 ## 快速开始
 
-**环境要求**：Python 3.11+、现代浏览器（Chrome / Edge / Safari）；可选 Node 20（仅测试/Worker 校验）、Git、OpenSSH 客户端。Windows 10/11、macOS 13+、Linux 均可使用同一启动入口。
+**环境要求**：Python 3.11+、现代浏览器（Chrome / Edge / Safari）；测试/Worker 校验使用 Node 24（公开官方安装包并校验 SHA-256），Git、OpenSSH 客户端。Windows 10/11、macOS 13+、Linux 均可使用同一启动入口。
 
 ### 1. 推荐：使用本地开发包
 
@@ -156,9 +156,11 @@ chmod +x devpack/setup.sh
 ./devpack/setup.sh --with-asr
 ```
 
-脚本会查找 Python 3.11+、创建 `.venv`、安装 `requirements-live.txt` 并运行 `devpack/check_env.py` 自检；不读取 DashScope 凭据 CSV，也不打印或保存任何令牌值（自检会读取已存在的 `devpack/lab-tts.env` 中的 `PSYCHE_TTS_*` 并在 `--probe-tts` 时使用令牌，只报告键名与是否已设置）。详见 [devpack/README.md](devpack/README.md)。
+脚本会查找 Python 3.11+、创建 `.venv`、安装 `requirements-live.txt` 并运行 `devpack/check_env.py`（默认 `local-ui` 档）自检；完整语音答辩请再运行 `python devpack/check_env.py --profile full`；自检与启动器共用归一的后端/凭据解析，不打印或保存任何令牌/凭据值（会按启动器规则检查 `devpack/lab-tts.env` 与本地凭据 CSV 是否存在且有效，只报告键名、状态与是否已设置）。详见 [devpack/README.md](devpack/README.md)。
 
-首次使用「设置 → 照片生成」前，还需运行 `python tools/setup_photo_fit.py`（离线可用 `--cache 目录`）把本地 MediaPipe 人脸与人像模型安装到被忽略的 `web/avatar-preview/forge/models/`（约 19.5 MB）；来源、版本、SHA-256 与许可见 [docs/avatar-looks.md](docs/avatar-looks.md)「本地照片模型依赖」。
+首次使用「设置 → 照片生成」前，运行 `python tools/setup_photo_fit.py`（离线可用 `--cache 目录`）把本地 MediaPipe 人脸与人像模型安装到被忽略的 `web/avatar-preview/forge/models/`（约 19.5 MB）；来源、版本、SHA-256 与许可见 [docs/avatar-looks.md](docs/avatar-looks.md)「本地照片模型依赖」。首次使用实时摄像头/本地视觉前，运行 `python tools/setup_vision_runtime.py`（`--check` 只校验）把同一公开版本 MediaPipe 运行时与 Face Landmarker 安装到被忽略的 `vision/runtime/models/`；两个脚本都只从公开固定 URL 下载并逐一校验 SHA-256，缺失模型时页面按 `/ready` 禁用对应入口而不是回退 CDN。
+
+**全新克隆与公开校验流程**：`git clone` 后在全新 Python 3.11 环境执行 `pip install -r requirements.txt && pip check`；Node 24 请从 <https://nodejs.org/dist/> 下载官方 Windows/macOS/Linux 包并用同目录 `SHASUMS256.txt` 校验（CI 用 `actions/setup-node@v4` + `node-version: 24`）。无任何本机缓存模型时 `pytest -q` 与 `node --test vision/tests/*.test.mjs tests/*.test.mjs tests/web/*.test.mjs` 仍应全绿；证据采集前再按需运行 `setup_photo_fit.py` / `setup_vision_runtime.py` 并执行 `--check`（7/7、8/8 哈希匹配）。
 
 ### 2. 配置实验室语音（可选，推荐）
 
@@ -166,16 +168,16 @@ chmod +x devpack/setup.sh
 
 ```powershell
 Copy-Item .\devpack\lab-tts.env.example .\devpack\lab-tts.env
-.\.venv\Scripts\python.exe devpack\check_env.py --probe-tts
+.\.venv\Scripts\python.exe devpack\check_env.py --profile full --probe-tts
 ```
 
 ```bash
 cp devpack/lab-tts.env.example devpack/lab-tts.env
-.venv/bin/python devpack/check_env.py --probe-tts
+.venv/bin/python devpack/check_env.py --profile full --probe-tts
 ```
 
-- 实验室 relay：`http://10.156.0.14:5041`（需实验室网络）；备用 SSH 隧道：`python tools/lab_tts_tunnel.py --host 10.103.108.118 --user wh --port 18440 --remote-port 8440`，应用指向 `http://127.0.0.1:18440`。
-- 没有实验室网络/令牌时：可配置 `PSYCHE_TTS_BACKEND=cloud` 走 DashScope CosyVoice（需要凭据 CSV 或环境变量），或只用文字/视觉 + 内置安全短句。
+- 实验室 relay 主机 `10.156.0.14:5041`：带令牌时只允许 HTTPS relay 或本机 SSH 隧道（明文 HTTP 仅回环允许）；推荐隧道 `python tools/lab_tts_tunnel.py --host 10.103.108.118 --user wh --port 18440 --remote-port 8440`，应用指向 `http://127.0.0.1:18440`。
+- 没有实验室网络/令牌时：可配置 `PSYCHE_TTS_BACKEND=cloud` 走 DashScope CosyVoice（需要凭据 CSV 或环境变量），或显式使用 `--profile local-ui --no-creds`（或 `--offline`）仅本地页面/文字/视觉 + 内置安全短句；默认 `--profile full` 必要项未就绪会非零退出。
 - **任何 token、API Key、凭据 CSV 都不得写入仓库、日志或截图**；真实个人音视频/模型权重也不入库。
 
 ### 3. 启动
@@ -183,16 +185,17 @@ cp devpack/lab-tts.env.example devpack/lab-tts.env
 - Windows：双击 `start-psyche.cmd`，或 PowerShell 执行 `.\start-psyche.cmd`；
 - macOS：双击 `start-psyche.command`，或 `./start-psyche.command`；
 - Linux：`./start-psyche.sh`；
-- 任意系统：`python start-psyche.py`。
+- 任意系统：`python start-psyche.py --profile full`（完整语音答辩，必要项未就绪会非零退出；只本地看页面/文字/摄像头用 `--profile local-ui`）。
 
-默认打开 [用户对话页](http://127.0.0.1:8421/user)，[答辩演示页](http://127.0.0.1:8421/demo) 可查看开发参数和验收面板；端口占用时自动顺延到 8422–8440（显式 `--port`/`PSYCHE_PORT` 被占用则报错）。完整说明见 [一键启动与部署](docs/one-click-start.md)。
+默认打开 [用户对话页](http://127.0.0.1:8421/user)，[答辩演示页](http://127.0.0.1:8421/demo) 可查看开发参数和验收面板；端口被占用时拒绝启动（先停掉旧服务，或用 `--port` / `PSYCHE_PORT` 显式指定另一个空闲端口；不会静默顺延到其他端口）。完整说明见 [一键启动与部署](docs/one-click-start.md)。
 
 | 参数 | 作用 |
 | --- | --- |
-| `--offline` | 不读取凭据、不加载外部生成/语音/视觉，保留页面、内置短句、记忆 UI（本地体验） |
-| `--no-creds` | 跳过凭据 CSV，保留当前环境变量 |
-| `--creds PATH` | 指定 DashScope 凭据 CSV |
-| `--check` / `--no-open` / `--port N` / `--host H` | 依赖检查 / 不自动开浏览器 / 指定端口 / 监听地址（`--host` 仅限本地/受控演示，`start-psyche.py` 未强制 TLS；跨设备请用 `python -m app --host ... --cert ... --key ...`） |
+| `--profile full` / `--profile local-ui` | 完整语音答辩（默认，未就绪即失败）/ 本地 UI 降级演示 |
+| `--offline` | 本地 UI 降级且不读取凭据、不加载外部生成/语音/视觉，保留页面、内置短句、记忆 UI |
+| `--no-creds` | 跳过凭据 CSV，保留当前环境变量；默认 full 仍要求必要项就绪，本地 UI 配 `--profile local-ui --no-creds` |
+| `--creds PATH` | 指定 DashScope 凭据 CSV（显式指定优先于环境变量） |
+| `--check` / `--no-open` / `--port N` / `--host H` | 依赖检查 / 不自动开浏览器 / 指定端口 / 回环监听地址（`0.0.0.0` 被拒绝；跨设备请用 `python -m app --host ... --cert ... --key ...`） |
 
 ### 4. 依赖矩阵
 
@@ -218,10 +221,10 @@ python tools/replay_long_dialogue.py             # 长对话 T5/T6/T7 固定夹�
 node vision/tools/build_worker.mjs --check       # Worker 生成物与源文件一致性
 # 以下通配符由 bash/Git Bash 展开；PowerShell 请用 Git Bash/WSL 或显式列出文件（CI 在 bash 中运行）
 node --test vision/tests/*.test.mjs tests/*.test.mjs tests/web/*.test.mjs
-python devpack/check_env.py --probe-tts          # 环境自检 + 实验室 TTS /health（不打印令牌）
+python devpack/check_env.py --profile full --probe-tts  # 完整答辩前置检查 + TTS /health（不打印令牌）
 ```
 
-CI（[.github/workflows/contract.yml](.github/workflows/contract.yml)）包含两个 job：`contract`（Ubuntu 24.04 + Python 3.11：`pip check`、契约回放、pytest）与 `vision-node`（Node 20：Worker `--check`、视觉/前端/文档卫生测试）。
+CI（[.github/workflows/contract.yml](.github/workflows/contract.yml)）包含两个 job：`contract`（Ubuntu 24.04 + Python 3.11：`pip check`、契约回放、pytest）与 `vision-node`（Node 24：Worker `--check`、视觉/前端/文档卫生测试）。
 
 **2026-12-19 发布记录快照**（`main` `dfc3246`，详见 [docs/release-2026-12-19.md](docs/release-2026-12-19.md) §4）：pytest 1524 passed / 1 skipped；Node 371 passed / 0 failed；契约回放 5/5；`build_worker.mjs --check` 通过（3280 行）；Windows 11 x64 实机验证 `devpack` 自检、启动与 HTTP/WS 联调通过。macOS 实机、真实摄像头多设备、ASR 真机、TTS 听测与 P95 ≤ 1.0 s 未验证；本次工程化重构为文档/元数据改动，不改运行时代码，最新结果以实际运行的 PR/CI 为准。
 

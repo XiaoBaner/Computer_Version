@@ -10,7 +10,7 @@
 - 拖动模型或用方向键左右旋转。服装和体型自动切到全身，点击「查看近景」可返回。双击回正，支持撤销最近 30 步操作。随机、重置和男女切换只修改草稿。保存后主画面显示 3D 角色并根据会话状态驱动眼睑、表情和嘴部。此浏览器的当前站点只保存一个角色的参数，下一次保存会覆盖上一个。退出编辑器不会自动保存未确认的修改。3D 资产在首次创建或恢复已保存角色时加载。
 - 首次部署需运行 `python tools/setup_photo_fit.py` 安装浏览器版 MediaPipe、Face Landmarker 和 Selfie Segmenter。脚本检查 SHA-256，依赖文件留在本地忽略目录。已有文件时可用 `--cache 目录`。手动捏脸独立可用。来源、版本、哈希与许可见下文「本地照片模型依赖」。
 - 设置 → 照片生成 → 选择照片并生成。使用本人或获授权的单人正面半身照，双眼睁开、嘴唇自然合拢、光线均匀。浏览器本地分割背景，生成带深度的面部网格，连接眼睑、眉毛、视线、嘴唇和下颌。角色自动进入会话，无需选性别或手动编辑。支持预览动作。真实口型开合由会话播放音量驱动，纯文字环境不自动模拟语音。
-- 图片、关键点和渲染材质仅限当前页面，刷新或移除清除，不写入浏览器持久存储。更换失败保留旧角色。该方案使用正面照片的外观和有限角度的头部运动，侧面、遮挡和复杂背景会影响效果。需要 WebGL 2。
+- 图片、关键点和渲染材质在浏览器本地处理，不上传；点击“确认使用”后会保存到当前浏览器的 IndexedDB（小记录回退 localStorage），刷新可恢复；在自定义面板点击“删除”或“移除本页数字人”会删除对应记录，删除后刷新不会恢复。更换失败保留旧角色。该方案使用正面照片的外观和有限角度的头部运动，侧面、遮挡或复杂背景会影响效果。需要 WebGL 2。
 - 插画形象在折叠区。眨眼、口型和视线使用浏览器绘图。若本机阻止站点存储，预设和参数仅当次使用。
 
 ## 旧版二维裁剪接口（当前前端不再调用，仅保留接口与集成测试）
@@ -24,7 +24,8 @@
 - 照片生成使用 [MediaPipe Tasks Vision](https://www.npmjs.com/package/@mediapipe/tasks-vision) `0.10.22-rc.20250304`（npm 包 `mediapipe-tasks-vision-0.10.22-rc.20250304.tgz`，SHA-256 `22394f64b4ad92d1e97a586ea08002d73735a390b726af40beac9bb3b0cc6563`，许可证 Apache-2.0；tarball 仅在 `package.json` 标注 license，未附 LICENSE 文件）。`tools/setup_photo_fit.py` 从中只提取 `vision_bundle.mjs` 与 `wasm/vision_wasm{,_nosimd}_internal.{js,wasm}`。
 - Face Landmarker：`face_landmarker.task`（float16/1，[下载地址](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task)，SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`），许可证 Apache-2.0。[模型卡](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)（由 [Google AI Edge 文档](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) 链接）声明监控与身份识别不在允许用途内。
 - Selfie Segmenter：`selfie_segmenter.tflite`（float16/1，[下载地址](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite)，SHA-256 `191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b`），许可证 Apache-2.0。[模型卡](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square)（由 [Google AI Edge 文档](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter) 链接）同样限定非监控/非身份识别用途。
-- 以上 6 个文件约 19.5 MB，由 `python tools/setup_photo_fit.py` 下载并校验 SHA-256 后写入被 `.gitignore` 忽略的 `web/avatar-preview/forge/models/`，不进入仓库；照片只在浏览器内处理，不上传服务器。
+- 以上 7 个安装产物约 19.5 MB，由 `python tools/setup_photo_fit.py` 从公开固定 URL 下载并校验 tarball、模型与每个提取文件的 SHA-256 后写入被 `.gitignore` 忽略的 `web/avatar-preview/forge/models/`，不进入仓库；`--check` 只校验现有文件，不通过则非零退出。照片只在浏览器内处理，不上传服务器。
+- 实时视觉运行时另有 `python tools/setup_vision_runtime.py`（`--check` 只校验）：从同一公开 MediaPipe tasks-vision 包与 Face Landmarker 固定 URL 安装 8 个文件到被忽略的 `vision/runtime/models/`，逐一校验 SHA-256（含由固定 CJS 生成的 classic Worker 包装文件），不执行下载的 JS、不回退 CDN；缺失时 `/ready` 报 `vision` 不可用且 UI 禁用摄像头入口。
 
 ## 本地 3D 依赖
 

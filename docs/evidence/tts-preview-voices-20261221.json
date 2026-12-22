@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-21",
+  "endpoint": "POST /api/voices/<id>/preview on local 8422 (worktree, start-psyche.py with devpack/lab-tts.env)",
+  "results": [
+    {
+      "voice": "B",
+      "http": 200,
+      "content_type": "audio/wav",
+      "bytes": 186528,
+      "time_s": 5.622804
+    },
+    {
+      "voice": "01",
+      "http": 200,
+      "content_type": "audio/wav",
+      "bytes": 177824,
+      "time_s": 3.976997
+    },
+    {
+      "voice": "13",
+      "http": 200,
+      "content_type": "audio/wav",
+      "bytes": 142496,
+      "time_s": 4.565604
+    },
+    {
+      "voice": "ao",
+      "http": 200,
+      "content_type": "audio/wav",
+      "bytes": 172704,
+      "time_s": 6.365677
+    },
+    {
+      "voice": "lin",
+      "http": 200,
+      "content_type": "audio/wav",
+      "bytes": 159392,
+      "time_s": 5.738334
+    }
+  ],
+  "note": "Timings include full short preview synthesis over the lab relay; token values were never printed or stored."
+}

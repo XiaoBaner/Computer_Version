@@ -148,8 +148,11 @@ export async function openStudio() {
       const blink = { half:.55, closed:1 }[pose.eyelid] || 0;
       const mood = { concern:"sad", thoughtful:"thoughtful", relief:"smiling" }[pose.expression] || "smiling";
       avatar.setMood(mood, mood === "smiling" ? .32 : .27, {
-        eyeBlinkLeft:blink, eyeBlinkRight:blink, jawOpen:opening*.46,
-        mouthClose:opening === 0 ? .24 : 0, mouthPucker:pose.mouth === "round" ? .24 : 0,
+        eyeBlinkLeft:blink, eyeBlinkRight:blink,
+        jawOpen: pose.mouth === "pressed" ? 0 : opening*.46,
+        mouthClose: pose.mouth === "pressed" ? .52 : opening === 0 ? .24 : 0,
+        mouthPucker: pose.mouth === "round" ? .28 : 0,
+        mouthSmile: pose.mouth === "wide" ? .14 : 0,
       });
       const { width, height } = c.canvas;
       if (renderer.domElement.width !== width || renderer.domElement.height !== height) renderer.setSize(width, height, false);

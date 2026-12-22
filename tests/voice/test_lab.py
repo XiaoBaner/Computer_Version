@@ -294,13 +294,13 @@ def test_payload_maps_rate_to_duration_factor(monkeypatch):
         seen["auth"] = req.get_header("Authorization")
         return _Resp([b"\x01\x00"])
 
-    monkeypatch.setenv("PSYCHE_TTS_URL", "http://lab:8430/")
+    monkeypatch.setenv("PSYCHE_TTS_URL", "https://lab:8430/")
     monkeypatch.setenv("PSYCHE_TTS_TOKEN", "t0k")
     monkeypatch.setattr(lab.urllib.request, "urlopen", fake_urlopen)
 
     out = list(lab.synthesize("你好。", "check_in", voice="B", speech_rate=1.15))
 
-    assert seen["url"] == "http://lab:8430/tts"
+    assert seen["url"] == "https://lab:8430/tts"
     assert seen["body"]["voice"] == "B"
     assert seen["body"]["emo"] == "calm"
     assert seen["body"]["alpha"] == 0.40
@@ -373,9 +373,81 @@ def test_cancelled_stops_before_first_chunk(monkeypatch):
     assert list(lab.synthesize("你好。", cancelled=lambda: True)) == []
 
 
-def test_voices_expose_the_three_personas():
+def test_voices_are_limited_to_what_server_health_advertises(monkeypatch):
+    # 服务端注册表只有 B/01/13 时，ao/lin 绝不能在前端被宣称可用。
+    health = {"ok": True, "loaded": True, "models": ["base", "lora01"],
+              "queue": {"worker_alive": True},
+              "voices": {"B": {"name": "小红", "backend": "base"},
+                         "01": {"name": "小卡", "backend": "lora01"},
+                         "13": {"name": "小优", "backend": "base"}}}
+    monkeypatch.setattr(lab, "health", lambda timeout_s=2.0: health)
     assert lab.voices() == (
         {"id": "B", "name": "小红", "voice": "B"},
         {"id": "01", "name": "小卡", "voice": "01"},
         {"id": "13", "name": "小优", "voice": "13"},
     )
+    catalog, _ = lab.voice_catalog()
+    by_id = {entry["id"]: entry for entry in catalog}
+    assert by_id["B"]["available"] is True and by_id["B"]["role_group"] == "female"
+    assert by_id["ao"]["available"] is False and by_id["ao"]["reason"] == "not_deployed"
+    assert by_id["lin"]["available"] is False and by_id["lin"]["reason"] == "not_deployed"
+    assert all(entry["role_group"] == "male" for entry in (by_id["ao"], by_id["lin"]))
+
+
+def test_health_200_but_not_loaded_or_dead_worker_is_not_available(monkeypatch):
+    voices = {k: {"name": v, "backend": "base"} for k, v in lab.VOICES.items()}
+    for health in (
+        {"ok": True, "loaded": False, "models": ["base"], "voices": voices},
+        {"ok": False, "loaded": True, "models": ["base"], "voices": voices},
+        {"ok": True, "loaded": True, "models": ["base"], "voices": voices,
+         "queue": {"worker_alive": False}},
+    ):
+        catalog, _ = lab.voice_catalog(health)
+        assert not any(entry["available"] for entry in catalog), health
+        monkeypatch.setattr(lab, "health", lambda timeout_s=2.0, h=health: h)
+        assert lab.voices() == ()
+
+    health = {"ok": True, "loaded": True, "models": ["base"],
+              "queue": {"worker_alive": True},
+              "voices": {"B": {"name": "小红", "backend": "base"}}}
+    catalog, _ = lab.voice_catalog(health)
+    assert [entry["id"] for entry in catalog if entry["available"]] == ["B"]
+
+
+def test_voice_catalog_network_failure_is_unavailable_not_crash(monkeypatch):
+    def fail(timeout_s=2.0):
+        raise OSError("relay down")
+    monkeypatch.setattr(lab, "health", fail)
+    catalog, info = lab.voice_catalog()
+    assert info["ok"] is False
+    assert len(catalog) == 5
+    assert all(not entry["available"] and entry["reason"] == "server_unhealthy"
+               for entry in catalog)
+    assert lab.voices() == ()
+
+
+def test_bearer_token_refuses_remote_plain_http(monkeypatch):
+    monkeypatch.setenv("PSYCHE_TTS_URL", "http://10.0.0.2:5041")
+    monkeypatch.setenv("PSYCHE_TTS_TOKEN", "secret")
+    try:
+        lab.url()
+    except ValueError as exc:
+        assert "HTTPS" in str(exc)
+    else:
+        raise AssertionError("remote plain HTTP with bearer token must be rejected")
+    # Loopback plain HTTP stays allowed for SSH tunnels.
+    monkeypatch.setenv("PSYCHE_TTS_URL", "http://127.0.0.1:8430")
+    assert lab.url() == "http://127.0.0.1:8430"
+    # Remote plain HTTP without token (relay auth disabled) is still permitted.
+    monkeypatch.delenv("PSYCHE_TTS_TOKEN")
+    monkeypatch.setenv("PSYCHE_TTS_URL", "http://10.0.0.2:5041")
+    assert lab.url() == "http://10.0.0.2:5041"
+
+
+def test_worker_alive_must_be_explicit_true():
+    voices = {k: {"name": v, "backend": "base"} for k, v in lab.VOICES.items()}
+    for queue in ({}, {"worker_alive": None}, {"worker_alive": False}):
+        health = {"ok": True, "loaded": True, "models": ["base"], "voices": voices, "queue": queue}
+        catalog, _ = lab.voice_catalog(health)
+        assert not any(e["available"] for e in catalog)
+        assert all(e["reason"] == "worker_not_alive" for e in catalog)

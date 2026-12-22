@@ -1,0 +1,5791 @@
+{
+  "date": "2026-12-21T13:56:46.573117+00:00",
+  "os": "Windows-10-10.0.28000-SP0",
+  "python": "3.11.8",
+  "url": "http://127.0.0.1:8422/web/avatar-preview/v4/index.html?live=1&ui=user",
+  "cyclesFakeDevice": 20,
+  "cyclesRealDevice": 20,
+  "deniedRunsRequested": 5,
+  "browser": "Chrome/159.0.8154.108",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "initial": {
+    "at": 1797861410745,
+    "state": "off",
+    "message": "",
+    "label": "摄像头关",
+    "checked": false,
+    "trackReadyState": null,
+    "trackLabel": null,
+    "videoReadyState": 0,
+    "videoWidth": 0,
+    "srcActive": false,
+    "settingsCamera": false,
+    "vision": {
+      "fps": null,
+      "processed": null,
+      "useWorker": null,
+      "delegate": null,
+      "errors": null,
+      "calibrated": false,
+      "lastError": ""
+    },
+    "events": [],
+    "consoleText": ""
+  },
+  "successFakeDevice": {
+    "scenario": "P0-1 saved settings.camera=true first mount",
+    "firstMount": {
+      "at": 1797861414807,
+      "state": "on",
+      "message": "",
+      "label": "摄像头开",
+      "checked": true,
+      "trackReadyState": "live",
+      "trackLabel": "fake_device_0",
+      "videoReadyState": 4,
+      "videoWidth": 640,
+      "srcActive": true,
+      "settingsCamera": true,
+      "vision": {
+        "fps": 0,
+        "processed": 0,
+        "useWorker": true,
+        "delegate": "GPU",
+        "errors": 0,
+        "calibrated": false,
+        "lastError": ""
+      },
+      "events": [
+        {
+          "state": "requesting",
+          "message": "",
+          "at": 1797861411696
+        },
+        {
+          "state": "on",
+          "message": "",
+          "at": 1797861414771
+        }
+      ],
+      "consoleText": ""
+    },
+    "firstMountPassed": true,
+    "cycles": [
+      {
+        "cycle": 1,
+        "off": {
+          "at": 1797861418117,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861415702
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861416311
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418109
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418110
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861418447,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861415702
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861416311
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418109
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418110
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418121
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861418360
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 329,
+        "passed": true
+      },
+      {
+        "cycle": 2,
+        "off": {
+          "at": 1797861418454,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861415702
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861416311
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418109
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418110
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418121
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861418360
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418451
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418453
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861418787,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418109
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418110
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418121
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861418360
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418451
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418453
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418456
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861418739
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 3,
+        "off": {
+          "at": 1797861418791,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418121
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861418360
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418451
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418453
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418456
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861418739
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418790
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418790
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861419121,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418451
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418453
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418456
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861418739
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418790
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418790
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418793
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419050
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 4,
+        "off": {
+          "at": 1797861419126,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418456
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861418739
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418790
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418790
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418793
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419050
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419125
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419125
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861419455,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861418790
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861418790
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418793
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419050
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419125
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419125
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419128
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419347
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 5,
+        "off": {
+          "at": 1797861419459,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861418793
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419050
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419125
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419125
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419128
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419347
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419458
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419458
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861419781,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419125
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419125
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419128
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419347
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419458
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419458
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419461
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419679
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 6,
+        "off": {
+          "at": 1797861419785,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419128
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419347
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419458
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419458
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419461
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419679
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419783
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419784
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861419998,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419458
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419458
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419461
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419679
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419783
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419784
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419786
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419977
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 203,
+        "passed": true
+      },
+      {
+        "cycle": 7,
+        "off": {
+          "at": 1797861420002,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419461
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419679
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419783
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419784
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419786
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419977
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420000
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420001
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861420323,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861419783
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861419784
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419786
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419977
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420000
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420001
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420003
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420238
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 313,
+        "passed": true
+      },
+      {
+        "cycle": 8,
+        "off": {
+          "at": 1797861420327,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861419786
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861419977
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420000
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420001
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420003
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420238
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420325
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420326
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861420647,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420000
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420001
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420003
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420238
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420325
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420326
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420328
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420573
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 9,
+        "off": {
+          "at": 1797861420678,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420003
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420238
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420325
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420326
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420328
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420573
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420651
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420652
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861421005,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420325
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420326
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420328
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420573
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420651
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420652
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420681
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420918
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 10,
+        "off": {
+          "at": 1797861421012,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420328
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420573
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420651
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420652
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420681
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420918
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421009
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421010
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861421236,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861420651
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861420652
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420681
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420918
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421009
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421010
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421013
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421235
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 234,
+        "passed": true
+      },
+      {
+        "cycle": 11,
+        "off": {
+          "at": 1797861421239,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861420681
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861420918
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421009
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421010
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421013
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421235
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421238
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421238
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861421560,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421009
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421010
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421013
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421235
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421238
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421238
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421240
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421453
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 313,
+        "passed": true
+      },
+      {
+        "cycle": 12,
+        "off": {
+          "at": 1797861421564,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421013
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421235
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421238
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421238
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421240
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421453
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421563
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421563
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861421776,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421238
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421238
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421240
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421453
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421563
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421563
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421565
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421762
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 203,
+        "passed": true
+      },
+      {
+        "cycle": 13,
+        "off": {
+          "at": 1797861421780,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421240
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421453
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421563
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421563
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421565
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421762
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421779
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421779
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861422101,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421563
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421563
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421565
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421762
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421779
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421779
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421781
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422023
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 14,
+        "off": {
+          "at": 1797861422105,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421565
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861421762
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421779
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421779
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421781
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422023
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422104
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422104
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861422426,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861421779
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861421779
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421781
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422023
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422104
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422104
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422106
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422321
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 15,
+        "off": {
+          "at": 1797861422430,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861421781
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422023
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422104
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422104
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422106
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422321
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422428
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422429
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861422646,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422104
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422104
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422106
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422321
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422428
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422429
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422431
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422623
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 16,
+        "off": {
+          "at": 1797861422649,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422106
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422321
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422428
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422429
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422431
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422623
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422648
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422649
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861422985,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422428
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422429
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422431
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422623
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422648
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422649
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422651
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422899
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 343,
+        "passed": true
+      },
+      {
+        "cycle": 17,
+        "off": {
+          "at": 1797861422989,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422431
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422623
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422648
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422649
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422651
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422899
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422988
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422988
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861423310,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422648
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422649
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422651
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422899
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422988
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422988
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422990
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423214
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 313,
+        "passed": true
+      },
+      {
+        "cycle": 18,
+        "off": {
+          "at": 1797861423314,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422651
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861422899
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422988
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422988
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422990
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423214
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423313
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423313
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861423540,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861422988
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861422988
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422990
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423214
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423313
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423313
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861423316
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423530
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 218,
+        "passed": true
+      },
+      {
+        "cycle": 19,
+        "off": {
+          "at": 1797861423543,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861422990
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423214
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423313
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423313
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861423316
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423530
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423542
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423542
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861423883,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423313
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423313
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861423316
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423530
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423542
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423542
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861423545
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423770
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 344,
+        "passed": true
+      },
+      {
+        "cycle": 20,
+        "off": {
+          "at": 1797861423886,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861423316
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423530
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423542
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423542
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861423545
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423770
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423885
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423885
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861424209,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8.1,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423542
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423542
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861423545
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861423770
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861423885
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861423885
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861423887
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861424115
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      }
+    ],
+    "reloadRestore": {
+      "at": 1797861418044,
+      "state": "on",
+      "message": "",
+      "label": "摄像头开",
+      "checked": true,
+      "trackReadyState": "live",
+      "trackLabel": "fake_device_0",
+      "videoReadyState": 4,
+      "videoWidth": 640,
+      "srcActive": true,
+      "settingsCamera": true,
+      "vision": {
+        "fps": 8.1,
+        "processed": 8,
+        "useWorker": true,
+        "delegate": "GPU",
+        "errors": 0,
+        "calibrated": true,
+        "lastError": ""
+      },
+      "events": [
+        {
+          "state": "requesting",
+          "message": "",
+          "at": 1797861415702
+        },
+        {
+          "state": "on",
+          "message": "",
+          "at": 1797861416311
+        }
+      ],
+      "consoleText": ""
+    },
+    "reloadRestorePassed": true,
+    "cyclesPassed": 20,
+    "cyclesRequested": 20
+  },
+  "consoleErrors": [],
+  "exceptions": [],
+  "deniedRuns": [
+    {
+      "run": 1,
+      "snapshot": {
+        "at": 1797861428595,
+        "state": "denied",
+        "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+        "label": "权限被拒",
+        "checked": false,
+        "trackReadyState": null,
+        "trackLabel": null,
+        "videoReadyState": 0,
+        "videoWidth": 0,
+        "srcActive": false,
+        "settingsCamera": false,
+        "vision": {
+          "fps": null,
+          "processed": null,
+          "useWorker": null,
+          "delegate": null,
+          "errors": null,
+          "calibrated": false,
+          "lastError": ""
+        },
+        "events": [
+          {
+            "state": "requesting",
+            "message": "",
+            "at": 1797861428492
+          },
+          {
+            "state": "denied",
+            "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+            "at": 1797861428542
+          }
+        ],
+        "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
+      },
+      "passed": true,
+      "exceptions": []
+    },
+    {
+      "run": 2,
+      "snapshot": {
+        "at": 1797861432880,
+        "state": "denied",
+        "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+        "label": "权限被拒",
+        "checked": false,
+        "trackReadyState": null,
+        "trackLabel": null,
+        "videoReadyState": 0,
+        "videoWidth": 0,
+        "srcActive": false,
+        "settingsCamera": false,
+        "vision": {
+          "fps": null,
+          "processed": null,
+          "useWorker": null,
+          "delegate": null,
+          "errors": null,
+          "calibrated": false,
+          "lastError": ""
+        },
+        "events": [
+          {
+            "state": "requesting",
+            "message": "",
+            "at": 1797861432775
+          },
+          {
+            "state": "denied",
+            "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+            "at": 1797861432822
+          }
+        ],
+        "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
+      },
+      "passed": true,
+      "exceptions": []
+    },
+    {
+      "run": 3,
+      "snapshot": {
+        "at": 1797861437183,
+        "state": "denied",
+        "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+        "label": "权限被拒",
+        "checked": false,
+        "trackReadyState": null,
+        "trackLabel": null,
+        "videoReadyState": 0,
+        "videoWidth": 0,
+        "srcActive": false,
+        "settingsCamera": false,
+        "vision": {
+          "fps": null,
+          "processed": null,
+          "useWorker": null,
+          "delegate": null,
+          "errors": null,
+          "calibrated": false,
+          "lastError": ""
+        },
+        "events": [
+          {
+            "state": "requesting",
+            "message": "",
+            "at": 1797861437080
+          },
+          {
+            "state": "denied",
+            "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+            "at": 1797861437126
+          }
+        ],
+        "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
+      },
+      "passed": true,
+      "exceptions": []
+    },
+    {
+      "run": 4,
+      "snapshot": {
+        "at": 1797861441476,
+        "state": "denied",
+        "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+        "label": "权限被拒",
+        "checked": false,
+        "trackReadyState": null,
+        "trackLabel": null,
+        "videoReadyState": 0,
+        "videoWidth": 0,
+        "srcActive": false,
+        "settingsCamera": false,
+        "vision": {
+          "fps": null,
+          "processed": null,
+          "useWorker": null,
+          "delegate": null,
+          "errors": null,
+          "calibrated": false,
+          "lastError": ""
+        },
+        "events": [
+          {
+            "state": "requesting",
+            "message": "",
+            "at": 1797861441361
+          },
+          {
+            "state": "denied",
+            "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+            "at": 1797861441410
+          }
+        ],
+        "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
+      },
+      "passed": true,
+      "exceptions": []
+    },
+    {
+      "run": 5,
+      "snapshot": {
+        "at": 1797861445813,
+        "state": "denied",
+        "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+        "label": "权限被拒",
+        "checked": false,
+        "trackReadyState": null,
+        "trackLabel": null,
+        "videoReadyState": 0,
+        "videoWidth": 0,
+        "srcActive": false,
+        "settingsCamera": false,
+        "vision": {
+          "fps": null,
+          "processed": null,
+          "useWorker": null,
+          "delegate": null,
+          "errors": null,
+          "calibrated": false,
+          "lastError": ""
+        },
+        "events": [
+          {
+            "state": "requesting",
+            "message": "",
+            "at": 1797861445699
+          },
+          {
+            "state": "denied",
+            "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
+            "at": 1797861445744
+          }
+        ],
+        "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
+      },
+      "passed": true,
+      "exceptions": []
+    }
+  ],
+  "deniedPassed": 5,
+  "recovery": {
+    "snapshot": {
+      "at": 1797861452119,
+      "state": "on",
+      "message": "",
+      "label": "摄像头开",
+      "checked": true,
+      "trackReadyState": "live",
+      "trackLabel": "fake_device_0",
+      "videoReadyState": 4,
+      "videoWidth": 640,
+      "srcActive": true,
+      "settingsCamera": true,
+      "vision": {
+        "fps": 0,
+        "processed": 0,
+        "useWorker": true,
+        "delegate": "GPU",
+        "errors": 0,
+        "calibrated": false,
+        "lastError": ""
+      },
+      "events": [
+        {
+          "state": "requesting",
+          "message": "",
+          "at": 1797861450025
+        },
+        {
+          "state": "on",
+          "message": "",
+          "at": 1797861451996
+        }
+      ],
+      "consoleText": ""
+    },
+    "passed": true
+  },
+  "successRealDevice": {
+    "browser": "Chrome/159.0.8154.108",
+    "firstMount": {
+      "at": 1797861460270,
+      "state": "on",
+      "message": "",
+      "label": "摄像头开",
+      "checked": true,
+      "trackReadyState": "live",
+      "trackLabel": "AMD Privacy View camera",
+      "videoReadyState": 4,
+      "videoWidth": 1280,
+      "srcActive": true,
+      "settingsCamera": true,
+      "vision": {
+        "fps": 0,
+        "processed": 0,
+        "useWorker": true,
+        "delegate": "GPU",
+        "errors": 0,
+        "calibrated": false,
+        "lastError": ""
+      },
+      "events": [
+        {
+          "state": "requesting",
+          "message": "",
+          "at": 1797861457136
+        },
+        {
+          "state": "on",
+          "message": "",
+          "at": 1797861459177
+        }
+      ],
+      "consoleText": ""
+    },
+    "firstMountPassed": true,
+    "opened": true,
+    "cycles": [
+      {
+        "cycle": 1,
+        "off": {
+          "at": 1797861463582,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861461018
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861461251
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861463579
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861463580
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861463807,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861461018
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861461251
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861463579
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861463580
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861463584
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861463775
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 2,
+        "off": {
+          "at": 1797861463811,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861461018
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861461251
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861463579
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861463580
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861463584
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861463775
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861463809
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861463810
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861464133,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861463579
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861463580
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861463584
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861463775
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861463809
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861463810
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861463812
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464027
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 3,
+        "off": {
+          "at": 1797861464138,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861463584
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861463775
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861463809
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861463810
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861463812
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464027
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464136
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464136
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861464366,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861463809
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861463810
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861463812
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464027
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464136
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464136
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464139
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464332
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 234,
+        "passed": true
+      },
+      {
+        "cycle": 4,
+        "off": {
+          "at": 1797861464370,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861463812
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464027
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464136
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464136
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464139
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464332
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464369
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464369
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861464694,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464136
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464136
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464139
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464332
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464369
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464369
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464372
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464607
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 329,
+        "passed": true
+      },
+      {
+        "cycle": 5,
+        "off": {
+          "at": 1797861464700,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464139
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464332
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464369
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464369
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464372
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464607
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464698
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464698
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861464924,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464369
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464369
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464372
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464607
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464698
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464698
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464701
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464898
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 234,
+        "passed": true
+      },
+      {
+        "cycle": 6,
+        "off": {
+          "at": 1797861464929,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464372
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464607
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464698
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464698
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464701
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464898
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464927
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464927
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861465156,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464698
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464698
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464701
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464898
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464927
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464927
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464930
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465154
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 234,
+        "passed": true
+      },
+      {
+        "cycle": 7,
+        "off": {
+          "at": 1797861465161,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464701
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861464898
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464927
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464927
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464930
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465154
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465159
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465160
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861465373,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861464927
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861464927
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464930
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465154
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465159
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465160
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465162
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465367
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 203,
+        "passed": true
+      },
+      {
+        "cycle": 8,
+        "off": {
+          "at": 1797861465377,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861464930
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465154
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465159
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465160
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465162
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465367
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465375
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465376
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861465604,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465159
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465160
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465162
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465367
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465375
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465376
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465379
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465582
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 9,
+        "off": {
+          "at": 1797861465608,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465162
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465367
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465375
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465376
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465379
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465582
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465606
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465607
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861465823,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465375
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465376
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465379
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465582
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465606
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465607
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465610
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465804
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 10,
+        "off": {
+          "at": 1797861465830,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465379
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465582
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465606
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465607
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465610
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465804
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465827
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465828
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861466163,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465606
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465607
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465610
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465804
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465827
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465828
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465832
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466108
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 328,
+        "passed": true
+      },
+      {
+        "cycle": 11,
+        "off": {
+          "at": 1797861466168,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465610
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861465804
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465827
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465828
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465832
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466108
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466166
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466166
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861466503,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861465827
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861465828
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465832
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466108
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466166
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466166
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466170
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466406
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 344,
+        "passed": true
+      },
+      {
+        "cycle": 12,
+        "off": {
+          "at": 1797861466508,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861465832
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466108
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466166
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466166
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466170
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466406
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466506
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466506
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861466720,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466166
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466166
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466170
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466406
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466506
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466506
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466509
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466701
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 13,
+        "off": {
+          "at": 1797861466724,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466170
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466406
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466506
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466506
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466509
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466701
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466722
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466723
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861467045,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466506
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466506
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466509
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466701
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466722
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466723
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466726
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466939
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 312,
+        "passed": true
+      },
+      {
+        "cycle": 14,
+        "off": {
+          "at": 1797861467049,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466509
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466701
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466722
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466723
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466726
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466939
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467048
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467048
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861467262,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861466722
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861466723
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466726
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466939
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467048
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467048
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467051
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467217
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 203,
+        "passed": true
+      },
+      {
+        "cycle": 15,
+        "off": {
+          "at": 1797861467266,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861466726
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861466939
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467048
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467048
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467051
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467217
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467264
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467265
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861467481,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467048
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467048
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467051
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467217
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467264
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467265
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467267
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467470
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 203,
+        "passed": true
+      },
+      {
+        "cycle": 16,
+        "off": {
+          "at": 1797861467486,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467051
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467217
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467264
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467265
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467267
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467470
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467484
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467485
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861467714,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467264
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467265
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467267
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467470
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467484
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467485
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467488
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467703
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 17,
+        "off": {
+          "at": 1797861467719,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467267
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467470
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467484
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467485
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467488
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467703
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467717
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467717
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861467944,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467484
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467485
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467488
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467703
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467717
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467717
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467720
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467923
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 18,
+        "off": {
+          "at": 1797861467948,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467488
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467703
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467717
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467717
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467720
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467923
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467947
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467947
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861468161,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467717
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467717
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467720
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467923
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467947
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467947
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467950
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861468144
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 218,
+        "passed": true
+      },
+      {
+        "cycle": 19,
+        "off": {
+          "at": 1797861468166,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467720
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861467923
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467947
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467947
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467950
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861468144
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861468164
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861468164
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861468397,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861467947
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861467947
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467950
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861468144
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861468164
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861468164
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861468168
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861468384
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 235,
+        "passed": true
+      },
+      {
+        "cycle": 20,
+        "off": {
+          "at": 1797861468402,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861467950
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861468144
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861468164
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861468164
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861468168
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861468384
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861468400
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861468400
+            }
+          ],
+          "consoleText": ""
+        },
+        "on": {
+          "at": 1797861468628,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 8,
+            "processed": 8,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": true,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861468164
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861468164
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861468168
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861468384
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797861468400
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797861468400
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797861468403
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797861468614
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 234,
+        "passed": true
+      }
+    ],
+    "reloadRestore": {
+      "at": 1797861463501,
+      "state": "on",
+      "message": "",
+      "label": "摄像头开",
+      "checked": true,
+      "trackReadyState": "live",
+      "trackLabel": "AMD Privacy View camera",
+      "videoReadyState": 4,
+      "videoWidth": 1280,
+      "srcActive": true,
+      "settingsCamera": true,
+      "vision": {
+        "fps": 8,
+        "processed": 8,
+        "useWorker": true,
+        "delegate": "GPU",
+        "errors": 0,
+        "calibrated": true,
+        "lastError": ""
+      },
+      "events": [
+        {
+          "state": "requesting",
+          "message": "",
+          "at": 1797861461018
+        },
+        {
+          "state": "on",
+          "message": "",
+          "at": 1797861461251
+        }
+      ],
+      "consoleText": ""
+    },
+    "reloadRestorePassed": true,
+    "cyclesPassed": 20,
+    "cyclesRequested": 20,
+    "exceptions": [],
+    "consoleErrors": []
+  },
+  "noDevice": {
+    "status": "BLOCKED-ON-THIS-HOST",
+    "reason": "A real host camera is available; NotFoundError path is covered by automated unit tests (camera-state.test.mjs)."
+  },
+  "busyDevice": {
+    "status": "BLOCKED-NO-SECOND-PROCESS-LOCK",
+    "reason": "NotReadableError path is covered by automated unit tests (camera-state.test.mjs)."
+  },
+  "unsupportedDevice": {
+    "status": "BLOCKED-NO-UNSUPPORTED-ENVIRONMENT",
+    "reason": "NotSupportedError / missing mediaDevices path is covered by automated unit tests (camera-state.test.mjs)."
+  }
+}

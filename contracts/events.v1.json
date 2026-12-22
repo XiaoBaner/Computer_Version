@@ -352,6 +352,22 @@
       "type": "array",
       "items": "discovered_key",
       "maxItems": 64
+    },
+    "ui_environment": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "ui_role": {
+      "enum": [
+        "psyche",
+        "tang",
+        "lin",
+        "he",
+        "yu",
+        "qiu",
+        "custom"
+      ]
     }
   },
   "events": {
@@ -363,10 +379,13 @@
         "audio_output": "bool"
       },
       "optional": {
+        "role": "ui_role",
         "voice": "voice_id",
         "streaming": "bool",
         "scene_id": "ui_scene",
-        "discovered": "discovered_list"
+        "discovered": "discovered_list",
+        "object_id": "discovered_key",
+        "environment": "ui_environment"
       }
     },
     "input.audio": {
@@ -379,6 +398,9 @@
         "sample_rate": "mic_rate",
         "codec": "pcm",
         "data": "base64"
+      },
+      "optional": {
+        "epoch": "uint"
       }
     },
     "input.text": {
@@ -391,7 +413,9 @@
       },
       "optional": {
         "scene_id": "ui_scene",
-        "discovered": "discovered_list"
+        "discovered": "discovered_list",
+        "object_id": "discovered_key",
+        "environment": "ui_environment"
       }
     },
     "vision.event": {

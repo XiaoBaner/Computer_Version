@@ -6,11 +6,12 @@
 // (PR67 §15 contract, quality scoring, local save/restore/delete, 2x PNG export).
 import { bindPortraits } from '../portraits.mjs';
 import { composeAvatarPose, createReflex } from '../reflex.mjs';
-import { buildAvatarContract, qualitySummary, validateAvatarContract } from './avatar-contract.mjs';
+import { buildAvatarContract, buildRigManifest, photoRestoreGate, qualitySummary, validateAvatarContract } from './avatar-contract.mjs';
 import {
-  saveAvatar, listAvatars, deleteAvatar, getCurrentAvatarId, setCurrentAvatarId,
+  saveAvatar, listAvatars, deleteAvatar, getAvatar, getCurrentAvatarId, setCurrentAvatarId,
   getCurrentAvatar,
 } from './avatar-store.mjs';
+import { bindPhotoUpload } from './photo-upload.mjs';
 
 const $ = (id) => document.getElementById(id);
 const PRESETS = ['psyche', 'lin', 'tang', 'he', 'yu', 'qiu'];
@@ -78,6 +79,8 @@ export function initAvatar() {
       want = cur === 'photo' || cur === 'custom' ? cur : lastCustom;
     }
     requestLook(want);
+    if (want === 'custom') setTimeout(() => { try { portraits?.sculptRefresh?.(); } catch (error) {} }, 60);
+    try { portraits?.invalidate?.(); } catch (error) {}
   }
 
   // ------------------------------------------------------------ avatar contract
@@ -102,11 +105,33 @@ export function initAvatar() {
     }
   }
 
+  function recipeHash(recipe) {
+    const text = JSON.stringify(recipe || {});
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+  }
+
   function buildContractForLook(id) {
     if (id === 'photo') {
       const rig = portraits?.photoRig?.();
       const meta = rig && rig.avatarMeta;
       if (!meta) return null;
+      let manifest = meta.rigManifest;
+      if (!manifest || manifest.version !== 2) {
+        manifest = buildRigManifest({
+          source: 'photo',
+          canvas: { width: 1086, height: 1448 },
+          anchors: meta.anchors || meta.landmarks?.anchors || {},
+          landmarks: meta.landmarks || {},
+          rig: { type: manifest?.type || 'pr65-webgl2' },
+          textures: [{ role: 'face', width: meta.landmarks?.width || 1086, height: meta.landmarks?.height || 1448, format: 'image/png' }],
+          extra: manifest?.calibration ? { calibration: manifest.calibration } : {},
+        });
+      }
       return buildAvatarContract({
         avatarId: meta.avatarId || ('local-photo-' + Date.now().toString(36)),
         source: 'photo',
@@ -114,25 +139,43 @@ export function initAvatar() {
         previewImage: thumbDataUrl(rig),
         transparentAsset: meta.transparentAsset || meta.sourceImage || '',
         landmarks: meta.landmarks || {},
-        rigManifest: meta.rigManifest || { type: 'pr65-webgl2', version: 1 },
+        rigManifest: manifest,
         quality: meta.quality || {},
+        detection: meta.detection || null,
       });
     }
     if (id === 'custom') {
       let recipe = null;
       try { recipe = JSON.parse(localStorage.getItem('psyche-forge-v1') || 'null'); } catch (error) {}
+      const manifest = buildRigManifest({
+        source: 'sculpt',
+        canvas: { width: 1060, height: 600 },
+        rig: { type: 'humanforge', storageKey: 'psyche-forge-v1', recipe },
+        recipe,
+        textures: [{ role: 'canvas', width: 1060, height: 600, format: 'canvas' }],
+        extra: { qualityApplicable: false },
+      });
+      if (!recipe) return null;
       return buildAvatarContract({
-        avatarId: 'local-sculpt',
+        avatarId: 'local-sculpt-' + recipeHash(recipe),
         source: 'sculpt',
         previewImage: canvasPreview('human-stage'),
-        rigManifest: { type: 'humanforge', version: 1, storageKey: 'psyche-forge-v1', recipe },
+        rigManifest: manifest,
         quality: {},
       });
     }
     if (PRESETS.includes(id)) {
+      const manifest = buildRigManifest({
+        source: 'preset',
+        canvas: { width: 1086, height: 1448 },
+        rig: { type: 'canvas-preset' },
+        base: id,
+        textures: [{ role: 'canvas', width: 1086, height: 1448, format: 'canvas' }],
+        extra: { qualityApplicable: false },
+      });
       return buildAvatarContract({
         avatarId: 'preset-' + id, source: 'preset',
-        rigManifest: { type: 'canvas-preset', base: id }, quality: {},
+        rigManifest: manifest, quality: {},
       });
     }
     return null;
@@ -144,7 +187,8 @@ export function initAvatar() {
     if (id === 'photo') {
       const rig = portraits?.photoRig?.();
       const meta = rig && rig.avatarMeta;
-      el.textContent = meta ? '形象质量：' + qualitySummary(meta.quality)
+      const manual = meta?.detection?.manual ? '四点人工校正（自动检测未通过） · ' : '';
+      el.textContent = meta ? manual + '形象质量：' + qualitySummary(meta.quality)
         + ((meta.qualityIssues && meta.qualityIssues.length) ? ' · ' + meta.qualityIssues.join('；') : '') : '';
     } else if (id === 'custom') {
       el.textContent = '3D 角色：本机配方已保存；2× 导出包含当前渲染画面。';
@@ -161,7 +205,16 @@ export function initAvatar() {
       const record = buildContractForLook(id);
       if (!record || !validateAvatarContract(record).ok) { updateQualityNote(id); return; }
       try {
-        await saveAvatar(record);
+        const previous = await getAvatar(record.avatarId).catch(() => null);
+        const sourceLabel = record.source === 'photo' ? '照片动态形象' : '3D 角色';
+        await saveAvatar({
+          ...record,
+          baseId: record.source,
+          label: (record.rigManifest && record.rigManifest.type === 'manual-4pt') ? '人工校正形象' : sourceLabel,
+          createdAt: previous?.createdAt || Date.now(),
+          updatedAt: Date.now(),
+          version: previous?.version || 1,
+        });
         setCurrentAvatarId(record.avatarId);
       } catch (error) {
         console.warn('保存自定义形象到本机失败', error);
@@ -176,30 +229,43 @@ export function initAvatar() {
   }
 
   async function restorePhotoRecord(record) {
-    if (!record || record.source !== 'photo' || !record.landmarks?.points || !record.transparentAsset) return false;
+    // P0-06: never resurrect manual four-point rectangles or records without
+    // persisted auto matte/mouthRig evidence; never invent quality checks.
+    const gate = photoRestoreGate(record);
+    if (!gate.ok) return false;
     try {
       const image = new Image();
       image.src = record.transparentAsset;
       await image.decode();
-      const width = record.landmarks.width || 1086;
-      const height = record.landmarks.height || 1448;
+      const width = record.landmarks?.width || 1086;
+      const height = record.landmarks?.height || 1448;
       const source = document.createElement('canvas');
       source.width = width;
       source.height = height;
       source.getContext('2d').drawImage(image, 0, 0, width, height);
+      let manifest = record.rigManifest;
       const [{ createPortrait }, vision] = await Promise.all([
         import('../portrait-rig.mjs'),
         import('../forge/models/vision_bundle.mjs'),
       ]);
       const rig = createPortrait(source, record.landmarks.points, vision.FaceLandmarker);
+      if (!manifest || manifest.version !== 2) {
+        manifest = buildRigManifest({
+          source: 'photo', canvas: { width: 1086, height: 1448 },
+          anchors: record.landmarks.anchors || {},
+          landmarks: record.landmarks,
+          rig: { type: manifest?.type || 'pr65-webgl2' },
+        });
+      }
       rig.avatarMeta = {
         avatarId: record.avatarId,
-        landmarks: record.landmarks,
-        quality: record.quality,
-        qualityIssues: [],
+        landmarks: record.landmarks || {}, anchors: record.anchors || record.landmarks?.anchors || {},
+        quality: record.quality || {},
+        qualityIssues: Array.isArray(record.detection?.issues) ? record.detection.issues.slice(0, 20) : [],
+        detection: record.detection,
         transparentAsset: record.transparentAsset,
         sourceImage: record.sourceImage || record.transparentAsset,
-        rigManifest: record.rigManifest || { type: 'pr65-webgl2', version: 1 },
+        rigManifest: manifest,
       };
       restoring = true;
       try { portraits.restorePhoto(rig); } finally { restoring = false; }
@@ -215,7 +281,8 @@ export function initAvatar() {
     const grid = $('saved-grid');
     if (!wrap || !grid) return;
     Promise.resolve(listAvatars()).then((records) => {
-      const saved = (records || []).filter((r) => r && (r.source === 'photo' || r.source === 'sculpt'));
+      const saved = (records || []).filter((r) => r && (
+        r.source === 'sculpt' || (r.source === 'photo' && photoRestoreGate(r).ok)));
       grid.replaceChildren();
       wrap.hidden = saved.length === 0;
       for (const record of saved) {
@@ -232,10 +299,13 @@ export function initAvatar() {
         const meta = document.createElement('span');
         meta.className = 'meta';
         const title = document.createElement('b');
-        title.textContent = record.source === 'photo' ? '照片动态形象' : '3D 角色';
+        const when = record.createdAt ? new Date(record.createdAt).toLocaleDateString('zh-CN') : '';
+        const base = record.label || (record.rigManifest?.type === 'manual-4pt' ? '人工校正形象'
+          : record.source === 'photo' ? '照片动态形象' : '3D 角色');
+        title.textContent = base;
         const sub = document.createElement('small');
-        sub.textContent = record.source === 'photo'
-          ? qualitySummary(record.quality) : '本机 3D 配方';
+        sub.textContent = (when ? when + ' · ' : '') + (record.source === 'photo'
+          ? qualitySummary(record.quality) : '本机 3D 配方');
         meta.append(title, sub);
         const restore = document.createElement('button');
         restore.type = 'button';
@@ -269,7 +339,9 @@ export function initAvatar() {
               localStorage.removeItem('psyche-forge-v1');
               localStorage.removeItem('psyche-avatar-preset-v1');
             } catch (error) {}
+            try { portraits?.sculptReset?.(); } catch (error) {}
             if (canvas.dataset.look === 'custom') portraits.select('psyche');
+            portraits?.invalidate?.();
           } else if (canvas.dataset.look === 'photo' && !$('remove-photo')?.hidden) {
             $('remove-photo')?.click();
           }
@@ -339,6 +411,30 @@ export function initAvatar() {
     const status = $('look-status');
     if (status) status.textContent = '形象系统初始化失败';
     return null;
+  }
+
+  // Phase 3: v4 uses the new upload wizard (preview -> detection steps -> confirm
+  // or four-point calibration) instead of the legacy one-button dialog.
+  try {
+    const oldChoose = $('choose-photo');
+    if (oldChoose && portraits) {
+      const fresh = oldChoose.cloneNode(true);
+      oldChoose.replaceWith(fresh);
+      bindPhotoUpload({
+        trigger: fresh,
+        apply: (rig) => { try { portraits.restorePhoto(rig); } catch (error) { rig.dispose?.(); throw error; } },
+        onNotice: (info) => {
+          if (info?.kind === 'photo-models-unavailable') {
+            const st = $('look-status');
+            if (st) st.textContent = info.reason === 'model_hash_mismatch'
+              ? '照片模型哈希校验失败，自动入口已禁用' : '照片模型未就绪，自动入口已禁用';
+          }
+          if (window.__psycheTelemetry) window.__psycheTelemetry.log('avatar', info?.kind || 'photo-applied', {});
+        },
+      });
+    }
+  } catch (error) {
+    console.warn('照片上传向导初始化失败，保留旧流程', error);
   }
 
   // --- custom dialog (stays inside v4; never navigates to the legacy page) ---
@@ -447,10 +543,26 @@ export function initAvatar() {
   }
   restoreInitial();
 
+  function glance() {
+    if (!portraits) return false;
+    const now = performance.now();
+    reflex.observe({ quality: 'good', events: [{ kind: 'smile_onset' }] }, now);
+    reflex.blink(now);
+    draw(now);
+    return true;
+  }
+
+  function observeVision(entry) {
+    if (!portraits || !entry) return;
+    if (reflex.observe(entry, performance.now())) draw(performance.now());
+  }
+
   return {
     setView(view) { liveView = view || null; },
     onRole,
     openCustom,
     exportCurrentAvatar,
+    glance,
+    observeVision,
   };
 }

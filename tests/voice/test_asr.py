@@ -444,11 +444,11 @@ def test_on_segment_reports_real_last_voice_not_final_time():
 def test_input_validation_and_close_semantics():
     events = Events()
     with pytest.raises(ValueError):
-        open_stream("S1", events.on_transcript, sample_rate=8000)
+        open_stream("S1", events.on_transcript, sample_rate=8000, backend="fixture")
     with pytest.raises(ValueError):
-        open_stream("", events.on_transcript)
+        open_stream("", events.on_transcript, backend="fixture")
     with pytest.raises(TypeError):
-        open_stream("S1", None)  # type: ignore[arg-type]
+        open_stream("S1", None, backend="fixture")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         open_stream("S1", events.on_transcript, backend="not-a-backend")
 
@@ -465,7 +465,7 @@ def test_input_validation_and_close_semantics():
         with pytest.raises(ValueError):
             stream.feed(pcm(20), 0, -1)
         with pytest.raises(ValueError):
-            stream.feed(pcm(2500), 0, 0)  # a single block above the 2 s cap
+            stream.feed(pcm(6100), 0, 0)  # a single block above the 6 s default cap
         stream.feed(pcm(20), 0, 0)
         assert stream.flush(2.0)
     finally:

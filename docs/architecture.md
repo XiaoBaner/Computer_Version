@@ -9,7 +9,7 @@
 
 工程目标：
 
-1. **没有凭据也能启动**：内置安全短句、文字输入与浏览器视觉可独立运行，TTS/ASR/模型逐级降级。
+1. **本地 UI 降级可无凭据启动**：显式 `--profile local-ui --no-creds`（或 `--offline`）下内置安全短句、文字输入与浏览器视觉可独立运行，TTS/ASR/模型按 `/ready` 逐级降级；默认 `--profile full` 要求完整语音答辩必要项就绪，否则非零退出。
 2. **外部依赖可替换**：对话 provider、语音 ASR/TTS、视觉分类器（ONNX 槽位）均以契约或适配层隔离。
 3. **协议可校验**：事件以 `contracts/events.v1.json` 为唯一机读来源，离线回放与 CI 同时校验 Python/JS。
 4. **隐私默认最小化**：原始摄像头画面在浏览器内处理，原始音视频/模型权重/凭据不入库。
@@ -111,9 +111,9 @@ flowchart LR
 | 组件 | 主路径 | 失败/缺失时 | 关键配置 |
 | --- | --- | --- | --- |
 | 对话生成 | DashScope `qwen-plus`（审核默认 `qwen-flash`）或环境指定 provider | 无凭据/不可达/超时/审核拒绝/门禁失败 → 预审/恢复短句轮换，安全路由不受影响 | `CONVERSATION_*` / `LLM_*`；`start-psyche.py` 读 CSV 时覆盖为 qwen 配置 |
-| 语音识别 ASR | 可选 FunASR 流式 Paraformer | 未安装/预热失败/运行错误 → `ASR_UNAVAILABLE`，继续文字输入；音频中断清空片段 | `VOICE_ASR_BACKEND`（devpack 可选安装） |
+| 语音识别 ASR | 可选 FunASR 流式 Paraformer | `local-ui` 下未安装/预热失败/运行错误 → `ASR_UNAVAILABLE`，继续文字输入；默认 `--profile full` 未就绪非零退出 | `VOICE_ASR_BACKEND`（devpack 可选安装） |
 | 语音合成 TTS | `PSYCHE_TTS_BACKEND=lab` 实验室 IndexTTS-2.5；`cloud` DashScope CosyVoice；`auto` 默认先 1.5 s 探活 lab，再试 cloud | 无可用后端或整轮音频失败/3 s 交付超时 → `TTS_UNAVAILABLE`，整轮字幕（已播保留） | `PSYCHE_TTS_BACKEND/URL/TOKEN/TRIM_SILENCE`；`PSYCHE_CREDS` |
-| 视觉 | 浏览器内 MediaPipe Worker/主线程 | 无摄像头/权限拒绝/模型加载失败 → `unavailable`，文字/语音继续；低质/撤回撤销服务端弱线索 | 离线可准备 `vision/runtime/models/`；默认回退 CDN |
+| 视觉 | 浏览器内 MediaPipe Worker/主线程 | 无摄像头/权限拒绝/模型加载失败 → `unavailable`，文字/语音继续；低质/撤回撤销服务端弱线索 | 离线可运行 `python tools/setup_vision_runtime.py` 安装并校验本地 `vision/runtime/models/`；缺失时 `/ready` 报不可用并禁用摄像头入口，不静默回退 CDN |
 | 冷启动/离线 | `start-psyche.py` / 平台启动器 / devpack | `--offline` 禁用外部生成/语音/视觉，保留内置短句、页面与记忆；`--no-creds` 保留环境变量 | `--check`、`--port`、`PSYCHE_PORT` |
 | 记忆 | SQLite 原子写入；草稿确认/编辑/丢弃；删除/撤回接口 | 冲突/过期/撤回/跨用户 → 拒绝或 404；会话关闭删除摘要 | `PSYCHE_MEMORY_DB`、`PSYCHE_SECRET_KEY`、`instance/` |
 
@@ -124,7 +124,7 @@ flowchart LR
 | `requirements-live.txt` | 本地页面 + WS + 云端客户端（Flask / flask-sock / simple-websocket / dashscope） | 是（devpack 安装这一份） |
 | `requirements.txt` | CI 与测试基线（Flask、Flask-Sock、Pillow、pytest 及锁定传递依赖） | 运行测试/CI 需要 |
 | `requirements-cv.txt` | 离线训练/旧 YOLO+ByteTrack 工具的重依赖（torch/ultralytics/OpenCV 等） | 否；浏览器端视觉不需要 |
-| `requirements-asr.txt` | 可选 FunASR 依赖（需先装 `torch==2.14.1`，见 `devpack/setup.* -WithAsr`） | 否；不装则文字输入 |
+| `requirements-asr.txt` | 可选 FunASR 依赖（需先装 `torch==2.14.1`，见 `devpack/setup.* -WithAsr`） | 否；不装仅 `local-ui` 用文字输入，`full` 非零退出 |
 | `vision/training/v2/requirements.txt` | v2 训练/评估辅助依赖 | 否 |
 
 > `devpack` 默认只装 `requirements-live.txt`，用于直接运行页面与实验室/云端语音；要运行完整 pytest，请另装 `requirements.txt`（或使用已有开发环境）。
@@ -132,8 +132,8 @@ flowchart LR
 ## 6. 运行模式与配置
 
 - **统一入口**：`start-psyche.py` 先读取可选的被忽略文件 `devpack/lab-tts.env`（只接受 `PSYCHE_TTS_*`，不覆盖已有环境、不打印值），再交给 `tools/run_local_demo.py`。
-- **启动参数**：`--check`、`--no-open`、`--port`、`--host`、`--no-creds`、`--creds PATH`、`--offline`；默认端口 8421，占用时自动顺延到 8440（显式 `--port` 或 `PSYCHE_PORT` 被占用则报错）。`start-psyche.py --host` 未强制 TLS，仅用于本机/受控演示；跨设备请使用 `python -m app --host ... --cert ... --key ...`（TLS ≥ 1.2）或 HTTPS 反向代理。
-- **实验室 TTS 外部依赖**：relay `http://10.156.0.14:5041` 或 SSH 隧道 `127.0.0.1:18440 / 8430`；token 只从环境变量/忽略文件读取，不能写入文档或日志。完整步骤见 [lab-tts-final-guide.md](lab-tts-final-guide.md)。
+- **启动档位与参数**：`--profile full`（默认，完整语音答辩，必要项/TTS/ASR/provider/模型哈希未就绪即非零退出）或 `--profile local-ui`（本地 UI 降级演示，允许缺失外部能力）；`--check`、`--no-open`、`--port`、`--host`、`--no-creds`、`--creds PATH`、`--offline`、`--preflight PATH`（默认 `~/.psyche/preflight.json`）。默认端口 8421，被占用时报错退出（不会自动顺延）。`--host` 仅接受回环地址（含 `::1` 时端口检查使用 AF_INET6 且 URL 自动加方括号），拒绝 `0.0.0.0` 明文 HTTP；跨设备请使用 `python -m app --host ... --cert ... --key ...`（TLS ≥ 1.2）或 HTTPS 反向代理。
+- **实验室 TTS 外部依赖**：relay 主机 `10.156.0.14:5041` 需使用 HTTPS relay，或本机 SSH 隧道 `127.0.0.1:18440 / 8430`（loopback HTTP 允许带 token）；带 token 的非回环明文 HTTP 被 `voice/lab.py` 拒绝。token 只从环境变量/忽略文件读取，不能写入文档或日志。完整步骤见 [lab-tts-final-guide.md](lab-tts-final-guide.md)。
 - **本地数据**：SQLite 默认 `instance/conversation.sqlite`；会话密钥 `PSYCHE_SECRET_KEY` 或 `instance/session.key`；`PSYCHE_MEMORY_DB`、`PSYCHE_AVATAR_ROOT` 可覆盖。`.gitignore` 已覆盖 `instance/`、`.venv`、`devpack/lab-tts.env`、`recordings/`、`models/`、`vision-recording-*.jsonl` 与常见视频格式（`.mp4/.mov/.webm`）；任意命名的个人音视频/截图不会自动忽略，请保存在仓库外并在提交前检查 `git status`。
 
 ## 7. 测试与 CI 地图
@@ -145,12 +145,12 @@ flowchart LR
 | 长对话回放 | `python tools/replay_long_dialogue.py` | T5/T6/T7 固定夹具 |
 | Worker 一致性 | `node vision/tools/build_worker.mjs --check` | `worker.classic.js` 与共享源同步 |
 | Node 全量 | `node --test vision/tests/*.test.mjs tests/*.test.mjs tests/web/*.test.mjs`（bash/Git Bash 展开通配符；PowerShell 请用 bash/WSL 或显式文件列表） | 视觉运行时/聚合/评估、浏览器模块、文档卫生 |
-| 开发包自检 | `python devpack/check_env.py [--probe-tts]` | Python/依赖/关键文件/实验室语音健康（不打印令牌） |
+| 开发包自检 | `python devpack/check_env.py --profile local-ui\|full [--probe-tts]` | 档位与启动器对齐；full 校验依赖/ASR/provider/TTS/模型哈希，local-ui 只要求页面基础（不打印令牌） |
 | 离线启动冒烟 | `python start-psyche.py --offline --no-open --port <port>` | `/health` 与页面/bootstrap 可用 |
 
 > `devpack` 默认只安装 `requirements-live.txt`；要运行完整 pytest，请另装 `requirements.txt`。
 
-CI（`.github/workflows/contract.yml`）：`contract` job 在 Ubuntu 24.04 + Python 3.11 安装 `requirements.txt`，执行 `pip check`、契约回放与 pytest；`vision-node` job 在 Ubuntu 24.04 + Node 20 执行 Worker `--check` 与 Node 测试。2026-12-19 发布记录（`dfc3246`）显示本地 Windows 复验 pytest 1524 passed / 1 skipped、Node 371 passed、契约 5/5、worker 检查 3280 行；随后的架构重构只归并路径与导入/文档引用，不改业务逻辑，结果以实际运行的 PR/CI 为准。
+CI（`.github/workflows/contract.yml`）：`contract` job 在 Ubuntu 24.04 + Python 3.11 安装 `requirements.txt`，执行 `pip check`、契约回放与 pytest；`vision-node` job 在 Ubuntu 24.04 + Node 24 执行 Worker `--check` 与 Node 测试。2026-12-19 发布记录（`dfc3246`）显示本地 Windows 复验 pytest 1524 passed / 1 skipped、Node 371 passed、契约 5/5、worker 检查 3280 行；随后的架构重构只归并路径与导入/文档引用，不改业务逻辑，结果以实际运行的 PR/CI 为准。
 
 ## 8. 当前明确未接线或仅为设计的能力
 

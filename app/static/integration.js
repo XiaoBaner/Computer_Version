@@ -22,6 +22,7 @@ let player;
 let stopCapture;
 let audioOutput = false;
 let audioSeq = 0;
+let audioEpoch = 0;
 const audioReplies = new Map();
 
 function addMessage(label, words) {
@@ -110,6 +111,8 @@ async function connect() {
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     socket = new WebSocket(url);
     socket.addEventListener("open", () => {
+      audioEpoch += 1;
+      audioSeq = 0;
       send("session.ready", {audio_output: audioOutput});
       memory.refresh();
     });
@@ -157,7 +160,6 @@ async function connect() {
         }
         if (event.code === "SESSION_EXPIRED") {
           pageId = crypto.randomUUID();
-          audioSeq = 0;
           if (pending && !text.value) text.value = pending.text;
           pending = null;
           socket.close();
@@ -204,11 +206,15 @@ microphone.addEventListener("click", async () => {
       stopCapture = undefined;
     } else {
       const connection = socket;
+      audioEpoch += 1;
+      audioSeq = 0;
       const stop = await audioModule.startCapture({
         onAudio(frame) {
-          if (connection === socket && socket.readyState === WebSocket.OPEN) {
-            const seq = audioSeq++;
-            if (socket.bufferedAmount < 90000) send("input.audio", {...frame, seq});
+          // Legacy entry shares the same transport rule: backpressure drops the
+          // frame without consuming seq; captions/events use the same epoch.
+          if (connection === socket && socket.readyState === WebSocket.OPEN
+              && socket.bufferedAmount <= 90000) {
+            send("input.audio", {...frame, seq: audioSeq++, epoch: audioEpoch});
           }
         },
       });

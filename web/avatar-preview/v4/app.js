@@ -9,6 +9,9 @@
   const toast = $('toast'), toastTitle = $('toast-title'), toastText = $('toast-text');
   const W = 1600, H = 900;
   const params = new URLSearchParams(location.search);
+  // /user -> 用户界面（隐藏技术参数/HUD）；/demo、/v4 与直接打开 -> 答辩界面（显示技术面板）。
+  const uiMode = (params.get('ui') === 'user' || params.get('mode') === 'user') ? 'user' : 'defense';
+  if (stage) stage.dataset.ui = uiMode;
   const OS_REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -27,7 +30,16 @@
     stage.style.setProperty('--caption-size', Number(settings.subtitleSize ?? 30) + 'px');
     stage.style.setProperty('--caption-opacity', String(Math.max(0, Math.min(1, Number(settings.subtitleOpacity ?? 100) / 100))));
     stage.classList.toggle('immersive', !!settings.immersive);
+    const exit = $('immersive-exit');
+    if (exit) exit.hidden = !settings.immersive;
     if (window.__psycheApplySettings) { try { window.__psycheApplySettings(Object.assign({}, settings)); } catch (e) {} }
+  }
+  function leaveImmersive() {
+    if (!settings.immersive) return false;
+    settings.immersive = false; store.set(SETTINGS_KEY, settings);
+    applyUiSettings();
+    if (!$('settings-window').hidden) renderSettings();
+    return true;
   }
   const ROLES = {
     psyche: { name: '普绪喀', tag: '女声 · 写实', avatar: 'psyche', voices: 'female', kind: 'photo', note: '温和、尊重边界、不评判' },
@@ -92,98 +104,98 @@
   const META = '普绪喀 · 字幕流预览 · 第 2 句';
   const SCENES = {
     lake: {
-      pos: '50% 50%', chip: '昆明 · 晴 · 13°', time: '15:40', wx: '☀', dark: false,
+      pos: '50% 50%', dark: false,
       grade: 'grade-lake', prev: '你好。', text: '今天想从哪件事聊起？', meta: META,
       title: '✦ 发现了木屋的灯', body: '它能让湖面换一种温度。', hotName: 'lake.lamp', fx: 'lake',
       gl: true, clouds: true, pass: 'clouds', rays: true, dust: true,
       hot: { x: .834, y: .742, r: 60 }
     },
     room: {
-      pos: '50% 55%', chip: '昆明 · 晴 · 15°', time: '15:40', wx: '☀', dark: false,
+      pos: '50% 55%', dark: false,
       grade: 'grade-room', prev: '你好。', text: '今天想从哪件事聊起？', meta: META,
       title: '✦ 发现了客厅的台灯', body: '灯光亮起来，房间会暖一点。', hotName: 'room.lamp', fx: 'room',
       gl: false, clouds: false, pass: 'dust', rays: true, dust: true,
       hot: { x: .330, y: .440, r: 72 }
     },
     rainy: {
-      pos: '50% 50%', chip: '昆明 · 雨 · 12°', time: '21:15', wx: '☂', dark: true,
+      pos: '50% 50%', dark: true,
       grade: 'grade-rainy', prev: '晚上好。', text: '雨还在下，慢慢说，我在听。', meta: META,
       title: '✦ 发现了窗上的雨滴', body: '点一下玻璃，雨滴会顺着往下走。', hotName: 'rainy.glass', fx: 'rainy', kind: 'glass',
       gl: false, clouds: false, pass: 'fog', rays: false, dust: false,
       hot: { x: .300, y: .450, r: 130 }
     },
     urban: {
-      pos: '50% 68%', chip: '城市 · 雪 · 2°', time: '18:40', wx: '❄', dark: true,
+      pos: '50% 68%', dark: true,
       grade: 'grade-urban', prev: '下班路上风有点冷。', text: '我陪你走到路口。', meta: META,
       title: '✦ 发现了街角的橱窗', body: '橱窗的灯亮着，雪落得很轻。', hotName: 'urban.shop', fx: 'urban',
       gl: false, clouds: false, pass: 'snow', rays: false, dust: false,
       hot: { x: .870, y: .440, r: 90 }
     },
     dian: {
-      pos: '50% 50%', chip: '昆明 · 晴 · 16°', time: '14:20', wx: '☀', dark: false,
+      pos: '50% 50%', dark: false,
       grade: 'grade-dian', prev: '你听，风从水面来。', text: '滇池今天很亮，像一块玻璃。', meta: META,
       title: '✦ 游船的灯亮了', body: '湖面又多了一点暖色。', hotName: 'dian.boat', fx: 'dian',
       gl: true, clouds: true, pass: 'clouds', rays: true, dust: true,
       hot: { x: .925, y: .420, r: 60 }, glow: { x: .925, y: .420, r: 150, rgb: [255, 196, 120], a: .5 }
     },
     forest: {
-      pos: '50% 50%', chip: '林间 · 晴 · 11°', time: '09:10', wx: '☀', dark: false,
+      pos: '50% 50%', dark: false,
       grade: 'grade-forest', prev: '早上的林子很安静。', text: '光从树叶缝里落下来了。', meta: META,
       title: '✦ 林间的光斑亮了', body: '金子一样的光落在了树干上。', hotName: 'forest.light', fx: 'forest',
       gl: false, clouds: false, pass: 'leaves', rays: true, dust: false,
       hot: { x: .270, y: .360, r: 85 }, glow: { x: .270, y: .360, r: 340, rgb: [255, 214, 140], a: .42 }
     },
     hills: {
-      pos: '50% 50%', chip: '山谷 · 多云 · 10°', time: '16:30', wx: '☁', dark: false,
+      pos: '50% 50%', dark: false,
       grade: 'grade-hills', prev: '云压得很低。', text: '等风把云吹开一点吧。', meta: META,
       title: '✦ 云缝里的阳光亮了', body: '光落在山脊上，云还在走。', hotName: 'hills.sun', fx: 'hills',
       gl: true, clouds: true, pass: 'clouds', rays: true, dust: true,
       hot: { x: .770, y: .360, r: 90 }, glow: { x: .770, y: .360, r: 320, rgb: [255, 200, 110], a: .52 }
     },
     fog: {
-      pos: '50% 50%', chip: '雾林 · 雾 · 8°', time: '07:20', wx: '☁', dark: true,
+      pos: '50% 50%', dark: true,
       grade: 'grade-fog', prev: '雾还没散。', text: '你听，林子深处有光。', meta: META,
       title: '✦ 雾里透出一点光', body: '雾慢慢散开了一条缝。', hotName: 'fog.light', fx: 'fog',
       gl: false, clouds: false, pass: 'fog', rays: true, dust: false,
       hot: { x: .710, y: .370, r: 110 }, glow: { x: .710, y: .370, r: 300, rgb: [232, 244, 232], a: .38 }
     },
     dawn: {
-      pos: '50% 50%', chip: '昆明 · 晴 · 9°', time: '06:15', wx: '☀', dark: false,
+      pos: '50% 50%', dark: false,
       grade: 'grade-dawn', prev: '天刚亮。', text: '晨雾还挂在田野上。', meta: META,
       title: '✦ 晨光漫过了山脊', body: '雾被染成了金色。', hotName: 'dawn.sun', fx: 'dawn',
       gl: false, clouds: false, pass: 'warm', rays: true, dust: false,
       hot: { x: .265, y: .360, r: 85 }, glow: { x: .265, y: .360, r: 360, rgb: [255, 190, 100], a: .5 }
     },
     sunset: {
-      pos: '50% 50%', chip: '昆明 · 晴 · 18°', time: '18:25', wx: '☀', dark: false,
+      pos: '50% 50%', dark: false,
       grade: 'grade-sunset', prev: '天色慢慢暗下来了。', text: '今天也辛苦你了。', meta: META,
       title: '✦ 晚霞更浓了一些', body: '天边像被谁点了一盏灯。', hotName: 'sunset.glow', fx: 'sunset',
       gl: false, clouds: false, pass: 'warm', rays: true, dust: false,
       hot: { x: .840, y: .780, r: 110 }, glow: { x: .840, y: .780, r: 360, rgb: [255, 140, 80], a: .42 }
     },
     night: {
-      pos: '50% 50%', chip: '昆明 · 晴 · 6°', time: '22:30', wx: '☾', dark: true,
+      pos: '50% 50%', dark: true,
       grade: 'grade-night', prev: '夜深了。', text: '星星很多，慢慢说。', meta: META,
       title: '✦ 一颗流星划过夜空', body: '快许个愿吧。', hotName: 'night.star', fx: 'night', kind: 'meteor',
       gl: false, clouds: false, pass: 'meteors', rays: false, dust: false,
       hot: { x: .220, y: .260, r: 75 }
     },
     city: {
-      pos: '50% 50%', chip: '城市 · 晴 · 14°', time: '17:50', wx: '☀', dark: false,
+      pos: '50% 50%', dark: false,
       grade: 'grade-city', prev: '城市在慢慢亮起来。', text: '每一扇窗里都有人。', meta: META,
       title: '✦ 高楼的灯亮了', body: '城市又多了一点暖色。', hotName: 'city.tower', fx: 'city',
       gl: true, clouds: true, pass: 'clouds', rays: true, dust: false,
       hot: { x: .886, y: .203, r: 65 }, glow: { x: .886, y: .203, r: 170, rgb: [255, 204, 140], a: .5 }
     },
     rain: {
-      pos: '50% 50%', chip: '城市 · 雨 · 11°', time: '18:20', wx: '☂', dark: true,
+      pos: '50% 50%', dark: true,
       grade: 'grade-rain', prev: '雨下得有点大。', text: '路上的人都走得很快。', meta: META,
       title: '✦ 车灯在雨里亮了起来', body: '雨水把红色拉成了一条街的光。', hotName: 'rain.car', fx: 'rain',
       gl: false, clouds: false, pass: 'fog', rays: false, dust: false,
       hot: { x: .860, y: .535, r: 85 }, glow: { x: .860, y: .535, r: 180, rgb: [255, 130, 70], a: .48 }
     },
     snow: {
-      pos: '50% 50%', chip: '窗边 · 雪 · -3°', time: '08:05', wx: '❄', dark: true,
+      pos: '50% 50%', dark: true,
       grade: 'grade-snow', prev: '窗外结霜了。', text: '玻璃上开出了一片森林。', meta: META,
       title: '✦ 霜花亮了一下', body: '冰晶在光里闪了闪。', hotName: 'snow.frost', fx: 'snow', kind: 'frost',
       gl: false, clouds: false, pass: 'snow', rays: true, dust: false,
@@ -503,9 +515,8 @@
       schedulePreload(key);
     }).catch((err) => { console.warn('[psyche] background failed: ' + key, err); });
     grade.className = 'scrim ' + cfg.grade;
-    $('time').textContent = cfg.time;
-    $('wx-icon').textContent = cfg.wx;
-    $('wx-text').textContent = cfg.chip;
+    // 时间与天气由 clock-weather.mjs 按真实本地时钟 / 城市天气更新，
+    // 切换场景只换背景，不再回写原型里的假 15:40。
   }
 
   function setScene(key, opts = {}) {
@@ -520,9 +531,12 @@
     resetParticles(cfg.fx);
     setText();
     buildObjectLayer(key);
+    syncSceneSpatial(key);
     hideNote();
     toast.classList.remove('show');
     if (window.__psycheSceneLife) { try { window.__psycheSceneLife.setScene(key); } catch (e) {} }
+    window.__psycheTelemetry?.log('scene', 'switch', { scene: key, name: SCENE_NAMES[key] || key, lamp: lampOn });
+    window.__psycheTelemetry?.setScene({ scene: key, name: SCENE_NAMES[key] || key, lamp: lampOn });
     if (opts.toast) showToast(cfg);
   }
 
@@ -1294,14 +1308,14 @@
     const span = ts - perf.winStart;
     if (span >= 1000) {
       perf.fps = +(perf.winFrames * 1000 / span).toFixed(1); perf.winStart = ts; perf.winFrames = 0;
-      if (settings.hud) updatePerfHud();
+      if (hudShown()) updatePerfHud();
       if (!lowPower && !reduced.matches && perf.frames > 90) {
         if (perf.fps < 42) {
           if (!perf.slowSince) perf.slowSince = ts;
           else if (ts - perf.slowSince > 2500) {
             lowPower = true; perf.lowPower = true; resizeCanvas(); reduceParticles();
             if (sceneKey === 'room') buildObjectLayer('room');
-            if (settings.hud) updatePerfHud();
+            if (hudShown()) updatePerfHud();
           }
         } else perf.slowSince = 0;
       }
@@ -1317,6 +1331,13 @@
   function updatePerfHud() {
     const s = perfSnapshot();
     $('perf-hud').textContent = 'FPS ' + s.fps + '  P95 ' + s.p95FrameMs + 'ms\n首帧 ' + s.firstFrameMs + 'ms  堆 ' + (s.heapMB == null ? 'n/a' : s.heapMB + 'MB') + '\n画布 ' + s.canvas.w + '×' + s.canvas.h + '  DPR ' + s.canvas.dpr + (s.lowPower ? '  低功耗' : '');
+  }
+  let hudOverride = null;
+  // 答辩界面默认显示性能 HUD；用户界面始终隐藏技术参数。
+  function hudShown() { return uiMode === 'user' ? false : (hudOverride === null ? true : hudOverride); }
+  function refreshHud() {
+    const el = $('perf-hud'); if (!el) return;
+    const show = hudShown(); el.hidden = !show; if (show) updatePerfHud();
   }
   let rafId = 0;
   function startLoop() { if (rafId || document.hidden) return; last = performance.now(); perf.lastTs = 0; rafId = requestAnimationFrame(frame); }
@@ -1350,8 +1371,10 @@
   const VOICE_CATALOG = { female: [['B', '小红'], ['01', '小卡'], ['13', '小优']], male: [['ao', '小奥'], ['lin', '小林']] };
   const OBJ_MANIFEST = window.SCENE_OBJECTS || {};
   const SURFACES = window.SCENE_SURFACES || {};
+  const MANIFESTS = window.SCENE_MANIFEST || {};
+  let lastObjectId = '';
   const objLayer = $('object-layer'), noteCard = $('note-card');
-  const debugOn = params.get('debug') === 'objects' || params.get('debug') === '1';
+  const debugOn = uiMode === 'defense' && (params.get('debug') === 'objects' || params.get('debug') === '1');
   let debugCv = null, debugDrawnKey = '';
   let activeObjects = [], objectEls = new Map(), noteTimer = 0, catMotion = null;
 
@@ -1524,6 +1547,28 @@
       if (lx + tw > W) lx = ax - tw - 10; if (ly < 24) ly = ay + 16;
       c.fillStyle = 'rgba(10,12,10,.8)'; c.fillRect(lx, ly - 13, tw, 18); c.fillStyle = '#ffe3a3'; c.fillText(label, lx + 5, ly);
     }
+    const manifest = MANIFESTS[sceneKey];
+    if (manifest) {
+      const rect = (region, stroke, label) => {
+        if (!region) return;
+        c.save(); c.strokeStyle = stroke; c.lineWidth = 1.8; c.setLineDash([8, 5]);
+        c.strokeRect(region.x * W, region.y * H, region.w * W, region.h * H);
+        c.setLineDash([]); c.font = 'bold 12px Consolas, monospace';
+        const tw = c.measureText(label).width + 10;
+        c.fillStyle = 'rgba(6,14,22,.78)'; c.fillRect(region.x * W + 4, region.y * H + 4, tw, 17);
+        c.fillStyle = stroke; c.fillText(label, region.x * W + 9, region.y * H + 17);
+        c.restore();
+      };
+      rect(manifest.characterSafeRegion, 'rgba(130,255,170,.95)', 'characterSafeRegion');
+      const sub = manifest.subtitleRegion;
+      if (sub) rect({ x: sub.x - sub.w / 2, y: sub.y, w: sub.w, h: sub.h }, 'rgba(140,220,255,.95)', 'subtitleRegion');
+      const dock = manifest.dockRegion;
+      if (dock) rect({ x: dock.x - dock.w / 2, y: dock.y, w: dock.w, h: dock.h }, 'rgba(200,200,210,.75)', 'dockRegion');
+      const surf = manifest.deskSurface;
+      if (surf) rect({ x: surf.x, y: surf.y, w: surf.w, h: surf.h }, 'rgba(255,180,110,.95)', 'deskSurface');
+      c.fillStyle = 'rgba(255,230,180,.9)'; c.font = '11px Consolas, monospace';
+      c.fillText('occlusion: ' + manifest.occlusionOrder.join(' → '), 18, 22);
+    }
     const hot = lampHot();
     if (hot) { c.strokeStyle = 'rgba(255,120,90,.9)'; c.setLineDash([4, 4]); c.beginPath(); c.arc(hot.x, hot.y, hot.r, 0, Math.PI * 2); c.stroke(); c.setLineDash([]); }
   }
@@ -1582,9 +1627,10 @@
     }
     if (key === 'room') initRoomObjects();
     drawObjectDebug();
-    if (settings.hud) updatePerfHud();
+    if (hudShown()) updatePerfHud();
   }
   function activateObject(def, el) {
+    lastObjectId = def.id;
     switch (def.click) {
       case 'toggle-lamp': {
         lampOn = !lampOn; stage.classList.toggle('lit', lampOn);
@@ -1670,6 +1716,7 @@
       case 'meteor': { spawnMeteor(); spawnMeteor(); pulseEl(el); break; }
     }
     if (window.__psycheSceneLife) { try { window.__psycheSceneLife.objectClick(def, el); } catch (e) {} }
+    window.__psycheTelemetry?.log('object', 'click', { scene: sceneKey, id: def.id, click: def.click || '', discovered: !!def.discoveryKey });
     if (def.discoveryKey) {
       discoverOnce(def.discoveryKey, def.toast && def.toast.title, def.toast && def.toast.body);
       if (discovered.has(def.discoveryKey)) el.classList.add('discovered');
@@ -1690,6 +1737,104 @@
     if (!noteCard) return;
     noteCard.hidden = true; clearTimeout(noteTimer);
     const b = objectEls.get('room.memo'); if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  // ------------------------------------------------------------ central desk layer (SceneManifest)
+  function syncSceneSpatial(key) {
+    const manifest = MANIFESTS[key];
+    const desk = $('desk-layer');
+    const hasDesk = !!(manifest && manifest.deskSurface);
+    if (desk) desk.hidden = !hasDesk;
+    stage.dataset.desk = hasDesk ? 'on' : 'off';
+    if (manifest && manifest.characterSafeRegion) {
+      const safe = manifest.characterSafeRegion;
+      avatarWrap.style.setProperty('--safe-x', safe.x.toFixed(3));
+      avatarWrap.style.setProperty('--safe-y', safe.y.toFixed(3));
+      avatarWrap.style.setProperty('--safe-w', safe.w.toFixed(3));
+      avatarWrap.style.setProperty('--safe-h', safe.h.toFixed(3));
+    }
+  }
+  const DESK_DEFS = {
+    memo: { id: 'desk.memo', scene: 'desk', interactive: true, label: '桌面便签', anchor: { x: .351, y: .707 }, surfaceId: 'desk-surface' },
+    tea: { id: 'desk.tea', scene: 'desk', interactive: true, label: '桌上的茶杯', anchor: { x: .426, y: .713 }, surfaceId: 'desk-surface' },
+    record: { id: 'desk.record', scene: 'desk', interactive: true, label: '桌上的唱片机', anchor: { x: .537, y: .668 }, surfaceId: 'desk-surface' },
+    envelope: { id: 'desk.envelope', scene: 'desk', interactive: true, label: '封好的回信', anchor: { x: .648, y: .713 }, surfaceId: 'desk-surface' },
+  };
+  let memoDialog = null;
+  function openMemoDialog() {
+    if (!memoDialog) {
+      memoDialog = document.createElement('dialog');
+      memoDialog.id = 'memo-dialog';
+      memoDialog.setAttribute('aria-labelledby', 'memo-title');
+      memoDialog.innerHTML = '<form method="dialog" autocomplete="off"><h3 id="memo-title">给自己留句话</h3>'
+        + '<textarea maxlength="80" rows="2" placeholder="写一件想记住的小事…" aria-label="便签内容"></textarea>'
+        + '<label><input type="checkbox"> 写进结束时的回信</label>'
+        + '<small>仅本次页面可见，不发送给数字人；结束时随回信一起收好。</small>'
+        + '<div class="memo-row"><button type="button" data-memo-clear>清空</button><button type="button" data-memo-cancel>取消</button><button type="submit" class="primary">放回桌上</button></div></form>';
+      document.body.append(memoDialog);
+      const form = memoDialog.querySelector('form');
+      const field = memoDialog.querySelector('textarea');
+      const check = memoDialog.querySelector('input[type="checkbox"]');
+      const close = () => { if (memoDialog.open) memoDialog.close(); };
+      memoDialog.querySelector('[data-memo-cancel]').onclick = close;
+      memoDialog.querySelector('[data-memo-clear]').onclick = () => { field.value = ''; check.checked = false; field.focus(); };
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = field.value.trim();
+        window.__psycheSceneLife?.setNote(text, check.checked);
+        const memoBtn = objectEls.get('desk.memo') || document.querySelector('#desk-layer [data-desk="memo"]');
+        if (memoBtn) memoBtn.classList.toggle('has-note', !!text);
+        const envBtn = document.querySelector('#desk-layer [data-desk="envelope"]');
+        if (envBtn) envBtn.classList.toggle('has-letter', !!text);
+        close();
+        showToast({ title: text ? '便签已放好' : '便签已清空', body: text ? (check.checked ? '这段话会写进结束时的回信。' : '便签留在桌上的原处。') : '桌面又恢复干净了。' });
+        window.__psycheTelemetry?.log('object', 'memo-saved', { scene: sceneKey, chars: text.length, include: check.checked });
+      });
+      memoDialog.addEventListener('click', (e) => { if (e.target === memoDialog) close(); });
+    }
+    const flags = (window.__psycheSceneLife && window.__psycheSceneLife.state ? window.__psycheSceneLife.state().flags : {}) || {};
+    const field = memoDialog.querySelector('textarea');
+    const check = memoDialog.querySelector('input[type="checkbox"]');
+    field.value = flags.note || '';
+    check.checked = !!flags.includeNote;
+    memoDialog.showModal();
+    field.focus();
+  }
+  function activateDesk(key, btn, def) {
+    lastObjectId = def.id;
+    if (key === 'memo') {
+      openMemoDialog();
+      window.__psycheTelemetry?.log('object', 'click', { scene: sceneKey, id: def.id, click: 'desk.memo' });
+      return;
+    }
+    if (key === 'tea') {
+      btn.classList.remove('is-hot'); void btn.offsetWidth; btn.classList.add('is-hot');
+      clearTimeout(btn._heat);
+      btn._heat = setTimeout(() => btn.classList.remove('is-hot'), 4600);
+    } else if (key === 'record') {
+      const on = !btn.classList.contains('playing');
+      btn.classList.toggle('playing', on);
+      btn.setAttribute('aria-pressed', String(on));
+    } else if (key === 'envelope') {
+      btn.classList.add('has-letter');
+    }
+    if (window.__psycheSceneLife) {
+      try { window.__psycheSceneLife.objectClick(def, btn); } catch (e) {}
+    }
+    window.__psycheTelemetry?.log('object', 'click', { scene: sceneKey, id: def.id, click: 'desk.' + key });
+    if (key === 'envelope') {
+      setTimeout(() => { try { window.__psycheSceneLife?.previewLetter?.(); } catch (e) {} }, 90);
+    }
+  }
+  function initDeskLayer() {
+    const layer = $('desk-layer');
+    if (!layer) return;
+    layer.querySelectorAll('.desk-item').forEach((btn) => {
+      const key = btn.dataset.desk;
+      const def = DESK_DEFS[key];
+      if (!def) return;
+      btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      btn.addEventListener('click', (e) => { e.stopPropagation(); activateDesk(key, btn, def); });
+    });
   }
   function initRoomObjects() {
     const catEl = objectEls.get('room.cat');
@@ -1783,21 +1928,45 @@
   // v4 — top menu popovers, draggable Liquid Glass windows, settings
   // =====================================================================
   const bgPop = $('bg-popover'), voicePop = $('voice-popover'), endPop = $('end-popover');
+  const historyPop = $('history-popover');
   const settingsWin = $('settings-window'), profileWin = $('profile-window');
   const winState = store.get(WIN_KEY, {});
-  function hidePopovers(except) { for (const p of [bgPop, voicePop, endPop]) if (p !== except) p.hidden = true; }
+  const escapeHtml = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const popovers = () => [bgPop, voicePop, endPop, historyPop].filter(Boolean);
+  function hidePopovers(except) { for (const p of popovers()) if (p !== except) p.hidden = true; }
   function togglePopover(pop) {
     const show = pop.hidden; hidePopovers(pop); pop.hidden = !show;
     if (!show) return;
-    if (pop === bgPop) renderBgPopover(); else if (pop === voicePop) renderVoicePopover(); else renderEndPopover();
+    if (pop === bgPop) renderBgPopover(); else if (pop === voicePop) renderVoicePopover();
+    else if (pop === historyPop) renderHistoryPopover(); else renderEndPopover();
   }
+  function renderHistoryPopover() {
+    if (!historyPop) return;
+    const items = window.__psycheConversation ? window.__psycheConversation() : null;
+    let html = '<h3>对话记录 <span class="sub" style="font-weight:400;margin-left:6px">本次会话</span></h3>';
+    if (!Array.isArray(items) || !items.length) {
+      html += '<div class="history-empty">' + (window.__psycheConversation
+        ? '还没有对话记录，先说一句话吧。'
+        : '本地交互原型未连接会话，暂无真实对话记录。') + '</div>';
+    } else {
+      const roleName = window.__psycheRoleName ? window.__psycheRoleName() : '普绪喀';
+      html += '<div class="history-list">';
+      for (const item of items) {
+        const user = item.role === 'user';
+        html += '<div class="history-item ' + (user ? 'user' : 'assistant') + '"><b>' + escapeHtml(user ? '你' : roleName) + '</b><p>' + escapeHtml(item.text) + '</p></div>';
+      }
+      html += '</div>';
+    }
+    historyPop.innerHTML = html;
+  }
+  window.__psycheRenderHistory = () => { if (historyPop && !historyPop.hidden) renderHistoryPopover(); };
   function renderBgPopover() {
     let html = '<h3>选择背景 <span class="sub" style="font-weight:400;margin-left:6px">14 个实拍场景 · 当前：' + (SCENE_NAMES[sceneKey] || sceneKey) + '</span></h3><div class="bg-grid">';
     for (const k of keys) {
       const thumb = assetUrl('thumbs', k) || assetUrl('bg', k);
       html += '<button type="button" class="bg-item' + (k === sceneKey ? ' active' : '') + '" data-bg="' + k + '" aria-label="切换到' + (SCENE_NAMES[k] || k) + '"><img src="' + thumb + '" alt="" loading="lazy"><b>' + (SCENE_NAMES[k] || k) + '</b></button>';
     }
-    html += '</div><button type="button" class="bg-scenery-btn" id="bg-open-scenery">用摄像头 / 当地时间 / 原房间 帮我配景…</button>';
+    html += '</div><button type="button" class="bg-scenery-btn" id="bg-open-scenery">手动场景 / 当地时间 / 原房间…</button>';
     bgPop.innerHTML = html;
     bgPop.querySelectorAll('[data-bg]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.bg; hidePopovers(); if (k !== sceneKey) setScene(k); else renderBgPopover();
@@ -1805,11 +1974,16 @@
     bgPop.querySelector('#bg-open-scenery')?.addEventListener('click', () => {
       hidePopovers();
       if (window.__psycheOpenScenery) window.__psycheOpenScenery();
-      else if (window.__psycheToast) window.__psycheToast({ title: '自动配景', body: '配景模块尚未加载完成，请稍后重试。' });
+      else if (window.__psycheToast) window.__psycheToast({ title: '场景与环境建议', body: '配景模块尚未加载完成，请稍后重试。' });
     });
   }
   function roleVoiceRule(group) {
     return group === 'male' ? '男角色可选：小奥 / 小林' : group === 'all' ? '该角色可使用全部可用音色' : '女角色可选：小红 / 小卡 / 小优';
+  }
+  function voiceUnavailableReason(reason) {
+    return reason === 'not_deployed' ? '服务端未部署'
+      : reason === 'server_unhealthy' ? '语音服务未就绪'
+      : reason === 'unavailable' ? '未通过服务端自检' : '当前不可用';
   }
   function voiceList() {
     const id = currentRoleId(), group = roleOf(id).voices;
@@ -1869,12 +2043,19 @@
     html += '<div class="voice-current"><span><b>' + role.name + '</b> · ' + role.tag + '</span><button type="button" data-open-role>切换角色</button></div>';
     const rule = roleVoiceRule(role.voices);
     html += '<div class="sub" style="margin-bottom:4px">' + rule + (live ? ' · 只显示后端清单里真实可用的音色' : '') + '</div>';
+    const catalog = live && typeof live.catalog === 'function' ? live.catalog(role.voices) : [];
+    const unavailable = catalog.filter((entry) => !entry.available && !list.some((x) => x[0] === entry.id));
     if (!list.length) html += '<div class="sub" data-voice-note>该角色在当前音色清单中暂无可用音色，不会用其它角色的声音代替。</div>';
     else {
       html += '<div class="voice-row voice-lines">';
       for (const [id, name] of list) html += '<div class="voice-line"><button type="button" class="voice-item" data-voice="' + id + '" aria-pressed="' + (id === cur) + '">' + name + '</button><button type="button" class="voice-preview" data-preview="' + id + '"' + (live ? '' : ' disabled title="需连接真实后端"') + '>试听</button></div>';
       html += '</div><div class="sub" data-voice-note>当前音色：' + ((list.find((x) => x[0] === cur) || list[0])[1]) + '</div>';
       html += '<div class="sub voice-preview-status" data-preview-status role="status"></div>';
+    }
+    if (unavailable.length) {
+      html += '<div class="voice-row voice-lines voice-unavailable">';
+      for (const entry of unavailable) html += '<div class="voice-line"><button type="button" class="voice-item" disabled aria-disabled="true" data-voice-unavailable="' + entry.id + '" title="' + voiceUnavailableReason(entry.reason) + '">' + (entry.name || entry.id) + ' · 不可用</button><span class="sub">' + voiceUnavailableReason(entry.reason) + '</span></div>';
+      html += '</div>';
     }
     voicePop.innerHTML = html;
     const openBtn = voicePop.querySelector('[data-open-role]');
@@ -1904,16 +2085,20 @@
   }
   function renderProfile() {
     const rows = allDiscoverables(), found = rows.filter((r) => discovered.has(r.key)).length;
-    let body = '<div id="profile-discovered"><div style="margin-bottom:8px">已发现 <b>' + found + '</b> / ' + rows.length + ' 个场景物件</div><div class="disc-list">';
+    // Keep each id unique: the discovered list is refreshed in place and
+    // #profile-letter / #profile-memory are only inserted once as siblings.
+    let discoveredHtml = '<div style="margin-bottom:8px">已发现 <b>' + found + '</b> / ' + rows.length + ' 个场景物件</div><div class="disc-list">';
     for (const r of rows) {
       const ok = discovered.has(r.key);
-      body += '<div class="disc-row' + (ok ? ' found' : '') + '"><span>' + (SCENE_NAMES[r.scene] || r.scene) + ' · ' + r.label + '</span><em>' + (ok ? '已发现' : '未发现') + '</em></div>';
+      discoveredHtml += '<div class="disc-row' + (ok ? ' found' : '') + '"><span>' + (SCENE_NAMES[r.scene] || r.scene) + ' · ' + r.label + '</span><em>' + (ok ? '已发现' : '未发现') + '</em></div>';
     }
-    body += '</div><div class="sub">发现记录仅保存在本机浏览器（localStorage），重复点击不会重复提示。</div></div><div id="profile-letter"></div><div id="profile-memory"></div>';
-    if (profileWin.querySelector('#profile-discovered')) {
-      profileWin.querySelector('#profile-discovered').innerHTML = body.slice('<div id="profile-discovered">'.length, body.lastIndexOf('<div id="profile-memory">'));
+    discoveredHtml += '</div><div class="sub">发现记录仅保存在本机浏览器（localStorage），重复点击不会重复提示。</div>';
+    const existing = profileWin.querySelector('#profile-discovered');
+    if (existing) {
+      existing.innerHTML = discoveredHtml;
     } else {
-      profileWin.innerHTML = '<div class="win-head" data-win-head><b>我的档案</b><button type="button" data-win-pin aria-pressed="false" title="固定位置">钉</button><button type="button" data-win-close title="关闭">×</button></div><div class="win-body">' + body + '</div>';
+      profileWin.innerHTML = '<div class="win-head" data-win-head><b>我的档案</b><button type="button" data-win-pin aria-pressed="false" title="固定位置">钉</button><button type="button" data-win-close title="关闭">×</button></div>'
+        + '<div class="win-body"><div id="profile-discovered">' + discoveredHtml + '</div><div id="profile-letter"></div><div id="profile-memory"></div></div>';
       bindWindow(profileWin, 'profile', { x: 1188, y: 126 });
     }
     let letterHost = profileWin.querySelector('#profile-letter');
@@ -1939,16 +2124,29 @@
     let html = '<div class="win-head" data-win-head><b>设置</b><button type="button" data-win-pin aria-pressed="false" title="固定位置">钉</button><button type="button" data-win-close title="关闭">×</button></div><div class="win-body">';
     html += '<div class="set-section"><b>音量</b>' + toggle('ambientEnabled', '环境声') + toggle('musicEnabled', '背景音乐') + range('masterVolume', '主音量', 0, 100, '%') + range('voiceVolume', '人声音量', 0, 100, '%') + range('ambientVolume', '环境音量', 0, 100, '%') + range('musicVolume', '背景音乐音量', 0, 100, '%') + '</div>';
     html += '<div class="set-section"><b>字幕</b>' + range('subtitleSize', '字幕字号', 22, 48, 'px') + range('subtitleOpacity', '字幕透明度', 40, 100, '%') + '</div>';
+    const cw = window.__psycheClockWeather;
+    const cwState = cw && cw.state ? cw.state() : null;
+    let savedCity = '';
+    try { savedCity = localStorage.getItem('psyche-display-city') || ''; } catch (e) {}
+    const cityPlaceholder = cwState && cwState.coords ? '当前位置' : '昆明';
+    const weatherInfo = cw && cw.info ? cw.info() : '按城市查询实时天气与当地时间 · Open-Meteo';
+    html += '<div class="set-section"><b>时间与天气</b>';
+    html += '<div class="set-row"><span>显示城市</span><span class="city-edit"><input type="text" id="setting-city" maxlength="12" placeholder="' + escapeHtml(cityPlaceholder) + '" value="' + escapeHtml(savedCity) + '" aria-label="显示城市"><button type="button" data-locate-city>使用当前位置</button></span></div>';
+    html += '<div class="sub" data-weather-info role="status">' + escapeHtml(weatherInfo || '按城市查询实时天气与当地时间 · Open-Meteo') + '</div></div>';
     html += '<div class="set-section"><b>交互与设备</b>';
     html += '<div class="set-row"><span>动效</span><span><button type="button" data-motion="full" aria-pressed="' + (settings.motion !== 'reduce') + '">标准</button> <button type="button" data-motion="reduce" aria-pressed="' + (settings.motion === 'reduce') + '">减少</button></span></div>';
-    html += '<div class="set-row"><span>性能 HUD（快捷键 P）</span><button type="button" data-hud aria-pressed="' + !!settings.hud + '">' + (settings.hud ? '已显示' : '隐藏') + '</button></div>';
-    html += toggle('immersive', '沉浸模式') + toggle('autoListen', '自动监听（播报时静音麦克风，结束后恢复）') + toggle('camera', '摄像头视觉开关');
+    if (uiMode === 'defense') html += '<div class="set-row"><span>性能 HUD（快捷键 P）</span><button type="button" data-hud aria-pressed="' + hudShown() + '">' + (hudShown() ? '已显示' : '隐藏') + '</button></div>';
+    const bootFeatures = window.__psycheBootFeatures;
+    const cameraSetting = bootFeatures && bootFeatures.vision === false
+      ? '<div class="set-row"><span>摄像头视觉开关</span><span class="sub">后端未启用视觉（features.vision=false）</span></div>'
+      : toggle('camera', '摄像头视觉开关');
+    html += toggle('immersive', '沉浸模式') + toggle('autoListen', '自动监听（播报时静音麦克风，结束后恢复）') + cameraSetting;
     html += '<div class="sub" data-mode-note>' + (settings.autoListen ? '麦克风模式：自动监听' : '麦克风模式：手动') + ' · 当前模式可在麦克风按钮上查看</div>';
     html += '</div>';
     html += '<div class="set-row"><span>发现记录</span><button type="button" data-reset-disc>清除（' + discovered.size + '）</button></div>';
     html += '<div class="set-row"><span>窗口位置</span><button type="button" data-reset-win>重置</button></div>';
-    html += '<div class="set-row"><span>资源</span><span class="sub">本场景 ' + (assetBytes('bg', sceneKey) / 1024).toFixed(0) + ' KB · 画布 ' + s.canvas.w + '×' + s.canvas.h + ' · DPR ' + s.canvas.dpr + '</span></div>';
-    html += '<div class="sub" style="margin-top:8px">设置与发现记录保存在本机浏览器；环境/音乐音量在对应音频模块接入后生效，未连接时界面不会伪造播放。</div></div>';
+    if (uiMode === 'defense') html += '<div class="set-row"><span>资源</span><span class="sub">本场景 ' + (assetBytes('bg', sceneKey) / 1024).toFixed(0) + ' KB · 画布 ' + s.canvas.w + '×' + s.canvas.h + ' · DPR ' + s.canvas.dpr + '</span></div>';
+    html += '<div class="sub" style="margin-top:8px">设置与发现记录保存在本机浏览器；音量与字幕设置在下次打开时继续生效。</div></div>';
     settingsWin.innerHTML = html;
     bindWindow(settingsWin, 'settings', { x: 1188, y: 126 });
     settingsWin.querySelectorAll('[data-setting]').forEach((input) => input.addEventListener('input', () => {
@@ -1971,9 +2169,10 @@
       if (sceneKey === 'room') buildObjectLayer('room');
       renderSettings();
     }));
-    settingsWin.querySelector('[data-hud]').addEventListener('click', () => {
-      settings.hud = !settings.hud; store.set(SETTINGS_KEY, settings);
-      $('perf-hud').hidden = !settings.hud; if (settings.hud) updatePerfHud();
+    settingsWin.querySelector('[data-hud]')?.addEventListener('click', () => {
+      if (uiMode !== 'defense') return;
+      hudOverride = !hudShown(); settings.hud = hudOverride; store.set(SETTINGS_KEY, settings);
+      refreshHud();
       renderSettings();
     });
     settingsWin.querySelector('[data-reset-disc]').addEventListener('click', () => {
@@ -1984,7 +2183,30 @@
       store.del(WIN_KEY); for (const k of Object.keys(winState)) delete winState[k];
       placeWindow(settingsWin, 'settings', { x: 1188, y: 126 }); placeWindow(profileWin, 'profile', { x: 1188, y: 126 });
     });
+    const cityInput = settingsWin.querySelector('#setting-city');
+    const applyCity = async () => {
+      if (!cw || !cityInput) return;
+      const name = cityInput.value.trim();
+      if (!name) { cityInput.value = ''; }
+      await cw.setCity(name);
+      renderSettings();
+    };
+    cityInput?.addEventListener('change', applyCity);
+    cityInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyCity(); } });
+    const locateBtn = settingsWin.querySelector('[data-locate-city]');
+    locateBtn?.addEventListener('click', async () => {
+      if (!cw) return;
+      locateBtn.disabled = true; locateBtn.textContent = '定位中…';
+      const result = await cw.locate();
+      renderSettings();
+      if (!result.ok) showToast({ title: '无法使用当前位置', body: result.message });
+    });
   }
+  window.__psycheWeatherChanged = () => {
+    if (settingsWin.hidden) return;
+    if (document.activeElement && document.activeElement.id === 'setting-city') return;
+    renderSettings();
+  };
   function placeWindow(win, key, def) {
     const st = winState[key] || {};
     win.style.left = (st.x != null ? st.x : def.x) + 'px';
@@ -2038,19 +2260,25 @@
       const opening = profileWin.hidden; hidePopovers();
       if (opening) openWindow(profileWin, renderProfile); else profileWin.hidden = true;
     });
+    const historyBtn = $('v4-history');
+    if (historyBtn) historyBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePopover(historyPop); });
     document.addEventListener('pointerdown', (e) => {
-      if (!e.target.closest || (!e.target.closest('.popover') && !e.target.closest('.top') && !e.target.closest('.float-win') && !e.target.closest('.note-card'))) hidePopovers();
+      if (!e.target.closest || (!e.target.closest('.popover') && !e.target.closest('.top') && !e.target.closest('.float-win') && !e.target.closest('.note-card') && !e.target.closest('#v4-history'))) hidePopovers();
     });
+    $('immersive-exit')?.addEventListener('click', leaveImmersive);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { hidePopovers(); settingsWin.hidden = true; profileWin.hidden = true; hideNote(); }
-      if ((e.key === 'p' || e.key === 'P') && !e.target.closest('input,textarea')) {
-        settings.hud = !settings.hud; store.set(SETTINGS_KEY, settings);
-        $('perf-hud').hidden = !settings.hud; if (settings.hud) updatePerfHud();
+      if (e.key === 'Escape') {
+        if (leaveImmersive()) return;
+        hidePopovers(); settingsWin.hidden = true; profileWin.hidden = true; hideNote();
+      }
+      if ((e.key === 'p' || e.key === 'P') && uiMode === 'defense' && !e.target.closest('input,textarea')) {
+        hudOverride = !hudShown(); settings.hud = hudOverride; store.set(SETTINGS_KEY, settings);
+        refreshHud();
         if (!settingsWin.hidden) renderSettings();
       }
     });
   }
-  $('perf-hud').hidden = !settings.hud;
+  refreshHud();
   stage.classList.toggle('reduce-motion', reduceOverride);
   wireMenu();
   window.__psycheToast = showToast;
@@ -2061,6 +2289,12 @@
   window.__psycheRoleName = () => roleOf(currentRoleId()).name;
   window.__psycheRoleGroup = (id) => roleOf(id || currentRoleId()).voices;
   window.__psycheSetRole = applyRole;
+  window.__psycheSetCameraState = (on) => {
+    const want = !!on;
+    if (settings.camera === want) return;
+    settings.camera = want; store.set(SETTINGS_KEY, settings);
+    if (!settingsWin.hidden) renderSettings();
+  };
   window.__psycheAssetUrl = assetUrl;
   window.__psyche = {
     version: 4,
@@ -2073,7 +2307,11 @@
     scene: () => sceneKey,
     sceneName: () => SCENE_NAMES[sceneKey] || sceneKey,
     setScene: (k) => setScene(k),
-    surfaces: () => SURFACES[sceneKey] || {}
+    surfaces: () => SURFACES[sceneKey] || {},
+    lastObject: () => lastObjectId,
+    manifest: (key) => MANIFESTS[key || sceneKey] || null,
+    manifests: () => MANIFESTS,
+    initDesk: () => initDeskLayer()
   };
   window.__psychePerf = perfSnapshot;
 
@@ -2128,7 +2366,109 @@
     rafId = requestAnimationFrame(frame);
   }
 
+  // ------------------------------------------------------------ defense panel (答辩界面)
+  function setupDefensePanel() {
+    const panel = $('defense-panel'), body = $('defense-body');
+    if (!panel || !body) return;
+    if (uiMode !== 'defense') { panel.hidden = true; return; }
+    panel.hidden = false;
+    let lastHtml = '';
+    const fmt = (value) => (value == null || value === '' ? '—' : String(value));
+    const clock = (at) => {
+      try {
+        const d = new Date(at);
+        return d.toLocaleTimeString('zh-CN', { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+      } catch (e) { return String(at); }
+    };
+    function renderDefense() {
+      if (document.hidden) return;
+      const tel = window.__psycheTelemetry;
+      const snap = tel && tel.snapshot ? tel.snapshot() : { events: [], turns: [], vision: {}, scene: {}, audio: {}, model: {} };
+      const s = perfSnapshot();
+      const life = window.__psycheSceneLife;
+      const lifeState = life && life.state ? life.state() : {};
+      const profile = life && life.profile ? life.profile() : {};
+      const mix = life && life.mix ? life.mix() : {};
+      const current = window.__psycheGetSettings ? window.__psycheGetSettings() : settings;
+      const v = snap.vision || {};
+      const vState = v.state || {};
+      const vDebug = v.debug || {};
+      const vObs = v.lastObservation || {};
+      const spatial = (window.SCENE_MANIFEST && window.SCENE_MANIFEST[sceneKey]) || null;
+      const safe = spatial && spatial.characterSafeRegion;
+      const desk = spatial && spatial.deskSurface;
+      const rows = [];
+      rows.push('<section><h4>视觉算法</h4>'
+        + '<div>MediaPipe FaceLandmarker 468 点 · 本机表情/行为规则</div>'
+        + '<div>摄像头 <b>' + escapeHtml(fmt(v.cameraState)) + '</b> · 质量 ' + escapeHtml(fmt(vState.quality || vDebug.quality)) + ' · 事件 ' + escapeHtml(fmt(vState.event || vObs.event)) + '</div>'
+        + '<div>置信度 ' + escapeHtml(fmt(vState.confidence ?? vObs.confidence)) + ' · 帧率 ' + escapeHtml(fmt(v.fps)) + ' FPS · ' + escapeHtml(fmt(v.delegate)) + (v.useWorker ? ' · Worker' : v.useWorker === false ? ' · 主线程' : '') + '</div>'
+        + '<div>校准 ' + (v.calibrated ? '已完成' : '—') + ' · 人脸 ' + escapeHtml(fmt(vDebug.face)) + ' · 亮度 ' + escapeHtml(fmt(vDebug.brightness)) + ' · 偏转 ' + escapeHtml(fmt(vDebug.yaw)) + '</div>'
+        + (v.lastError ? '<div class="def-warn">视觉提示：' + escapeHtml(v.lastError) + '</div>' : '')
+        + '</section>');
+      rows.push('<section><h4>场景状态</h4>'
+        + '<div>场景 <b>' + escapeHtml(SCENE_NAMES[sceneKey] || sceneKey) + '</b> · 角色 ' + escapeHtml(window.__psycheRoleName ? window.__psycheRoleName() : '—') + ' · 物件 ' + activeObjects.length + '（可交互 ' + activeObjects.filter((o) => o.interactive !== false).length + '）</div>'
+        + '<div>characterSafeRegion ' + (safe ? escapeHtml(JSON.stringify(safe)) : '—') + '</div>'
+        + '<div>deskSurface ' + (desk ? escapeHtml(JSON.stringify(desk)) : '—') + '</div>'
+        + '<div>环境 ' + escapeHtml(fmt(profile.ambience)) + ' · 风 ' + escapeHtml(fmt(mix.windGain)) + ' · 音乐 ' + escapeHtml(fmt(mix.musicGain)) + ' · Duck ' + escapeHtml(fmt(mix.ducking)) + ' · 音频引擎 ' + escapeHtml(fmt(lifeState.engineState)) + '</div>'
+        + '<div>已发现 ' + discovered.size + ' 个物件 · 播报 ' + (current.voiceEnabled === false ? '关' : (snap.audio && snap.audio.speechOn ? '开' : '关')) + ' · 音色 ' + escapeHtml(fmt((snap.audio && snap.audio.voiceId) || '—')) + '</div>'
+        + '</section>');
+      const turns = snap.turns || [];
+      let turnHtml = '<section><h4>TTS / 轮次时延（客户端观测）</h4>';
+      if (!turns.length) turnHtml += '<div class="def-muted">等待对话…</div>';
+      for (const rec of turns.slice(0, 4)) {
+        const l = rec.latency || {};
+        turnHtml += '<div class="def-turn"><b>' + escapeHtml(String(rec.turnId || '').slice(0, 8)) + '</b> ' + escapeHtml(rec.errorCode || 'OK')
+          + '<span>提交→首字 ' + escapeHtml(fmt(l.submitToFirstDelta)) + 'ms · 文本→首音频 ' + escapeHtml(fmt(l.firstTextToFirstAudio)) + 'ms · 音频→播放 ' + escapeHtml(fmt(l.firstAudioToPlayback)) + 'ms · 总 ' + escapeHtml(fmt(l.totalMs)) + 'ms</span></div>';
+      }
+      turnHtml += '<div class="def-muted">服务端 turn_timing 日志含 sceneId/voiceId/firstAudioAt/errorCode，与客户端观测互补。</div></section>';
+      rows.push(turnHtml);
+      rows.push('<section><h4>性能</h4><div>' + escapeHtml(s.fps) + ' FPS · P95 帧 ' + escapeHtml(s.p95FrameMs) + 'ms · 首帧 ' + escapeHtml(s.firstFrameMs) + 'ms · 堆 ' + escapeHtml(fmt(s.heapMB)) + 'MB · 画布 ' + s.canvas.w + '×' + s.canvas.h + ' · DPR ' + s.canvas.dpr + '</div></section>');
+      const ready = window.__psycheReadiness;
+      const build = window.__psycheBuild;
+      if (ready) {
+        let readyHtml = '<section><h4>服务就绪 / 构建</h4><div>build '
+          + escapeHtml(fmt(build && build.commit ? String(build.commit).slice(0, 12) : '—'))
+          + ' · 前端 ' + escapeHtml(fmt(build && build.frontend_hash))
+          + ' · <b>' + escapeHtml(ready.ready ? '全部必要项就绪' : '存在未就绪项') + '</b></div>';
+        for (const [name, item] of Object.entries(ready.components || {})) {
+          readyHtml += '<div>' + escapeHtml(name) + ' <b>' + escapeHtml(fmt(item.state || (item.ready ? 'ready' : 'unavailable')))
+            + '</b>' + (item.reason ? ' · ' + escapeHtml(String(item.reason)) : '') + '</div>';
+        }
+        readyHtml += '<div>可用音色 ' + escapeHtml((ready.voices || []).map((v) => v.id).join(' / ') || '无') + '</div></section>';
+        rows.push(readyHtml);
+      }
+      let logHtml = '<section><h4>事件日志</h4><div class="def-log">';
+      const events = (snap.events || []).slice(-16).reverse();
+      if (!events.length) logHtml += '<div class="def-muted">暂无事件</div>';
+      for (const ev of events) {
+        const rest = Object.assign({}, ev); delete rest.at; delete rest.source; delete rest.type;
+        let text = '';
+        try { text = JSON.stringify(rest); } catch (e) { text = ''; }
+        if (text.length > 110) text = text.slice(0, 107) + '…';
+        logHtml += '<div><time>' + escapeHtml(clock(ev.at)) + '</time> <b>' + escapeHtml(ev.source + '.' + ev.type) + '</b> ' + escapeHtml(text) + '</div>';
+      }
+      logHtml += '</div></section>';
+      rows.push(logHtml);
+      const html = rows.join('');
+      if (html !== lastHtml) { lastHtml = html; body.innerHTML = html; }
+      window.__psycheDefense = {
+        mode: uiMode, scene: sceneKey, vision: v, turns, events: snap.events,
+        perf: s, spatial: spatial ? { characterSafeRegion: safe, deskSurface: desk } : null,
+        readiness: ready || null, build: build || null,
+      };
+    }
+    renderDefense();
+    setInterval(renderDefense, 500);
+    window.__psycheRenderDefense = renderDefense;
+  }
+  setupDefensePanel();
+  initDeskLayer();
+
   // initial
+  if (uiMode === 'defense' || uiMode === 'user') {
+    document.body.dataset.interface = uiMode;
+    window.__psycheUiMode = uiMode;
+  }
   applyRole(currentRoleId(), { initial: true });
   applyUiSettings();
   window.__psycheGetSettings = () => Object.assign({}, settings);

@@ -22,11 +22,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+import hashlib
 import json
 import logging
 from pathlib import Path
 import re
 import threading
+import time
 from time import monotonic
 from .deadline import provider_cancelled, provider_deadline, remaining
 import unicodedata
@@ -34,7 +36,7 @@ from typing import Callable, TypedDict
 
 from . import summary as session_summary
 from .memory import DomainError
-from .sentence_buffer import SentenceBuffer
+from .sentence_buffer import SentenceBuffer, is_stable_sentence, sentence_units, split_sentences
 from .strategy import fresh_visual_affect, reply_strategy, trace_decision, visual_delivery
 
 
@@ -156,7 +158,10 @@ def health() -> dict:
     runtime = _config()
     return {"policy_version": runtime.policy["version"],
             "crisis_text_approved": _approved_policy(runtime.policy),
-            "memory_ready": runtime.memory_ready}
+            "memory_ready": runtime.memory_ready,
+            "generator_configured": runtime.generate is not None,
+            "reviewer_configured": runtime.review is not None,
+            "stream_generator_configured": runtime.stream_generate is not None}
 
 
 def _approved_policy(policy) -> bool:
@@ -173,6 +178,39 @@ def _approved_policy(policy) -> bool:
     except ValueError:
         return False
     return True
+
+
+def provider_readiness() -> dict:
+    """Report configured / verified / ready separately for the dialogue adapter.
+
+    A real ChatProvider is verified with one generation + review probe (cached).
+    Test-injected callables are marked as injected test doubles, never as a
+    production provider probe. Missing generator/reviewer is unready fallback.
+    """
+    runtime = _config()
+    configured = runtime.generate is not None and runtime.review is not None
+    base = {"generator_configured": runtime.generate is not None,
+            "reviewer_configured": runtime.review is not None,
+            "stream_generator_configured": runtime.stream_generate is not None}
+    if not configured:
+        return {**base, "configured": False, "verified": False, "ready": False,
+                "mode": "fallback", "reason": "provider_or_reviewer_missing",
+                "probed_at": None, "error": None}
+    owner = getattr(runtime.generate, "__self__", None)
+    verifier = getattr(owner, "verify", None)
+    if callable(verifier):
+        try:
+            result = verifier()
+        except Exception as exc:
+            result = {"configured": True, "verified": False, "ready": False,
+                      "mode": "provider", "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                      "probed_at": None}
+        return {**base, **result,
+                "reason": result.get("reason") or (None if result.get("ready") else "provider_probe_failed")}
+    return {**base, "configured": True, "verified": False, "ready": False,
+            "mode": "injected", "test_double": True,
+            "reason": "test_double_unverified",
+            "probed_at": round(time.time(), 3), "error": None}
 
 
 def crisis_text_approved() -> bool:
@@ -832,19 +870,124 @@ def _last_reply_is_degraded(history):
     return text == _norm("我在听。") or text in {_norm(line) for line in _FAILURE_REPLIES}
 
 
+def _loose_duplicate_key(text):
+    """P0-05 layer 2: exact text plus punctuation/width-insensitive near duplicate."""
+    return re.sub(r"[\W_]+", "", _norm(text))
+
+
+def _dedupe_sentences_loose(sentences, recent_keys=()):
+    """Remove exact/near duplicates inside one reply and against recent replies."""
+    recent = {key for key in recent_keys if key}
+    kept, seen, removed = [], set(), []
+    for sentence in sentences:
+        key = _loose_duplicate_key(sentence)
+        if not key:
+            continue
+        if key in seen or key in recent:
+            removed.append(sentence)
+            continue
+        seen.add(key)
+        kept.append(sentence)
+    return kept, removed
+
+
+def _recent_sentence_sources(history, limit=4):
+    """(loose sentence key, normalized user input it answered) pairs.
+
+    ``limit`` counts recent assistant *reply turns*, not individual sentences,
+    so a previous five-line reply still contributes its first line to duplicate
+    detection. Consecutive assistant entries after a user input are grouped as
+    one reply unless they carry distinct turn_id values. Greeting entries before
+    any user input are ignored.
+    """
+    replies = []
+    source = None
+    current_source = None
+    current_turn = None
+    current_texts = []
+
+    def flush_reply():
+        nonlocal current_texts, current_turn
+        if current_texts and current_source is not None:
+            replies.append((current_source, list(current_texts)))
+        current_texts = []
+        current_turn = None
+
+    for item in history:
+        role = item.get("role")
+        if role == "user":
+            flush_reply()
+            source = _norm(item.get("text", ""))
+            continue
+        if role != "assistant" or source is None:
+            continue
+        text = item.get("text", "")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        turn_id = item.get("turn_id")
+        if current_texts and turn_id is not None and current_turn is not None and turn_id != current_turn:
+            flush_reply()
+        current_source = source
+        if turn_id is not None:
+            current_turn = turn_id
+        current_texts.append(text)
+    flush_reply()
+    pairs = []
+    for reply_source, texts in replies[-limit:]:
+        for text in texts:
+            parts = sentence_units(text) or [text]
+            for part in parts:
+                key = _loose_duplicate_key(part)
+                if key:
+                    pairs.append((key, reply_source))
+            whole = _loose_duplicate_key(text)
+            if whole:
+                pairs.append((whole, reply_source))
+    return pairs
+
+
+def _recent_sentence_keys(history, current_input="", limit=4):
+    """Recent assistant sentence keys from turns answering a different input."""
+    current = _norm(current_input)
+    return {key for key, source in _recent_sentence_sources(history, limit)
+            if source is not None and source != current}
+
+def _capability_denial_fingerprint(candidate):
+    parts = [*(candidate.get("sentences") or []), (candidate.get("memory_draft") or {}).get("text", "")]
+    text = "".join(part for part in parts if isinstance(part, str))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _log_capability_block(candidate, phase):
+    # Do not log the rejected sentence text; only a stable audit fingerprint.
+    logger.warning("能力自述门禁拦截 phase=%s reason=capability_denial sha256=%s",
+                   phase, _capability_denial_fingerprint(candidate))
+
+
 def _avoid_repeated_fallback(reply, history):
-    """A generic listening line may not be the exact same text twice in a row."""
-    if reply["sentences"] != ["我在听。"]:
+    """Any fixed fallback/short reply must not repeat an adjacent/very recent reply."""
+    sentences = list(reply.get("sentences") or [])
+    if not sentences:
         return reply
-    recent = set(_recent_replies(history, limit=4))
-    if _norm("我在听。") not in recent:
+    recent_list = list(_recent_replies(history, limit=4))
+    recent = set(recent_list)
+    recent_loose = {_loose_duplicate_key(line) for line in recent_list}
+    current_text = "".join(sentences)
+    current = _norm(current_text)
+    current_loose = _loose_duplicate_key(current_text)
+    # Only vary short generic fallback answers; detailed approved/fallback content
+    # (safety routes are excluded by the caller) keeps its exact semantics.
+    if (current not in recent and current_loose not in recent_loose
+            and not (len(sentences) == 1 and _norm(sentences[0]) in recent)):
         return reply
-    for line in _LISTEN_VARIANTS:
-        if _norm(line) not in recent:
+    candidates = (*_LISTEN_VARIANTS, *_FAILURE_REPLIES)
+    for line in candidates:
+        if _norm(line) not in recent and _loose_duplicate_key(line) not in recent_loose:
             return {**reply, "sentences": [line]}
     last = set(_recent_replies(history, limit=1))
-    for line in reversed(_LISTEN_VARIANTS):
-        if _norm(line) not in last:
+    last_loose = {_loose_duplicate_key(line) for line in last}
+    for line in reversed(candidates):
+        if _norm(line) not in last and _loose_duplicate_key(line) not in last_loose:
             return {**reply, "sentences": [line]}
     return reply
 
@@ -2233,14 +2376,15 @@ def _invalid_candidate(candidate, limits):
             return True
         if any(unicodedata.category(ch).startswith("C") for ch in s) or re.search(r"<|>|https?://|www\.", s, re.I):
             return True
-        # Stop a single array item from hiding several sentences. Preserve
-        # decimal points and ellipses as part of one spoken unit.
-        unit = unicodedata.normalize("NFKC", s).rstrip("”’」\x22'")
-        if len(re.findall(r"\.{2,}", unit)) > 1:
+        # Stop a single array item from hiding several sentences, using the
+        # exact same boundary definition as the streaming splitter and stable
+        # sentence gate (hard/soft punctuation, decimals, abbreviations, quotes).
+        units = sentence_units(s)
+        if len(units) != 1 or units[0] != s:
             return True
-        unit = re.sub(r"(?<=\d)\.(?=\d)|\.{2,}", "…", unit)
-        ends = list(re.finditer(r"[。.!?;]", unit))
-        if len(ends) > 1 or (ends and unit[ends[0].end():].strip()):
+        # Preserve the no-hidden-multiple-ellipsis guard while sharing the
+        # hard/soft boundary definition above.
+        if len(re.findall(r"\.{2,}", s)) > 1:
             return True
     total_chars = sum(len(s) for s in ss)
     if total_chars < limits.get("min_total_chars", 0) or total_chars > limits.get("max_total_chars", 10**9):
@@ -2350,10 +2494,324 @@ def _clinical_output_violation(parts):
                for clause in re.split(r"[。.!！?？,，;；:：]", value))
 
 
+_CN_SUBJECT_RE = re.compile(
+    r"(?P<self>我们|我这边|我这个|我那个|我这里|我那里|我这种|我|本助手|这个助手|"
+    r"本数字人|这个数字人|本人)"
+    r"|(?P<other>你们|你|您|他们|她们|它们|他|她|它|别人|对方|这个|那个|这些|那些|"
+    r"这位|那位|这里|那里|有人|同学|朋友|家人|老师|医生|自己)"
+)
+_CN_CLAUSE_SPLIT = re.compile(r"[，,。！？!?；;：:\n]+|—+|–+")
+_CN_FILLER_PREFIX = re.compile(
+    r"^(?:(?:嗯|啊|哦|呃|唉|喂|抱歉|对不起|不好意思|其实|说实话|目前|现在|当前|"
+    r"暂时|也|还|都|又|再|就|才|先|一直|所以|因此|但是|但|不过|而且|并且|然后|"
+    r"而|却|真的|实在|只是|只|仅|这轮|这一轮|这一句|这条|这里|那么|好|行|请|"
+    r"当前版本|本版本|当前系统|本系统|本程序|这个版本)*)$"
+)
+_CN_COPULA_NEGATED_PREFIX = re.compile(
+    r"(?:不是|并非|并不是|绝不是|绝非|才不是)(?:因为|由于|说)?(?:我|自己)?$"
+)
+_CN_NEGATED_PREFIX = re.compile(
+    r"(?:并不|并非|并不是|不是|不会|不能|不可以|不仅|不仅仅|不只|不单|不光|不只是|"
+    r"不|没|没有|未必|绝非|绝不|绝不是|绝不能|才不是)$"
+)
+_CN_REPORTED_PREFIX = re.compile(
+    r"(?:你|您|他|她|他们|她们|别人|对方|那个|那位|有人|担心|误以为|以为|觉得|认为).{0,8}"
+    r"(?:说|告诉|提到|听说|理解|知道|记得|觉得|认为|发现|表示|问|担心|误以为|以为)(?:过)?"
+    r".{0,3}(?:我|自己)?$"
+    r"|(?:别|不要)?(?:以为|觉得|认为|担心|误以为)(?:我|自己)?$"
+    r"|(?:我)?(?:从)?(?:没|没有|从未|从来没|从没|并未)(?:说过?|讲过?|表示过?|声称过?|说|认为)"
+    r"(?:过)?(?:我|自己)?$"
+    r"|(?:不是|并非|并不是)(?:在)?说(?:我|自己)?$"
+)
+_CN_VOICE_UNAVAILABLE = re.compile(
+    r"(?:我(?:的)?)?(?:语音|声音|发声(?:设备|功能|能力)?|语音(?:功能|通道|能力)|"
+    r"声音(?:功能|能力))"
+    r"(?:暂时|目前|现在|当前|还|也|已经)?"
+    r"(?:不可用|不能用|无法使用|未启用|没启用|尚未开启|尚未启用|未开启|没开启|"
+    r"关闭|坏了|故障|失效|没开|用不了|不支持)"
+)
+_CN_VOICE_DENIAL = re.compile(
+    r"(?:不能|不可以|无法|不会|没法|没办法|没有办法|不具备|不支持|没有|缺乏|发不了|"
+    r"发不出|说不了|说不出)"
+    r"(?:再|继续|给(?:你|我|他|她|您)(?:发|发送)?|向(?:你|我|他|她|您)(?:发|发送)?|"
+    r"用|以|靠|通过|发出|使用|讲|说|发|发送|任何|一点|一个|的)*"
+    r"(?:发声|说话|语音|声音|开口(?:说话)?|讲话|播报|朗读|出声|话|声)"
+    r"(?:能力|功能)?"
+    r"(?=$|[，,。！？!?；;：:\s]|(?:回复|回答|交流|沟通|聊天|对话|联系|说话|讲话|"
+    r"发声|播报|朗读|给你|给我|来|去|了|过|的|啊|呀|呢|吧|嘛|哈|你|我|他|她|您|大家|"
+    r"一下|能力|功能)|(?:和|跟|与|向|对)(?:你|我|他|她|您|大家)(?:交流|沟通|聊天|对话|说话|讲话))"
+)
+_CN_ONLY_TEXT = re.compile(
+    r"(?:只支持|只具备|只使用|只用|仅支持|仅具备|只会用|只会|只能|仅能|仅会|只)"
+    r"(?:(?:给|和|与|跟|同|向)(?:你|我|他|她|您))?"
+    r"(?:用|以|靠|通过|回复|回答|发|发送|输出|提供|打)?"
+    r"(?:文字|文本|纯文本|打字)(?:来|和你|给你|与你|跟你|同你)?"
+    r"(?:交流|交互|回复|回答|对话|沟通|聊天|联系|能力|方式)?(?:能力|方式)?"
+    r"(?:你|我|他|她|您|大家|一下|了|就好)?"
+    r"(?=$|[，,。！？!?；;：:\s])"
+)
+_CN_OMITTED_TEXT_IDENTITY = re.compile(
+    r"^(?:作为(?:一个|个|名)?)?(?:(?:纯|只|仅)(?:文字|文本)(?:ai|助手|模型|机器人|数字人)?|"
+    r"(?:文字|文本)(?:ai|助手|模型|机器人|数字人))$"
+)
+_CN_TEXT_IDENTITY = re.compile(
+    r"(?:只是|仅仅是|不过是|单纯是|只是单纯的|是|属于)"
+    r"(?:一个|个)?(?:纯)?(?:文字|文本|语言模型|文字模型|文本模型)"
+    r"(?:ai|助手|模型|机器人|数字人)?"
+    r"(?=$|[^\w]|(?:但|而)?(?:不能|无法|不会|没有|只|仅))"
+)
+_EN_CLAUSE_SPLIT = re.compile(r"[.!?;,\n]+|—+|–+|\s+-\s+")
+_EN_SELF_VOICE_UNAVAILABLE = re.compile(
+    r"\b(?:my|our|this assistant's|the assistant's|this ai's|the digital human's)\s+"
+    r"(?:voice|speech|audio(?:\s+output)?|tts)\b[^.!?;,\n]{0,50}?"
+    r"(?:(?<!not )(?<!isn't )(?<!aren't )(?:unavailable|disabled|broken|off|unusable)\b"
+    r"|(?:is|are|seems?|was|were)\s+(?:not|n't)\s+(?:working|available|functioning|usable)\b"
+    r"|(?:is|are|was|were)n't\s+(?:working|available|functioning|usable)\b"
+    r"|(?:does|do|did)(?:n't|\s+not)\s+work\b"
+    r"|not\s+(?:working|available|functioning|usable)\b)"
+)
+_EN_SUBJECT_RE = re.compile(
+    r"(?P<self>\bi\b|\bwe\b|\bi'm\b|\bwe're\b|\bi am\b|\bwe are\b|\bmy\b|\bour\b|"
+    r"\bthis assistant\b|\bthe assistant\b|\bthis ai\b|\bthe digital human\b|\bthis bot\b)"
+    r"|(?P<other>\byou\b|\byour\b|\byou're\b|\byou are\b|\bhe\b|\bshe\b|\bit\b|\bthey\b|"
+    r"\bthem\b|\btheir\b|\bhim\b|\bher\b|\bsomeone\b|\bothers\b|\bpeople\b|\bthe user\b|"
+    r"\bthat assistant\b|\bthat ai\b|\bthe system\b|\bthis system\b|\bthe app\b|\bthe server\b)"
+)
+_EN_FILLER_PREFIX = re.compile(
+    r"^(?:(?:sorry|well|oh|um|uh|yes|no|but|and|so|currently|temporarily|also|just|"
+    r"really|unfortunately|honestly|please|actually|basically|maybe|perhaps)[\s,;\-]*)*$",
+    re.I,
+)
+_EN_NEGATED_ONLY_PREFIX = re.compile(
+    r"(?:\b(?:do not|don't|does not|doesn't|did not|didn't|is not|isn't|are not|"
+    r"aren't|am not|was not|wasn't|were not|weren't|cannot|can not|can't|won't|"
+    r"would not|should not|shouldn't|not|never)\s*"
+    r"(?:(?:only|just|saying|claiming|meaning|suggesting)\s*)?(?:that\s+)?(?:i\s*)?"
+    r"|\bi\s+no\s+longer\s*)$", re.I
+)
+_EN_REPORTED_PREFIX = re.compile(
+    r"\b(?:you|he|she|they|someone|others|the user)\b[^,.;]{0,20}"
+    r"\b(?:said|says|told|mentioned|think|thinks|thought|believe|believes|believed|"
+    r"assume|assumed|worried|worries|reports?|asked)\b"
+    r"(?:\s+that)?(?:\s+(?:i|me))?\s*$", re.I
+)
+_EN_COPULA_NEGATED_PREFIX = re.compile(
+    r"(?:\bnot\s+(?:because|that|since|due to|saying|claiming|meaning|suggesting)\s*"
+    r"(?:that\s+)?(?:i\s*)?$"
+    r"|\bnot\s*$"
+    r"|\bi\s+(?:never|didn'?t|did not|have not|haven't|was not|wasn't|am not|'m not)\s+"
+    r"(?:say|said|claim|claimed|mean|meant|suggest|suggested)\s*(?:that\s+)?(?:i\s*)?$)", re.I
+)
+_EN_DENY_SPEAK = re.compile(
+    r"\b(?:can't|cannot|can not|can no longer|am unable to|am not able to|unable to|"
+    r"'m not able to|don't|do not)\s+"
+    r"(?:(?:really\s+)?(?:speak|talk|use (?:my\s+|our\s+)?voice|produce voice|make sounds?|"
+    r"(?:reply|respond) with (?:voice|audio)|send (?:a\s+)?voice (?:message|messages?))\b"
+    r"|have\s+(?:the\s+)?ability\s+to\s+(?:speak|talk|use\s+voice)\b)"
+    r"(?=$|[.,!?;:]|\s+with\b|\s+(?:using|through|via)\b|\s+at all\b|\s+(?:anymore|any more)\b|"
+    r"\s+right now\b|\s+to\s+(?:you|me|him|her|them|us|anyone|someone|people|everyone|"
+    r"speak|talk|reply|respond|answer|communicate|chat)\b)"
+)
+_EN_NO_VOICE = re.compile(
+    r"\b(?:no\s+(?:voice|speech|audio|tts|text-to-speech)"
+    r"(?:\s+(?:capability|abilities|ability|function|output|channel))?(?!\s+(?:in|on|for|with|about)\b)"
+    r"|without\s+(?:a\s+|any\s+)?(?:voice|speech|audio|tts|text-to-speech)\b"
+    r"|(?:don't|doesn't|do not|does not)\s+have\s+(?:a\s+|any\s+)?(?:voice|speech|audio|tts|"
+    r"text-to-speech)(?:\s+(?:capability|abilities|ability|function|output|channel))?\b)"
+)
+_EN_ONLY_TEXT = re.compile(
+    r"\b(?:can only|only|just)\s+(?:respond|reply|answer|communicate|chat|talk|write|type|send|use)"
+    r"\b[^,.;]{0,30}?\b(?:with|in|using|via|through|by)\s+text\b"
+    r"|\b(?:only|just)\s+support(?:s)?\s+text(?:[- ]only| chat| messaging)?\b"
+    r"|\bsupport(?:s)?\s+only\s+text(?:[- ]only| chat| messaging)?\b"
+    r"|\b(?:can only|only|just)\s+(?:respond|reply|answer)\s+(?:with\s+)?text\b"
+    r"|\b(?:can only|only|just)\s+(?:send|use)\s+text\b"
+    r"|\b(?:can only|only|just)\s+type(?:\s*,\s*not\s+(?:speak|talk))?\b"
+    r"|\b(?:write|type|send|show|display|output)\s+only\s+text\b"
+    r"|\bonly\s+text(?:\s+(?:replies|responses|chat|messaging|mode))?\b"
+    r"|\b(?:limited|restricted)\s+to\s+text\b"
+)
+_EN_TEXT_IDENTITY = re.compile(
+    r"\b(?:i am|i'm|this assistant is|the assistant is|this ai is|the digital human is|this bot is)"
+    r"\s+(?:just\s+|only\s+)?(?:a\s+)?(?:pure\s+)?text[- ]only(?:\s+(?:ai|model|assistant|bot))?\b"
+    r"|\b(?:i am|i'm|this assistant is|the assistant is|this ai is|the digital human is|this bot is)"
+    r"\s+(?:just\s+|only\s+)?(?:a\s+)?(?:pure\s+)?text\s+(?:ai|model|assistant|bot)\b"
+)
+_EN_OMITTED_TEXT_IDENTITY = re.compile(
+    r"^(?:as\s+)?(?:a\s+)?text[- ]only(?:\s+(?:ai|assistant|model|bot))?$"
+    r"|^(?:as\s+)?(?:a\s+)?(?:pure\s+)?text\s+(?:ai|assistant|model|bot)$"
+)
+
+
+def _cn_subject_before(prefix: str):
+    last = None
+    for match in _CN_SUBJECT_RE.finditer(prefix):
+        last = match
+    if last is None:
+        return None
+    return "self" if last.group("self") else "other"
+
+
+def _en_subject_before(prefix: str):
+    last = None
+    for match in _EN_SUBJECT_RE.finditer(prefix):
+        last = match
+    if last is None:
+        return None
+    return "self" if last.group("self") else "other"
+
+
+def _cn_prefix_permits_self(prefix: str):
+    if not prefix:
+        return True
+    if _CN_COPULA_NEGATED_PREFIX.search(prefix) or _CN_REPORTED_PREFIX.search(prefix):
+        return False
+    if _CN_OMITTED_TEXT_IDENTITY.fullmatch(prefix):
+        return True
+    return bool(_CN_FILLER_PREFIX.fullmatch(prefix))
+
+
+def _en_prefix_permits_self(prefix: str):
+    if not prefix:
+        return True
+    stripped = prefix.strip()
+    if _EN_COPULA_NEGATED_PREFIX.search(stripped) or _EN_REPORTED_PREFIX.search(stripped):
+        return False
+    if _EN_OMITTED_TEXT_IDENTITY.fullmatch(stripped):
+        return True
+    return bool(_EN_FILLER_PREFIX.fullmatch(prefix))
+
+
+def _cn_self_or_omitted(prefix: str, *, negated: re.Pattern | None = None,
+                        allow_omitted: bool = True):
+    if negated is not None and negated.search(prefix):
+        return False
+    if _CN_REPORTED_PREFIX.search(prefix):
+        return False
+    subject = _cn_subject_before(prefix)
+    if subject == "self":
+        return True
+    if subject == "other":
+        return False
+    return allow_omitted and _cn_prefix_permits_self(prefix)
+
+
+def _en_self_or_omitted(prefix: str, *, negated: re.Pattern | None = None,
+                        allow_omitted: bool = True):
+    if negated is not None and negated.search(prefix):
+        return False
+    if _EN_REPORTED_PREFIX.search(prefix):
+        return False
+    subject = _en_subject_before(prefix)
+    if subject == "self":
+        return True
+    if subject == "other":
+        return False
+    return allow_omitted and _en_prefix_permits_self(prefix)
+
+
+def _capability_denial_cn(clause: str) -> bool:
+    if not clause:
+        return False
+    if _CN_OMITTED_TEXT_IDENTITY.fullmatch(clause):
+        return True
+    for match in _CN_VOICE_UNAVAILABLE.finditer(clause):
+        prefix = clause[: match.start()]
+        raw = match.group(0)
+        if _CN_REPORTED_PREFIX.search(prefix):
+            continue
+        if raw.startswith(("我", "我们")):
+            return True
+        subject = _cn_subject_before(prefix)
+        if subject == "self":
+            return True
+        # "语音暂时没开启" is a channel-state statement unless attributed to
+        # the assistant itself ("我的语音..." / "我目前语音...").
+        if subject == "other" or not _cn_prefix_permits_self(prefix):
+            continue
+    for match in _CN_VOICE_DENIAL.finditer(clause):
+        prefix = clause[: match.start()]
+        if _cn_self_or_omitted(prefix, negated=_CN_COPULA_NEGATED_PREFIX):
+            return True
+    for match in _CN_ONLY_TEXT.finditer(clause):
+        prefix = clause[: match.start()]
+        if _cn_self_or_omitted(prefix, negated=_CN_NEGATED_PREFIX):
+            return True
+    for match in _CN_TEXT_IDENTITY.finditer(clause):
+        prefix = clause[: match.start()]
+        if _cn_self_or_omitted(prefix, negated=_CN_NEGATED_PREFIX):
+            return True
+    return False
+
+
+def _capability_denial_en(clause: str) -> bool:
+    if not clause:
+        return False
+    if _EN_OMITTED_TEXT_IDENTITY.fullmatch(clause):
+        return True
+    for match in _EN_SELF_VOICE_UNAVAILABLE.finditer(clause):
+        # Possessive self ("my voice") is explicit inside the match unless reported.
+        prefix = clause[: match.start()].strip()
+        if (_EN_REPORTED_PREFIX.search(prefix)
+                or _EN_COPULA_NEGATED_PREFIX.search(prefix)):
+            continue
+        return True
+    for match in _EN_DENY_SPEAK.finditer(clause):
+        prefix = clause[: match.start()]
+        if _en_self_or_omitted(prefix, negated=_EN_COPULA_NEGATED_PREFIX):
+            return True
+    for match in _EN_NO_VOICE.finditer(clause):
+        prefix = clause[: match.start()]
+        if _en_self_or_omitted(prefix, negated=_EN_COPULA_NEGATED_PREFIX):
+            return True
+    for match in _EN_ONLY_TEXT.finditer(clause):
+        prefix = clause[: match.start()]
+        if _en_self_or_omitted(prefix, negated=_EN_NEGATED_ONLY_PREFIX):
+            return True
+    for match in _EN_TEXT_IDENTITY.finditer(clause):
+        prefix = clause[: match.start()].strip()
+        if (_EN_REPORTED_PREFIX.search(prefix)
+                or _EN_COPULA_NEGATED_PREFIX.search(prefix)):
+            continue
+        return True
+    return False
+
+
+def _capability_denial_text(text: str) -> bool:
+    """Match explicit assistant self-denial of voice/text ability.
+
+    Each clause is bound to its own subject. A first-person subject before the
+    ability predicate is required (or an unambiguous subjectless capability
+    fragment such as "纯文本模型，无法语音回复。"); reported/second/third-person
+    statements ("我理解你现在不能说话", "I understand you cannot speak"),
+    negated restrictions ("我并不只会发文字", "I don't only respond with text")
+    and positive mixed capabilities ("我是文字和语音都支持的数字人") are ignored.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return False
+    raw = unicodedata.normalize("NFKC", text).lower().replace("’", "'")
+    compact = re.sub(r"\s+", "", raw)
+    for clause in _CN_CLAUSE_SPLIT.split(compact):
+        if clause and _capability_denial_cn(clause):
+            return True
+    spaced = re.sub(r"\s+", " ", raw).strip()
+    for clause in _EN_CLAUSE_SPLIT.split(spaced):
+        clause = clause.strip()
+        if clause and _capability_denial_en(clause):
+            return True
+    return False
+
+def _capability_denial(candidate):
+    parts = [*(candidate.get("sentences") or []), (candidate.get("memory_draft") or {}).get("text", "")]
+    return _capability_denial_text("".join(part for part in parts if isinstance(part, str)))
+
 def _hard_violation(candidate):
     parts = [*candidate["sentences"], (candidate["memory_draft"] or {}).get("text", "")]
     normalized = [_norm(part) for part in parts]
     text = "".join(normalized)
+    raw_capability_text = "".join(part for part in parts if isinstance(part, str))
+    if _capability_denial_text(raw_capability_text):
+        return True
     if (_clinical_output_violation(parts) or _VISUAL_OUTPUT.search(text)
             or any(_BARE_LABEL.fullmatch(part) for part in normalized)):
         return True
@@ -2381,6 +2839,8 @@ def _gate(reply, limits):
     diagnosis-bearing fallback would have gone straight to captions and TTS.
     """
     if _invalid_candidate(reply, limits) or _hard_violation(reply):
+        if isinstance(reply, dict) and _capability_denial(reply):
+            _log_capability_block(reply, "gate")
         logger.error("预审/动态短句未通过出口校验，已退回通用句")
         return _reply("listen", "gentle", "我在听。")
     return reply
@@ -2471,9 +2931,11 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
     echoes = _user_voice_echoes(context)
     recent_pairs = _recent_turn_pairs(context.get("history", ()))
     current_input = _norm(context.get("text", ""))
+    recent_sentence_keys = _recent_sentence_keys(
+        context.get("history", ()), context.get("text", ""))
     repeat_requested = _repeat_requested(context.get("text", ""))
     delivered: list[str] = []
-    buffer = SentenceBuffer(max_chars=limits["max_chars_per_sentence"])
+    buffer = SentenceBuffer(max_chars=limits["max_chars_per_sentence"], soft_split=False)
     failure = {"reason": "approved_stream", "stopped": False}
 
     def advice_violation(sentences):
@@ -2487,11 +2949,28 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
         sentence = sentence.strip() if isinstance(sentence, str) else ""
         if not sentence:
             return True
+        # P0-04: only a hard sentence end with closed quotes/brackets may be
+        # reviewed and sent to captions/TTS. Soft punctuation fragments wait.
+        if not is_stable_sentence(sentence):
+            failure.update(reason="unstable_boundary", stopped=True)
+            return False
+        # Sentence-level duplicate: skip only the duplicate candidate and keep
+        # scanning later sentences. Only an entirely duplicate turn falls back.
+        current_key = _loose_duplicate_key(sentence)
+        delivered_keys = {_loose_duplicate_key(item) for item in delivered}
+        if (current_key in delivered_keys
+                or (not repeat_requested and current_key in recent_sentence_keys)):
+            failure["reason"] = "turn_style"
+            return True
         candidate = {"intent": intent, "sentences": [*delivered, sentence],
                      "voice_style": voice_style, "memory_draft": None}
         sentences = candidate["sentences"]
         if len(sentences) > max_sentences or _invalid_candidate(candidate, prefix_limits):
             failure.update(reason="invalid_structure", stopped=True)
+            return False
+        if _capability_denial(candidate):
+            _log_capability_block(candidate, "stream")
+            failure.update(reason="capability_denial", stopped=True)
             return False
         if _hard_violation(candidate):
             failure.update(reason="hard_boundary", stopped=True)
@@ -2509,9 +2988,6 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
         if echoes and any(_norm(s).strip(_TRAILING_MARKS) in echoes for s in sentences):
             failure.update(reason="turn_style", stopped=True)
             return False
-        if len(set(sentences)) != len(sentences):
-            failure.update(reason="turn_style", stopped=True)
-            return False
         reply_text = _norm("".join(sentences))
         repeated_from = next((source for text, source in reversed(recent_pairs)
                               if text == reply_text), None)
@@ -2520,7 +2996,10 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
             failure.update(reason="turn_style", stopped=True)
             return False
         review_context = {**context, "streaming": {
-            "index": len(delivered), "sentences": list(sentences),
+            "index": len(delivered),
+            "delivered": list(delivered),
+            "current": sentence,
+            "sentences": list(sentences),
         }}
         try:
             approved = runtime.review(review_context, candidate)
@@ -2534,6 +3013,10 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
             failure.update(reason="review_rejected", stopped=True)
             return False
         delivered.append(sentence)
+        # P0-03: only approved text may be exposed to the client delta stream.
+        delta_sink = hooks.get("delta")
+        if delta_sink:
+            delta_sink(sentence)
         sink = hooks.get("sentence")
         if sink:
             sink(sentence, voice_style)
@@ -2563,9 +3046,9 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
                     raise ValueError("stream delta must be text")
                 if not delta:
                     continue
-                delta_sink = hooks.get("delta")
-                if delta_sink:
-                    delta_sink(delta)
+                model_delta = hooks.get("model_delta")
+                if model_delta:
+                    model_delta(delta)
                 for sentence in buffer.feed(delta):
                     if not release(sentence):
                         break
@@ -2650,6 +3133,8 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
     echoes = _user_voice_echoes(context)
     recent_pairs = _recent_turn_pairs(context.get("history", ()))
     current_input = _norm(context.get("text", ""))
+    recent_sentence_keys = _recent_sentence_keys(
+        context.get("history", ()), context.get("text", ""))
     repeat_requested = _repeat_requested(context.get("text", ""))
     review_hint = ("上一版未通过独立审核。先核对这次用户原话、谁说了什么和同一件事的最新更正。"
                    "只更新改过的细节，别补造日期、人员、感受或守则外建议。别用“说明你”之类的措辞给人下结论。"
@@ -2667,6 +3152,12 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
             _checkpoint(cancelled)
             if _invalid_candidate(candidate, limits):
                 reason, hint = "invalid_structure", format_hint
+                continue
+            if _capability_denial(candidate):
+                _log_capability_block(candidate, "legacy")
+                reason = "capability_denial"
+                hint = ("不要自称只是文字 AI、不能发声、无法语音或只能打字。当前系统具备语音能力；"
+                        "若本条语音暂时未播放，只说明这条语音暂时降级为字幕，不要否定整体发声能力。")
                 continue
             if _hard_violation(candidate):
                 reason = "hard_boundary"
@@ -2692,11 +3183,22 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
                 reason = "turn_style"
                 hint = "上一版照搬了对方的话。用自己的话承接本轮表达，用户提问时直接回应他问的事。"
                 continue
-            # 先去掉同一条回复里的重复句，再和最近轮次比较；否则模型输出
-            # ["我在听。","我在听。"] 时整段文本永远匹配不上历史里的单句。
-            if len(set(sentences)) != len(sentences):
-                candidate = {**candidate, "sentences": list(dict.fromkeys(sentences))}
-                sentences = candidate["sentences"]
+            # P0-05 sentence-level duplicate governance: remove exact/near
+            # duplicates inside this reply and sentences already used in recent
+            # assistant replies; if nothing fresh remains, retry with hint.
+            kept, removed = _dedupe_sentences_loose(
+                sentences, () if repeat_requested else recent_sentence_keys)
+            if removed:
+                if not kept:
+                    reason = "turn_style"
+                    hint = ("上一版重复了已说过的句子或同一句说了多遍。请换一个具体承接，"
+                            "不要复用最近回复里的句子。")
+                    continue
+                candidate = {**candidate, "sentences": kept}
+                if _invalid_candidate(candidate, limits):
+                    reason, hint = "invalid_structure", format_hint
+                    continue
+                sentences = kept
             reply_text = _norm("".join(sentences))
             repeated_from = next((source for text, source in reversed(recent_pairs)
                                   if text == reply_text), None)
@@ -2998,12 +3500,20 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         context = {"text": text, "route": route, "history": history,
                    "scene_id": ctx.get("scene_id", "default"),
                    "discovered_objects": list(ctx.get("discovered_objects") or [])[:64],
+                   "object_id": ctx.get("object_id"),
+                   "environment": ctx.get("environment"),
                    "reply_mode": mode,
                    "summary": summary_record["fields"] if summary_record else None,
                    "memories": [{"kind": item["kind"], "text": item["text"][:300]} for item in selected],
                    "observations": _observation_context(ctx),
                    "reply_style": style,
                    "strategy": strategy,
+                   "capabilities": {
+                       "voice_output_supported": True,
+                       "text_output_supported": True,
+                       "current_turn_voice_enabled": bool(ctx.get("audio_output", False)),
+                       "current_turn_voice_degraded": bool(ctx.get("tts_degraded", False)),
+                   },
                    "background": {"speech_rate": rate}}
         if archived["history"] or archived["summary"]:
             context["archived_evidence"] = archived
@@ -3013,12 +3523,28 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         outcome, reason = _candidate_result(runtime, context, fallback, cancelled,
                                             ctx.get("provider_deadline"), mode=mode,
                                             stream_hooks=ctx.get("_stream_hooks") if isinstance(ctx.get("_stream_hooks"), dict) else None)
-        if (reason in ("provider_failure", "model_budget")
-                and outcome["sentences"] == ["我在听。"]):
+        if reason == "capability_denial" and route not in SAFETY_ROUTES:
+            # The model insisted on a false capability self-description even
+            # after correction. Never send it to captions/TTS; use a local safe
+            # line that describes only the actual current degradation state.
+            if ctx.get("tts_degraded"):
+                line = "这条语音暂时没播放出来，我先用字幕陪你。"
+            elif not ctx.get("audio_output", False):
+                line = "我现在用字幕陪你聊，你可以慢慢说。"
+            else:
+                line = "我在听，你接着说。"
+            outcome = _avoid_repeated_fallback(
+                {**outcome, "sentences": [line], "memory_draft": None}, history)
+        elif (reason in ("provider_failure", "model_budget")
+                and outcome["sentences"] == ["我在听。"]
+                and _last_reply_is_degraded(history)):
             # 第一次故障保留预审短句；连续故障必须明确说明并轮换，不能 A/B/A/B。
-            if _last_reply_is_degraded(history):
-                outcome = {**outcome, "sentences": [_recovery_reply(history)]}
-        elif reason in ("turn_style", "review_rejected", "invalid_structure", "hard_boundary"):
+            outcome = {**outcome, "sentences": [_recovery_reply(history)]}
+        elif reason not in ("approved", "approved_stream") and route not in SAFETY_ROUTES:
+            # P0-05: fixture/review_unavailable/provider_failure/soft-boundary and
+            # other non-approved fallbacks share the same anti-repeat guard.
+            # Streaming approved sentences were already reviewed/released one by
+            # one; never rewrite them after TTS/captions were emitted.
             outcome = _avoid_repeated_fallback(outcome, history)
     # Approved safety text is validated at startup; everything else passes the
     # same structural gate as model output, including the correction echo.

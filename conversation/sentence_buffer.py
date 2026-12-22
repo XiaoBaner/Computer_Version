@@ -25,9 +25,36 @@ _ASCII_ABBREV = {
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "no", "fig",
     "vol", "dept", "est", "approx", "inc", "ltd", "co", "jan", "feb", "mar", "apr",
     "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "a.m", "p.m",
-    "e.g", "i.e", "ph.d",
+    "e.g", "i.e", "ph.d", "m.sc", "b.sc", "m.a", "b.a", "m.d", "d.phil", "al",
+    "sen", "gov", "capt", "mt", "ft", "ave", "blvd", "rd", "ln", "ct", "pl",
+    "apt", "ste", "bldg", "hwy", "rte", "rev", "hon", "gen", "col", "lt", "sgt",
+    "rep", "pres", "fr",
 }
 _ABBREV_WORD = re.compile(r"([A-Za-z]+(?:\.[A-Za-z]+)*)$")
+# Honorifics, titles, place prefixes and stylistic abbreviations stay attached
+# before the next word ("Mr. Smith", "Sen. Lee", "Mt. Fuji", "vs. Brazil").
+_NONTERMINAL_ABBREV = {
+    "mr", "mrs", "ms", "dr", "prof", "rev", "hon", "gen", "col", "lt", "capt",
+    "sgt", "gov", "sen", "rep", "pres", "fr", "mt", "ft", "ave", "blvd", "rd",
+    "ln", "ct", "pl", "apt", "ste", "bldg", "hwy", "rte", "vs", "a.m", "p.m",
+    "fig", "no", "vol", "dept", "est", "approx",
+}
+# Common U.S. sentence-opening words (case-sensitive check) used to resolve
+# abbreviation + whitespace + capital ambiguity without splitting names/proper
+# nouns such as "John F. Kennedy", "U.S. President" or "e.g. ResNet".
+_SENTENCE_STARTERS = {
+    "then", "next", "however", "but", "so", "and", "or", "yet", "meanwhile",
+    "finally", "afterwards", "afterward", "later", "suddenly", "soon", "now",
+    "today", "tomorrow", "yesterday", "actually", "honestly", "unfortunately",
+    "fortunately", "sorry", "yes", "no", "thanks", "thank", "please", "let",
+    "well", "also", "still", "instead", "therefore", "thus", "hence", "overall",
+    "first", "second", "third", "after", "before", "when", "while", "although",
+    "though", "because", "since", "if", "unless", "until", "once",
+    "subsequently", "consequently", "additionally", "besides", "furthermore",
+    "moreover", "nevertheless", "nonetheless", "otherwise", "he", "she", "it",
+    "we", "they", "you", "i", "my", "our", "your", "his", "her", "its", "their",
+    "this", "that", "these", "those", "there", "here", "the",
+}
 
 
 class SentenceBuffer:
@@ -90,7 +117,7 @@ class SentenceBuffer:
             if ch == '"' and stack and stack[-1] == '"':
                 stack.pop()
                 i += 1
-                if not stack and self._ends_with_terminal(text[:i], allow_ellipsis=self.soft_split):
+                if not stack and self._ends_with_terminal(text[:i], allow_ellipsis=self.soft_split, following=text[i:]):
                     return self._consume_tail(text, i)
                 continue
             if ch in _OPENERS:
@@ -105,7 +132,7 @@ class SentenceBuffer:
                     while stack and stack.pop() != ch:
                         pass
                 i += 1
-                if not stack and self._ends_with_terminal(text[:i], allow_ellipsis=self.soft_split):
+                if not stack and self._ends_with_terminal(text[:i], allow_ellipsis=self.soft_split, following=text[i:]):
                     return self._consume_tail(text, i)
                 continue
 
@@ -170,7 +197,16 @@ class SentenceBuffer:
         return j
 
     @staticmethod
-    def _ends_with_terminal(prefix: str, *, allow_ellipsis: bool = True) -> bool:
+    def _abbrev_starts_new_sentence(following: str) -> bool:
+        match = re.match(r"\s+([A-Za-z][A-Za-z'\-]*)", following)
+        if not match:
+            return False
+        word = match.group(1)
+        return word[0].isupper() and word.lower() in _SENTENCE_STARTERS
+
+    @staticmethod
+    def _ends_with_terminal(prefix: str, *, allow_ellipsis: bool = True,
+                            following: str = "") -> bool:
         body = prefix.rstrip()
         while body and body[-1] in _CLOSERS:
             body = body[:-1].rstrip()
@@ -185,20 +221,24 @@ class SentenceBuffer:
         if body[-1] == ".":
             if len(body) >= 2 and body[-2] == ".":
                 return True
-            return not SentenceBuffer._period_token_is_abbrev(body[:-1]) and not (
-                len(body) >= 2 and body[-2].isdigit()
-            )
+            if SentenceBuffer._period_token_is_abbrev(body[:-1]):
+                return SentenceBuffer._abbrev_starts_new_sentence(following)
+            return True
         return False
+
+    @staticmethod
+    def _period_word(before: str) -> str | None:
+        m = _ABBREV_WORD.search(before)
+        return m.group(1) if m else None
 
     @staticmethod
     def _period_token_is_abbrev(before: str) -> bool:
         # Inspect the whole dotted word before the period so multi-dot
         # abbreviations (e.g., i.e., Ph.D., U.S.) are not split at their final
         # dot while ordinary sentence-ending words still are.
-        m = _ABBREV_WORD.search(before)
-        if not m:
+        raw = SentenceBuffer._period_word(before)
+        if not raw:
             return False
-        raw = m.group(1)
         lower = raw.lower()
         if lower in _ASCII_ABBREV or lower.replace(".", "") in _ASCII_ABBREV:
             return True
@@ -221,7 +261,23 @@ class SentenceBuffer:
             return False
         if not nxt and not final:
             return None
-        if SentenceBuffer._period_token_is_abbrev(text[:i]):
+        before = text[:i]
+        if SentenceBuffer._period_token_is_abbrev(before):
+            raw = SentenceBuffer._period_word(before) or ""
+            lower = raw.lower()
+            rest = text[i + 1:]
+            if not rest.strip():
+                # At end of input, an abbreviation point completes the sentence;
+                # mid-stream wait for the next delta.
+                return True if final else None
+            if lower in _NONTERMINAL_ABBREV:
+                return False
+            if SentenceBuffer._abbrev_starts_new_sentence(rest):
+                # Abbreviation dot + whitespace + recognized new-sentence
+                # starter is terminal; names/proper nouns ("John F. Kennedy",
+                # "U.S. President", "e.g. ResNet") and lowercase continuations
+                # stay joined.
+                return True
             return False
         return True
 
@@ -280,8 +336,8 @@ def _spans_balanced(text: str) -> bool:
 
 
 _DANGLING_CONNECTIVE = re.compile(
-    r"(?:但是|可是|不过|而且|并且|然后|所以|因为|虽然|如果|或者|还有|另外|再说|以及|"
-    r"但|而|和|与|跟|同|或|及)$"
+    r"(?:但是|可是|不过|而且|并且|然后|所以|因为|虽然|如果|或者|还有|另外|以及|"
+    r"于是|因此|要是|尽管|否则|但|而|和)$"
 )
 # Single-character conjunctions can be the final character of an ordinary
 # Chinese word ("温和", "参与", "赞同", "涉及"). Keep those lexical endings
@@ -289,14 +345,16 @@ _DANGLING_CONNECTIVE = re.compile(
 _CN_LEXICAL_CONNECTOR_ENDINGS = (
     "温和", "平和", "暖和", "柔和", "亲和", "饱和", "总和", "求和", "附和", "调和",
     "缓和", "中和", "讲和", "随和", "谦和", "祥和", "慈和", "参与", "给与", "赋予",
-    "赠与", "施与", "鞋跟", "高跟", "后跟", "紧跟", "赞同", "共同", "相同", "不同",
-    "合同", "认同", "陪同", "协同", "胡同", "等同", "雷同", "会同", "混同", "苟同",
-    "涉及", "普及", "触及", "顾及", "不及", "来得及", "企及", "论及", "提及", "波及",
-    "危及", "兼及", "推及", "料及", "殃及", "惠及", "间或",
+    "赠与", "施与", "付与", "交与", "让与", "租与", "许与", "鞋跟", "高跟", "后跟",
+    "脚跟", "紧跟", "赞同", "共同", "相同", "不同", "合同", "认同", "陪同", "协同",
+    "胡同", "等同", "雷同", "会同", "混同", "苟同", "异同", "涉及", "普及", "触及",
+    "顾及", "不及", "来得及", "企及", "论及", "提及", "波及", "危及", "兼及", "推及",
+    "料及", "殃及", "惠及", "莫及", "未及", "所及", "间或",
+    "气和", "人和", "之和", "的和", "没有如果", "有如果", "忘乎所以", "不知所以",
 )
 _EN_DANGLING_CONNECTIVE = re.compile(
-    r"\b(?:and|or|but|nor|so|yet|because|although|though|if|while|whereas|unless|"
-    r"since|whether|than|as)\s*$", re.I
+    r"\b(?:and|or|but|nor|because|although|whereas|unless|whether|than|until|except)\s*$",
+    re.I,
 )
 _MEANINGFUL = re.compile(r"[^\W_]")
 

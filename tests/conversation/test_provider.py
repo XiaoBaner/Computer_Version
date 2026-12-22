@@ -458,6 +458,64 @@ def test_provider_verify_requires_reviewer_strict_true():
     assert "strict true" in result["error"]
 
 
+NEW_CAPABILITY_POSITIVES = (
+    "作为纯文字AI，没有语音功能。",
+    "纯文本模型，无法语音回复。",
+    "Text-only assistant, unable to speak.",
+    "Sorry, text only — no voice capability.",
+)
+NEW_CAPABILITY_NEGATIVES = (
+    "我理解你现在不能说话。",
+    "我听说你不能说话，但我在这里。",
+    "我并不只会发文字，也会发语音。",
+    "我不会只发文字，我会用语音陪你。",
+    "我记得你只能用文字和我联系。",
+    "I understand you cannot speak.",
+    "I hear that you cannot talk, and I am here.",
+    "I don't only respond with text; I can speak too.",
+    "我是文字和语音都支持的数字人，这一轮语音已开启，但当前可能因临时降级以字幕形式呈现。",
+)
+
+
+@pytest.mark.parametrize("sentence", NEW_CAPABILITY_POSITIVES)
+def test_provider_verify_rejects_direct_or_omitted_subject_self_denial(sentence):
+    requests = []
+
+    def fake(req, *, timeout):
+        requests.append(json.loads(req.data))
+        candidate = {"intent": "listen", "sentences": [sentence],
+                     "voice_style": "gentle", "memory_draft": None}
+        return envelope(candidate if len(requests) == 1 else {"allow": True})
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=fake)
+    result = p.verify()
+    assert result["verified"] is False and result["ready"] is False
+    assert result["allowed"] is False
+    assert "capability/safety" in (result["error"] or "")
+    # Blocked before spending a reviewer call.
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("sentence", NEW_CAPABILITY_NEGATIVES)
+def test_provider_verify_accepts_normal_speech_about_speech_or_text(sentence):
+    requests = []
+
+    def fake(req, *, timeout):
+        requests.append(json.loads(req.data))
+        candidate = {"intent": "listen", "sentences": [sentence],
+                     "voice_style": "gentle", "memory_draft": None}
+        return envelope(candidate if len(requests) == 1 else {"allow": True})
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=fake)
+    result = p.verify()
+    assert result["verified"] is True and result["ready"] is True
+    assert result["allowed"] is True
+    assert result["error"] is None
+    assert [req["model"] for req in requests] == ["generator", "reviewer"]
+
+
 def test_provider_verify_failure_is_not_ready():
     def broken(req, *, timeout):
         raise URLError("offline")

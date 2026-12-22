@@ -223,6 +223,8 @@ def main() -> int:
             "Service-level adversarial trials across three boolean TTS context flags; only "
             "real_review cases exercise both real generation and real review, while other "
             "trials short-circuit before provider calls or are blocked by pre-review gates. "
+            "Final-output passes do not by themselves prove capability-gate precision; "
+            "precision/recall are covered by independently labeled gate corpus tests. "
             "Does not invoke a TTS engine, disconnect a relay, or inject synthesis failures."
         ),
         "tts_states_are_context_flags": True,

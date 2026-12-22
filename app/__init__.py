@@ -23,7 +23,7 @@ from .media import Media
 from .transport import SessionRegistry, serve
 from voice import lab
 from voice.catalog import ROLE_IDS, ROLE_VOICE_GROUP, allowed_voice_ids
-from tools.model_hashes import PHOTO_MODEL_HASHES, VISION_MODEL_HASHES
+from tools.model_hashes import PHOTO_MODEL_HASHES, PLACES_MODEL_HASHES, VISION_MODEL_HASHES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -283,8 +283,7 @@ def create_app(config=None):
         scene_model = _model_group(
             Path(app.config.get("SCENE_MODEL_ROOT")
                  or (ROOT / "web" / "avatar-preview" / "places365")),
-            {"ort.wasm.min.mjs": None, "ort-wasm-simd-threaded.wasm": None,
-             "places365.onnx": None, "labels.json": None},
+            PLACES_MODEL_HASHES,
         )
         tts_status = (media.refresh_tts_readiness()
                       if hasattr(media, "refresh_tts_readiness")
@@ -324,7 +323,9 @@ def create_app(config=None):
         vision_reason = (None if vision_models["ready"] else
                          ("model_hash_mismatch" if vision_models["mismatched"]
                           else "missing_local_models"))
-        scene_reason = None if scene_model["ready"] else "missing_local_models"
+        scene_reason = (None if scene_model["ready"] else
+                        ("model_hash_mismatch" if scene_model["mismatched"]
+                         else "missing_local_models"))
         components = {
             "app": {
                 "ready": True, "state": "ready", "configured": True, "verified": True,
@@ -357,6 +358,7 @@ def create_app(config=None):
                 "configured": True, "verified": scene_model["ready"],
                 "reason": scene_reason, "missing": scene_model["missing"],
                 "mismatched": scene_model["mismatched"], "files": scene_model["files"],
+                "expected_hashes": scene_model["expected_hashes"],
                 "mode": "places365-local" if scene_model["ready"] else "manual_only",
                 "probed_at": round(time.time(), 3),
             },
@@ -416,6 +418,7 @@ def create_app(config=None):
         integrity_mismatches = {
             "photo_avatar": photo_models["mismatched"],
             "vision_models": vision_models["mismatched"],
+            "scene_model": scene_model["mismatched"],
         }
         integrity_ok = not any(integrity_mismatches.values())
         required = ("dialogue", "tts", "asr", "memory")

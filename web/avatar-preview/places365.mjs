@@ -3,20 +3,49 @@ export const PLACES_MODEL_FILES = Object.freeze([
   "ort.wasm.min.mjs", "ort-wasm-simd-threaded.wasm", "places365.onnx", "labels.json",
 ]);
 
-/** P0-09: auto scene recognition is disabled unless the local model package exists. */
-export async function placesModelStatus(fetchImpl = globalThis.fetch, baseUrl = base) {
-  const missing = [];
-  for (const name of PLACES_MODEL_FILES) {
-    let ok = false;
-    try {
-      const response = await fetchImpl(new URL(name, baseUrl), { method: "HEAD", cache: "no-store" });
-      ok = !!response?.ok;
-    } catch (error) {
-      ok = false;
-    }
-    if (!ok) missing.push(name);
+/** P0-09: auto scene recognition is disabled without a hash-verified local package. */
+export function placesModelFailureMessage(status) {
+  const mismatched = Array.isArray(status?.mismatched) ? status.mismatched : [];
+  const missing = Array.isArray(status?.missing) ? status.missing : [];
+  if (status?.reason === "model_hash_mismatch" || mismatched.length) {
+    return "本地场景模型哈希校验失败：" + (mismatched.join("、") || "文件内容损坏")
+      + "。自动识别已禁用；请重新部署经校验的 Places365 本地模型包。";
   }
-  return { ready: missing.length === 0, missing, checked: PLACES_MODEL_FILES.length };
+  if (status?.reason === "readiness_unavailable") {
+    return "无法读取 /ready 的本地场景模型就绪状态（按未就绪处理）。自动识别已禁用。";
+  }
+  return "本地场景模型未安装：" + (missing.join("、") || "未知")
+    + "。自动识别已禁用，仍可手动选择场景。";
+}
+
+export async function placesModelStatus(fetchImpl = globalThis.fetch, baseUrl = base) {
+  let readiness = null;
+  try {
+    let readyUrl;
+    try { readyUrl = new URL("/ready", baseUrl); } catch (error) { readyUrl = "/ready"; }
+    const response = await fetchImpl(readyUrl, {
+      method: "GET", cache: "no-store", headers: { Accept: "application/json" },
+    });
+    readiness = await response?.json?.();
+  } catch (error) {
+    readiness = null;
+  }
+  const component = readiness?.components?.scene_model;
+  if (!component || typeof component !== "object") {
+    return {
+      ready: false, missing: ["/ready scene_model"], mismatched: [],
+      reason: "readiness_unavailable", checked: PLACES_MODEL_FILES.length, source: "ready",
+    };
+  }
+  const missing = Array.isArray(component.missing) ? component.missing.slice() : [];
+  const mismatched = Array.isArray(component.mismatched) ? component.mismatched.slice() : [];
+  const ready = component.ready === true && mismatched.length === 0;
+  const reason = ready ? null : (component.reason
+    || (mismatched.length ? "model_hash_mismatch" : (missing.length ? "missing_local_models" : "not_ready")));
+  return {
+    ready, missing, mismatched, reason,
+    checked: PLACES_MODEL_FILES.length, source: "ready",
+  };
 }
 let loading;
 async function load() {

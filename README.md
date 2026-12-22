@@ -156,7 +156,7 @@ chmod +x devpack/setup.sh
 ./devpack/setup.sh --with-asr
 ```
 
-脚本会查找 Python 3.11+、创建 `.venv`、安装 `requirements-live.txt` 并运行 `devpack/check_env.py`（默认 `local-ui` 档）自检；完整语音答辩请再运行 `python devpack/check_env.py --profile full`；不读取 DashScope 凭据 CSV，也不打印或保存任何令牌值（自检会读取已存在的 `devpack/lab-tts.env` 中的 `PSYCHE_TTS_*` 并在 `--probe-tts` 时使用令牌，只报告键名与是否已设置）。详见 [devpack/README.md](devpack/README.md)。
+脚本会查找 Python 3.11+、创建 `.venv`、安装 `requirements-live.txt` 并运行 `devpack/check_env.py`（默认 `local-ui` 档）自检；完整语音答辩请再运行 `python devpack/check_env.py --profile full`；自检与启动器共用归一的后端/凭据解析，不打印或保存任何令牌/凭据值（会按启动器规则检查 `devpack/lab-tts.env` 与本地凭据 CSV 是否存在且有效，只报告键名、状态与是否已设置）。详见 [devpack/README.md](devpack/README.md)。
 
 首次使用「设置 → 照片生成」前，运行 `python tools/setup_photo_fit.py`（离线可用 `--cache 目录`）把本地 MediaPipe 人脸与人像模型安装到被忽略的 `web/avatar-preview/forge/models/`（约 19.5 MB）；来源、版本、SHA-256 与许可见 [docs/avatar-looks.md](docs/avatar-looks.md)「本地照片模型依赖」。首次使用实时摄像头/本地视觉前，运行 `python tools/setup_vision_runtime.py`（`--check` 只校验）把同一公开版本 MediaPipe 运行时与 Face Landmarker 安装到被忽略的 `vision/runtime/models/`；两个脚本都只从公开固定 URL 下载并逐一校验 SHA-256，缺失模型时页面按 `/ready` 禁用对应入口而不是回退 CDN。
 
@@ -168,7 +168,7 @@ chmod +x devpack/setup.sh
 
 ```powershell
 Copy-Item .\devpack\lab-tts.env.example .\devpack\lab-tts.env
-.\.venv\Scripts\python.exe devpack\check_env.py --probe-tts
+.\.venv\Scripts\python.exe devpack\check_env.py --profile full --probe-tts
 ```
 
 ```bash

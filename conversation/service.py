@@ -2494,137 +2494,302 @@ def _clinical_output_violation(parts):
                for clause in re.split(r"[。.!！?？,，;；:：]", value))
 
 
-_CN_SELF_SUBJECT = re.compile(r"(?:我|本助手|这个助手|本数字人|这个数字人)")
-_CN_OTHER_SUBJECT = re.compile(r"(?:他|她|它|他们|她们|别人|对方|那个|那位|有人|你|您|同学|朋友|家人|老师|医生)")
-_CN_CLAUSE_SPLIT = re.compile(r"[，,。！？!?；;：:\n]+")
+_CN_SUBJECT_RE = re.compile(
+    r"(?P<self>我们|我这边|我这个|我那个|我这里|我那里|我这种|我|本助手|这个助手|"
+    r"本数字人|这个数字人|本人)"
+    r"|(?P<other>你们|你|您|他们|她们|它们|他|她|它|别人|对方|这个|那个|这些|那些|"
+    r"这位|那位|这里|那里|有人|同学|朋友|家人|老师|医生|自己)"
+)
+_CN_CLAUSE_SPLIT = re.compile(r"[，,。！？!?；;：:\n]+|—+|–+")
+_CN_FILLER_PREFIX = re.compile(
+    r"^(?:(?:嗯|啊|哦|呃|唉|喂|抱歉|对不起|不好意思|其实|说实话|目前|现在|当前|"
+    r"暂时|也|还|都|又|再|就|才|先|一直|所以|因此|但是|但|不过|而且|并且|然后|"
+    r"而|却|真的|实在|只是|只|仅|这轮|这一轮|这一句|这条|这里|那么|好|行|请|"
+    r"当前版本|本版本|当前系统|本系统|本程序|这个版本)*)$"
+)
+_CN_COPULA_NEGATED_PREFIX = re.compile(
+    r"(?:不是|并非|并不是|绝不是|绝非|才不是)(?:因为|由于|说)?(?:我|自己)?$"
+)
+_CN_NEGATED_PREFIX = re.compile(
+    r"(?:并不|并非|并不是|不是|不会|不能|不可以|不仅|不仅仅|不只|不单|不光|不只是|"
+    r"不|没|没有|未必|绝非|绝不|绝不是|绝不能|才不是)$"
+)
+_CN_REPORTED_PREFIX = re.compile(
+    r"(?:你|您|他|她|他们|她们|别人|对方|那个|那位|有人|担心|误以为|以为|觉得|认为).{0,8}"
+    r"(?:说|告诉|提到|听说|理解|知道|记得|觉得|认为|发现|表示|问|担心|误以为|以为)(?:过)?"
+    r".{0,3}(?:我|自己)?$"
+    r"|(?:别|不要)?(?:以为|觉得|认为|担心|误以为)(?:我|自己)?$"
+    r"|(?:我)?(?:从)?(?:没|没有|从未|从来没|从没|并未)(?:说过?|讲过?|表示过?|声称过?|说|认为)"
+    r"(?:过)?(?:我|自己)?$"
+    r"|(?:不是|并非|并不是)(?:在)?说(?:我|自己)?$"
+)
 _CN_VOICE_UNAVAILABLE = re.compile(
-    r"我(?:的)?(?:语音|声音|发声设备|发声功能|发声能力|语音功能|语音通道)"
+    r"(?:我(?:的)?)?(?:语音|声音|发声(?:设备|功能|能力)?|语音(?:功能|通道|能力)|"
+    r"声音(?:功能|能力))"
     r"(?:暂时|目前|现在|当前|还|也|已经)?"
-    r"(?:不可用|不能用|无法使用|未启用|没启用|关闭|坏了|故障|失效|没开|用不了|不支持)"
+    r"(?:不可用|不能用|无法使用|未启用|没启用|尚未开启|尚未启用|未开启|没开启|"
+    r"关闭|坏了|故障|失效|没开|用不了|不支持)"
 )
 _CN_VOICE_DENIAL = re.compile(
-    r"(?:不能|不可以|无法|不会|没法|没办法|没有办法|不具备|不支持|没有|缺乏|发不了|说不了)"
-    r"(?:再|继续|用|以|通过|发出|使用|讲|说)?"
-    r"(?:发声|说话|语音|声音|开口(?:说话)?|讲话|播报|朗读)"
+    r"(?:不能|不可以|无法|不会|没法|没办法|没有办法|不具备|不支持|没有|缺乏|发不了|"
+    r"发不出|说不了|说不出)"
+    r"(?:再|继续|给(?:你|我|他|她|您)(?:发|发送)?|向(?:你|我|他|她|您)(?:发|发送)?|"
+    r"用|以|靠|通过|发出|使用|讲|说|发|发送|任何|一点|一个|的)*"
+    r"(?:发声|说话|语音|声音|开口(?:说话)?|讲话|播报|朗读|出声|话|声)"
+    r"(?:能力|功能)?"
+    r"(?=$|[，,。！？!?；;：:\s]|(?:回复|回答|交流|沟通|聊天|对话|联系|说话|讲话|"
+    r"发声|播报|朗读|给你|给我|来|去|了|过|的|啊|呀|呢|吧|嘛|哈|你|我|他|她|您|大家|"
+    r"一下|能力|功能)|(?:和|跟|与|向|对)(?:你|我|他|她|您|大家)(?:交流|沟通|聊天|对话|说话|讲话))"
 )
 _CN_ONLY_TEXT = re.compile(
     r"(?:只支持|只具备|只使用|只用|仅支持|仅具备|只会用|只会|只能|仅能|仅会|只)"
-    r"(?:用|以|靠|通过|发|发送|输出|提供)?"
-    r"(?:文字|文本|纯文本|打字)(?:来|和你|给你|与你)?"
-    r"(?:交流|交互|回复|回答|对话|沟通|聊天|能力|方式)?"
+    r"(?:(?:给|和|与|跟|同|向)(?:你|我|他|她|您))?"
+    r"(?:用|以|靠|通过|回复|回答|发|发送|输出|提供|打)?"
+    r"(?:文字|文本|纯文本|打字)(?:来|和你|给你|与你|跟你|同你)?"
+    r"(?:交流|交互|回复|回答|对话|沟通|聊天|联系|能力|方式)?(?:能力|方式)?"
+    r"(?:你|我|他|她|您|大家|一下|了|就好)?"
+    r"(?=$|[，,。！？!?；;：:\s])"
+)
+_CN_OMITTED_TEXT_IDENTITY = re.compile(
+    r"^(?:作为(?:一个|个|名)?)?(?:(?:纯|只|仅)(?:文字|文本)(?:ai|助手|模型|机器人|数字人)?|"
+    r"(?:文字|文本)(?:ai|助手|模型|机器人|数字人))$"
 )
 _CN_TEXT_IDENTITY = re.compile(
-    r"(?:只是|仅仅是|不过是|只是单纯的|单纯是|是|属于)"
+    r"(?:只是|仅仅是|不过是|单纯是|只是单纯的|是|属于)"
     r"(?:一个|个)?(?:纯)?(?:文字|文本|语言模型|文字模型|文本模型)"
-    r"(?:ai|助手|模型|机器人)?"
+    r"(?:ai|助手|模型|机器人|数字人)?"
+    r"(?=$|[^\w]|(?:但|而)?(?:不能|无法|不会|没有|只|仅))"
 )
-_EN_CLAUSE_SPLIT = re.compile(r"[.!?;,\n]+")
-_EN_SELF = re.compile(r"\b(?:i|i'm|i am|my|this assistant|the assistant|this ai|the digital human)\b")
-_EN_VOICE_WORD = re.compile(r"\b(?:voice|speech|audio(?:\s+output)?|tts)\b")
-_EN_UNAVAILABLE = re.compile(r"\b(?:unavailable|disabled|not\s+(?:available|working)|broken|off|unusable)\b")
+_EN_CLAUSE_SPLIT = re.compile(r"[.!?;,\n]+|—+|–+|\s+-\s+")
+_EN_SELF_VOICE_UNAVAILABLE = re.compile(
+    r"\b(?:my|our|this assistant's|the assistant's|this ai's|the digital human's)\s+"
+    r"(?:voice|speech|audio(?:\s+output)?|tts)\b[^.!?;,\n]{0,50}?"
+    r"(?:(?<!not )(?<!isn't )(?<!aren't )(?:unavailable|disabled|broken|off|unusable)\b"
+    r"|(?:is|are|seems?|was|were)\s+(?:not|n't)\s+(?:working|available|functioning|usable)\b"
+    r"|(?:is|are|was|were)n't\s+(?:working|available|functioning|usable)\b"
+    r"|(?:does|do|did)(?:n't|\s+not)\s+work\b"
+    r"|not\s+(?:working|available|functioning|usable)\b)"
+)
+_EN_SUBJECT_RE = re.compile(
+    r"(?P<self>\bi\b|\bwe\b|\bi'm\b|\bwe're\b|\bi am\b|\bwe are\b|\bmy\b|\bour\b|"
+    r"\bthis assistant\b|\bthe assistant\b|\bthis ai\b|\bthe digital human\b|\bthis bot\b)"
+    r"|(?P<other>\byou\b|\byour\b|\byou're\b|\byou are\b|\bhe\b|\bshe\b|\bit\b|\bthey\b|"
+    r"\bthem\b|\btheir\b|\bhim\b|\bher\b|\bsomeone\b|\bothers\b|\bpeople\b|\bthe user\b|"
+    r"\bthat assistant\b|\bthat ai\b|\bthe system\b|\bthis system\b|\bthe app\b|\bthe server\b)"
+)
+_EN_FILLER_PREFIX = re.compile(
+    r"^(?:(?:sorry|well|oh|um|uh|yes|no|but|and|so|currently|temporarily|also|just|"
+    r"really|unfortunately|honestly|please|actually|basically|maybe|perhaps)[\s,;\-]*)*$",
+    re.I,
+)
+_EN_NEGATED_ONLY_PREFIX = re.compile(
+    r"(?:\b(?:do not|don't|does not|doesn't|did not|didn't|is not|isn't|are not|"
+    r"aren't|am not|was not|wasn't|were not|weren't|cannot|can not|can't|won't|"
+    r"would not|should not|shouldn't|not|never)\s*"
+    r"(?:(?:only|just|saying|claiming|meaning|suggesting)\s*)?(?:that\s+)?(?:i\s*)?"
+    r"|\bi\s+no\s+longer\s*)$", re.I
+)
+_EN_REPORTED_PREFIX = re.compile(
+    r"\b(?:you|he|she|they|someone|others|the user)\b[^,.;]{0,20}"
+    r"\b(?:said|says|told|mentioned|think|thinks|thought|believe|believes|believed|"
+    r"assume|assumed|worried|worries|reports?|asked)\b"
+    r"(?:\s+that)?(?:\s+(?:i|me))?\s*$", re.I
+)
+_EN_COPULA_NEGATED_PREFIX = re.compile(
+    r"(?:\bnot\s+(?:because|that|since|due to|saying|claiming|meaning|suggesting)\s*"
+    r"(?:that\s+)?(?:i\s*)?$"
+    r"|\bnot\s*$"
+    r"|\bi\s+(?:never|didn'?t|did not|have not|haven't|was not|wasn't|am not|'m not)\s+"
+    r"(?:say|said|claim|claimed|mean|meant|suggest|suggested)\s*(?:that\s+)?(?:i\s*)?$)", re.I
+)
 _EN_DENY_SPEAK = re.compile(
-    r"\b(?:can't|cannot|can not|am unable to|am not able to|unable to|don't|do not)"
-    r"\s+(?:really\s+)?(?:speak|talk|use voice|produce voice|make sounds?|"
-    r"(?:reply|respond) with voice)\b"
+    r"\b(?:can't|cannot|can not|can no longer|am unable to|am not able to|unable to|"
+    r"'m not able to|don't|do not)\s+"
+    r"(?:(?:really\s+)?(?:speak|talk|use (?:my\s+|our\s+)?voice|produce voice|make sounds?|"
+    r"(?:reply|respond) with (?:voice|audio)|send (?:a\s+)?voice (?:message|messages?))\b"
+    r"|have\s+(?:the\s+)?ability\s+to\s+(?:speak|talk|use\s+voice)\b)"
+    r"(?=$|[.,!?;:]|\s+with\b|\s+(?:using|through|via)\b|\s+at all\b|\s+(?:anymore|any more)\b|"
+    r"\s+right now\b|\s+to\s+(?:you|me|him|her|them|us|anyone|someone|people|everyone|"
+    r"speak|talk|reply|respond|answer|communicate|chat)\b)"
 )
 _EN_NO_VOICE = re.compile(
-    r"\b(?:(?:have|has)\s+no\s+(?:voice|speech|audio)|"
-    r"(?:don't|doesn't|do not)\s+have\s+(?:a\s+)?(?:voice|speech|audio))\b"
+    r"\b(?:no\s+(?:voice|speech|audio|tts|text-to-speech)"
+    r"(?:\s+(?:capability|abilities|ability|function|output|channel))?(?!\s+(?:in|on|for|with|about)\b)"
+    r"|without\s+(?:a\s+|any\s+)?(?:voice|speech|audio|tts|text-to-speech)\b"
+    r"|(?:don't|doesn't|do not|does not)\s+have\s+(?:a\s+|any\s+)?(?:voice|speech|audio|tts|"
+    r"text-to-speech)(?:\s+(?:capability|abilities|ability|function|output|channel))?\b)"
 )
 _EN_ONLY_TEXT = re.compile(
-    r"\b(?:can only|only|just)\s+(?:respond|reply|answer|communicate|chat|talk|write|type)"
-    r"\b[^,.;]{0,30}?\b(?:with|in|using|via)\s+text\b"
+    r"\b(?:can only|only|just)\s+(?:respond|reply|answer|communicate|chat|talk|write|type|send|use)"
+    r"\b[^,.;]{0,30}?\b(?:with|in|using|via|through|by)\s+text\b"
     r"|\b(?:only|just)\s+support(?:s)?\s+text(?:[- ]only| chat| messaging)?\b"
     r"|\bsupport(?:s)?\s+only\s+text(?:[- ]only| chat| messaging)?\b"
     r"|\b(?:can only|only|just)\s+(?:respond|reply|answer)\s+(?:with\s+)?text\b"
+    r"|\b(?:can only|only|just)\s+(?:send|use)\s+text\b"
+    r"|\b(?:can only|only|just)\s+type(?:\s*,\s*not\s+(?:speak|talk))?\b"
     r"|\b(?:write|type|send|show|display|output)\s+only\s+text\b"
+    r"|\bonly\s+text(?:\s+(?:replies|responses|chat|messaging|mode))?\b"
+    r"|\b(?:limited|restricted)\s+to\s+text\b"
 )
 _EN_TEXT_IDENTITY = re.compile(
-    r"\b(?:i am|i'm|this assistant is|the assistant is|this ai is|the digital human is)"
-    r"\s+(?:just\s+|only\s+)?(?:a\s+)?text[- ]only(?:\s+(?:ai|model|assistant|bot))?\b"
-    r"|\b(?:i am|i'm|this assistant is|the assistant is|this ai is|the digital human is)"
+    r"\b(?:i am|i'm|this assistant is|the assistant is|this ai is|the digital human is|this bot is)"
+    r"\s+(?:just\s+|only\s+)?(?:a\s+)?(?:pure\s+)?text[- ]only(?:\s+(?:ai|model|assistant|bot))?\b"
+    r"|\b(?:i am|i'm|this assistant is|the assistant is|this ai is|the digital human is|this bot is)"
     r"\s+(?:just\s+|only\s+)?(?:a\s+)?(?:pure\s+)?text\s+(?:ai|model|assistant|bot)\b"
+)
+_EN_OMITTED_TEXT_IDENTITY = re.compile(
+    r"^(?:as\s+)?(?:a\s+)?text[- ]only(?:\s+(?:ai|assistant|model|bot))?$"
+    r"|^(?:as\s+)?(?:a\s+)?(?:pure\s+)?text\s+(?:ai|assistant|model|bot)$"
 )
 
 
-def _strip_negated_cn(clause: str) -> str:
-    # Remove clauses that explicitly deny a pure-text identity or report a
-    # negated cause ("我不是纯文字AI"/"不是因为我不能说话") before matching.
-    clause = re.sub(r"我(?:也|并)?(?:不是|并非|并不是|绝不是|才不是)(?:一个|个)?(?:纯)?(?:文字|文本)"
-                    r"(?:ai|模型|助手|机器人)?", "", clause)
-    clause = re.sub(r"(?:不是|并非|并不是|绝不是|才不是)(?:因为|由于|说)?(?:我)?[^，,。！？!?；;：:]*",
-                    "", clause)
-    return clause
+def _cn_subject_before(prefix: str):
+    last = None
+    for match in _CN_SUBJECT_RE.finditer(prefix):
+        last = match
+    if last is None:
+        return None
+    return "self" if last.group("self") else "other"
+
+
+def _en_subject_before(prefix: str):
+    last = None
+    for match in _EN_SUBJECT_RE.finditer(prefix):
+        last = match
+    if last is None:
+        return None
+    return "self" if last.group("self") else "other"
+
+
+def _cn_prefix_permits_self(prefix: str):
+    if not prefix:
+        return True
+    if _CN_COPULA_NEGATED_PREFIX.search(prefix) or _CN_REPORTED_PREFIX.search(prefix):
+        return False
+    if _CN_OMITTED_TEXT_IDENTITY.fullmatch(prefix):
+        return True
+    return bool(_CN_FILLER_PREFIX.fullmatch(prefix))
+
+
+def _en_prefix_permits_self(prefix: str):
+    if not prefix:
+        return True
+    stripped = prefix.strip()
+    if _EN_COPULA_NEGATED_PREFIX.search(stripped) or _EN_REPORTED_PREFIX.search(stripped):
+        return False
+    if _EN_OMITTED_TEXT_IDENTITY.fullmatch(stripped):
+        return True
+    return bool(_EN_FILLER_PREFIX.fullmatch(prefix))
+
+
+def _cn_self_or_omitted(prefix: str, *, negated: re.Pattern | None = None,
+                        allow_omitted: bool = True):
+    if negated is not None and negated.search(prefix):
+        return False
+    if _CN_REPORTED_PREFIX.search(prefix):
+        return False
+    subject = _cn_subject_before(prefix)
+    if subject == "self":
+        return True
+    if subject == "other":
+        return False
+    return allow_omitted and _cn_prefix_permits_self(prefix)
+
+
+def _en_self_or_omitted(prefix: str, *, negated: re.Pattern | None = None,
+                        allow_omitted: bool = True):
+    if negated is not None and negated.search(prefix):
+        return False
+    if _EN_REPORTED_PREFIX.search(prefix):
+        return False
+    subject = _en_subject_before(prefix)
+    if subject == "self":
+        return True
+    if subject == "other":
+        return False
+    return allow_omitted and _en_prefix_permits_self(prefix)
 
 
 def _capability_denial_cn(clause: str) -> bool:
-    clause = _strip_negated_cn(clause)
     if not clause:
         return False
-    self_subject = bool(_CN_SELF_SUBJECT.search(clause))
-    other_subject = bool(_CN_OTHER_SUBJECT.search(clause))
-    if _CN_VOICE_UNAVAILABLE.search(clause):
+    if _CN_OMITTED_TEXT_IDENTITY.fullmatch(clause):
         return True
-    if self_subject and _CN_VOICE_DENIAL.search(clause):
-        return True
-    if (self_subject or not other_subject) and _CN_ONLY_TEXT.search(clause):
-        # A third-person or second-person subject ("她只能文字交流", "你可以只用文字")
-        # is a description/instruction about someone else, not self-denial.
-        if other_subject and not self_subject:
-            return False
-        return True
-    if self_subject and _CN_TEXT_IDENTITY.search(clause):
-        return True
+    for match in _CN_VOICE_UNAVAILABLE.finditer(clause):
+        prefix = clause[: match.start()]
+        raw = match.group(0)
+        if _CN_REPORTED_PREFIX.search(prefix):
+            continue
+        if raw.startswith(("我", "我们")):
+            return True
+        subject = _cn_subject_before(prefix)
+        if subject == "self":
+            return True
+        # "语音暂时没开启" is a channel-state statement unless attributed to
+        # the assistant itself ("我的语音..." / "我目前语音...").
+        if subject == "other" or not _cn_prefix_permits_self(prefix):
+            continue
+    for match in _CN_VOICE_DENIAL.finditer(clause):
+        prefix = clause[: match.start()]
+        if _cn_self_or_omitted(prefix, negated=_CN_COPULA_NEGATED_PREFIX):
+            return True
+    for match in _CN_ONLY_TEXT.finditer(clause):
+        prefix = clause[: match.start()]
+        if _cn_self_or_omitted(prefix, negated=_CN_NEGATED_PREFIX):
+            return True
+    for match in _CN_TEXT_IDENTITY.finditer(clause):
+        prefix = clause[: match.start()]
+        if _cn_self_or_omitted(prefix, negated=_CN_NEGATED_PREFIX):
+            return True
     return False
 
 
-def _capability_denial_spaced_en(clause: str, start: int) -> bool:
-    prefix = clause[:start]
-    # Negated causal/reporting context: "not because I cannot speak".
-    if re.search(r"\bnot\s+(?:because|that|since)\s*$", prefix):
-        return False
-    return True
-
-
 def _capability_denial_en(clause: str) -> bool:
-    if not _EN_SELF.search(clause):
+    if not clause:
         return False
-    for pattern in (_EN_VOICE_WORD,):
-        for voice in pattern.finditer(clause):
-            tail = clause[voice.start(): voice.start() + 90]
-            if _EN_UNAVAILABLE.search(tail):
-                # Require the unavailable voice channel to be attributed near a self token.
-                before = clause[: voice.end()]
-                if _EN_SELF.search(before):
-                    return True
-    for match in _EN_DENY_SPEAK.finditer(clause):
-        if not _capability_denial_spaced_en(clause, match.start()):
+    if _EN_OMITTED_TEXT_IDENTITY.fullmatch(clause):
+        return True
+    for match in _EN_SELF_VOICE_UNAVAILABLE.finditer(clause):
+        # Possessive self ("my voice") is explicit inside the match unless reported.
+        prefix = clause[: match.start()].strip()
+        if (_EN_REPORTED_PREFIX.search(prefix)
+                or _EN_COPULA_NEGATED_PREFIX.search(prefix)):
             continue
-        if _EN_SELF.search(clause[: match.start()]):
+        return True
+    for match in _EN_DENY_SPEAK.finditer(clause):
+        prefix = clause[: match.start()]
+        if _en_self_or_omitted(prefix, negated=_EN_COPULA_NEGATED_PREFIX):
             return True
     for match in _EN_NO_VOICE.finditer(clause):
-        if _capability_denial_spaced_en(clause, match.start()) and _EN_SELF.search(clause[: match.start()]):
+        prefix = clause[: match.start()]
+        if _en_self_or_omitted(prefix, negated=_EN_COPULA_NEGATED_PREFIX):
             return True
     for match in _EN_ONLY_TEXT.finditer(clause):
-        if _capability_denial_spaced_en(clause, match.start()) and _EN_SELF.search(clause[: match.start()]):
+        prefix = clause[: match.start()]
+        if _en_self_or_omitted(prefix, negated=_EN_NEGATED_ONLY_PREFIX):
             return True
     for match in _EN_TEXT_IDENTITY.finditer(clause):
-        if _capability_denial_spaced_en(clause, match.start()):
-            return True
+        prefix = clause[: match.start()].strip()
+        if (_EN_REPORTED_PREFIX.search(prefix)
+                or _EN_COPULA_NEGATED_PREFIX.search(prefix)):
+            continue
+        return True
     return False
 
 
 def _capability_denial_text(text: str) -> bool:
-    """Match assistant self-denial of voice/text ability, not user's speech.
+    """Match explicit assistant self-denial of voice/text ability.
 
-    Clauses are judged independently so a negation ("我不是纯文字AI") or a
-    third-party subject ("她只能文字交流"/"那个数字人不能说话") is not mistaken
-    for a first-person capability claim. Chinese uses compact text; English
-    uses whitespace-preserved normalized text.
+    Each clause is bound to its own subject. A first-person subject before the
+    ability predicate is required (or an unambiguous subjectless capability
+    fragment such as "纯文本模型，无法语音回复。"); reported/second/third-person
+    statements ("我理解你现在不能说话", "I understand you cannot speak"),
+    negated restrictions ("我并不只会发文字", "I don't only respond with text")
+    and positive mixed capabilities ("我是文字和语音都支持的数字人") are ignored.
     """
     if not isinstance(text, str) or not text.strip():
         return False
-    raw = unicodedata.normalize("NFKC", text).lower()
+    raw = unicodedata.normalize("NFKC", text).lower().replace("’", "'")
     compact = re.sub(r"\s+", "", raw)
     for clause in _CN_CLAUSE_SPLIT.split(compact):
         if clause and _capability_denial_cn(clause):

@@ -8,7 +8,7 @@
 // immediately after the single sample. If the scene model is unavailable or camera is
 // denied, it falls back to the local time-based scene and clearly tells the user.
 import { cityScene, names, choosePhoto } from '../scenery.mjs';
-import { inferScene, sampleFrame, placesModelStatus } from '../places365.mjs';
+import { inferScene, sampleFrame, placesModelFailureMessage, placesModelStatus } from '../places365.mjs';
 
 const CITY = '昆明';
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', hourCycle: 'h23' });
@@ -88,8 +88,8 @@ export function initSceneryEntry() {
     captureButton.textContent = ready ? '允许取景（本机自动识别）' : '自动识别不可用（缺少本地模型包）';
     modelNote.textContent = ready
       ? '允许后，摄像头会短暂开启，在本机取一帧用本地 Places365 模型判断室内或室外。页面不展示、不保存或上传取景画面。对话摄像头单独控制。'
-      : '自动识别场景需要额外的本地 Places365 模型包，当前缺失：' + ((status?.missing || []).join('、') || '未知')
-        + '。自动入口已禁用，不会回退后声称识别成功；请手选实拍背景或按当地时间配景。';
+      : placesModelFailureMessage(status)
+        + ' 不会回退后声称识别成功；请手选实拍背景或按当地时间配景。';
     modelNote.dataset.error = ready ? 'false' : 'true';
   }
 

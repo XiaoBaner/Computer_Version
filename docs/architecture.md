@@ -111,7 +111,7 @@ flowchart LR
 | 组件 | 主路径 | 失败/缺失时 | 关键配置 |
 | --- | --- | --- | --- |
 | 对话生成 | DashScope `qwen-plus`（审核默认 `qwen-flash`）或环境指定 provider | 无凭据/不可达/超时/审核拒绝/门禁失败 → 预审/恢复短句轮换，安全路由不受影响 | `CONVERSATION_*` / `LLM_*`；`start-psyche.py` 读 CSV 时覆盖为 qwen 配置 |
-| 语音识别 ASR | 可选 FunASR 流式 Paraformer | 未安装/预热失败/运行错误 → `ASR_UNAVAILABLE`，继续文字输入；音频中断清空片段 | `VOICE_ASR_BACKEND`（devpack 可选安装） |
+| 语音识别 ASR | 可选 FunASR 流式 Paraformer | `local-ui` 下未安装/预热失败/运行错误 → `ASR_UNAVAILABLE`，继续文字输入；默认 `--profile full` 未就绪非零退出 | `VOICE_ASR_BACKEND`（devpack 可选安装） |
 | 语音合成 TTS | `PSYCHE_TTS_BACKEND=lab` 实验室 IndexTTS-2.5；`cloud` DashScope CosyVoice；`auto` 默认先 1.5 s 探活 lab，再试 cloud | 无可用后端或整轮音频失败/3 s 交付超时 → `TTS_UNAVAILABLE`，整轮字幕（已播保留） | `PSYCHE_TTS_BACKEND/URL/TOKEN/TRIM_SILENCE`；`PSYCHE_CREDS` |
 | 视觉 | 浏览器内 MediaPipe Worker/主线程 | 无摄像头/权限拒绝/模型加载失败 → `unavailable`，文字/语音继续；低质/撤回撤销服务端弱线索 | 离线可运行 `python tools/setup_vision_runtime.py` 安装并校验本地 `vision/runtime/models/`；缺失时 `/ready` 报不可用并禁用摄像头入口，不静默回退 CDN |
 | 冷启动/离线 | `start-psyche.py` / 平台启动器 / devpack | `--offline` 禁用外部生成/语音/视觉，保留内置短句、页面与记忆；`--no-creds` 保留环境变量 | `--check`、`--port`、`PSYCHE_PORT` |
@@ -124,7 +124,7 @@ flowchart LR
 | `requirements-live.txt` | 本地页面 + WS + 云端客户端（Flask / flask-sock / simple-websocket / dashscope） | 是（devpack 安装这一份） |
 | `requirements.txt` | CI 与测试基线（Flask、Flask-Sock、Pillow、pytest 及锁定传递依赖） | 运行测试/CI 需要 |
 | `requirements-cv.txt` | 离线训练/旧 YOLO+ByteTrack 工具的重依赖（torch/ultralytics/OpenCV 等） | 否；浏览器端视觉不需要 |
-| `requirements-asr.txt` | 可选 FunASR 依赖（需先装 `torch==2.14.1`，见 `devpack/setup.* -WithAsr`） | 否；不装则文字输入 |
+| `requirements-asr.txt` | 可选 FunASR 依赖（需先装 `torch==2.14.1`，见 `devpack/setup.* -WithAsr`） | 否；不装仅 `local-ui` 用文字输入，`full` 非零退出 |
 | `vision/training/v2/requirements.txt` | v2 训练/评估辅助依赖 | 否 |
 
 > `devpack` 默认只装 `requirements-live.txt`，用于直接运行页面与实验室/云端语音；要运行完整 pytest，请另装 `requirements.txt`（或使用已有开发环境）。

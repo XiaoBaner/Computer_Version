@@ -21,3 +21,12 @@ VISION_MODEL_HASHES = {
     "wasm/vision_wasm_nosimd_internal.wasm": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
     "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
 }
+
+# Places365 local preview package (labels.json is in-repo; ONNX hash from
+# places365/SOURCES.md; ORT 1.22.0 dist files from onnxruntime-web@1.22.0).
+PLACES_MODEL_HASHES = {
+    "ort.wasm.min.mjs": "6ef726f355b791129f7ddf3f62e7877a16b9b777abe87004b8ab306e6b9cf265",
+    "ort-wasm-simd-threaded.wasm": "71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4",
+    "places365.onnx": "dd6f890711d42c5c60fc9737277d6c6c325a605ee030980cf8de910b15837c94",
+    "labels.json": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+}

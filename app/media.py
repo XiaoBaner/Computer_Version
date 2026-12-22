@@ -11,7 +11,14 @@ import threading
 from time import time
 
 from voice import asr, lab, tts
+from voice.config import normalize_tts_backend, resolve_launch_credentials
 from voice.catalog import VOICE_ROLE_GROUP
+
+# Cloud probe success is cached for 300 s; failed probes (lab health or real
+# cloud synthesis) cool down briefly so /ready and bootstrap refreshes do not
+# block or burn quota on every request.
+_TTS_PROBE_SUCCESS_TTL_S = 300.0
+_TTS_FAILURE_COOLDOWN_S = 5.0
 
 # 实验室 IndexTTS 返回的静音样点实测 |x| ≤ 2；阈值 16 只裁数字静音，
 # 保留换气、轻辅音和词内停顿。边距 30 ms 是裁切后留给起止音的缓冲。
@@ -102,6 +109,7 @@ class Media:
     tts_config: dict = field(default_factory=dict, repr=False)
     _tts_lock: object = field(default_factory=threading.RLock, repr=False)
     _tts_probe: dict = field(default_factory=dict, repr=False)
+    _lab_probe_cache: dict = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_environment(cls, logger):
@@ -134,18 +142,25 @@ class Media:
                               "reason": type(exc).__name__}
                 logger.warning("ASR 预热失败，当前仅可用键盘输入。")
         default_cloud = environ.get("PSYCHE_TTS_VOICE")
-        backend_pref = (environ.get("PSYCHE_TTS_BACKEND") or "auto").strip().lower()
-        if backend_pref not in {"lab", "cloud", "auto"}:
-            backend_pref = "auto"
+        backend_pref = normalize_tts_backend(environ.get("PSYCHE_TTS_BACKEND"))
         cloud_model = environ.get("PSYCHE_TTS_CLOUD_MODEL", "").strip()
-        cloud_configured = bool(environ.get("DASHSCOPE_API_KEY")
-                                and environ.get("DASHSCOPE_API_HOST")
+        # Use the same normalized credential resolution as launcher/self-check
+        # (env values trimmed; PSYCHE_CREDS supported; a complete provider env
+        # still causes auto-discovered CSV to be ignored). Desktop auto-scan is
+        # left to the launcher; direct app runs honor env/PSYCHE_CREDS.
+        cloud_state = resolve_launch_credentials(None, discover_desktop=False)
+        cloud_configured = bool(cloud_state.get("dashscope_configured")
                                 and find_spec("dashscope"))
+        env_has_dashscope_pair = bool(environ.get("DASHSCOPE_API_KEY", "").strip()
+                                      and environ.get("DASHSCOPE_API_HOST", "").strip())
+        cloud_creds = (cloud_state.get("csv_path")
+                       if cloud_state.get("csv_applied") and not env_has_dashscope_pair else None)
         tts_config = {
             "backend_pref": backend_pref,
             "lab_recovery": backend_pref in {"lab", "auto"},
             "cloud_configured": cloud_configured,
             "cloud_model": cloud_model or None,
+            "cloud_creds": cloud_creds,
         }
         now = time()
         lab_state = None
@@ -248,6 +263,8 @@ class Media:
         cloud_model = config.get("cloud_model")
         if cloud_model:
             cloud_kwargs["model"] = cloud_model
+        if config.get("cloud_creds"):
+            cloud_kwargs["creds"] = config["cloud_creds"]
         self.synthesize = partial(tts.synthesize, **cloud_kwargs)
         voices, cloud_voices, default_voice, voice_catalog = self._cloud_bundle()
         self.voices = voices
@@ -286,10 +303,34 @@ class Media:
             "available_voices": [], "probed_at": round(now, 3),
         }
 
-    def _probe_cloud(self, config, status, now):
+    @staticmethod
+    def _probe_cache_fresh(cache, now):
+        if not isinstance(cache, dict) or "verified" not in cache:
+            return False
+        at = cache.get("at")
+        if not isinstance(at, (int, float)):
+            return False
+        age = now - at
+        ttl = (_TTS_PROBE_SUCCESS_TTL_S if cache.get("verified") is True
+               else _TTS_FAILURE_COOLDOWN_S)
+        return 0 <= age < ttl
+
+    def _lab_state_for_refresh(self, now, *, force=False, timeout_s=1.0):
+        cache = self._lab_probe_cache
+        at = cache.get("at")
+        state = cache.get("state")
+        if (not force and isinstance(state, dict) and state.get("ready") is False
+                and isinstance(at, (int, float)) and 0 <= now - at < _TTS_FAILURE_COOLDOWN_S):
+            return state, at, True
+        state = self._probe_lab(timeout_s)
+        completed = time()
+        self._lab_probe_cache = {"state": state, "at": completed}
+        return state, completed, False
+
+    def _probe_cloud(self, config, status, now, *, force=False):
         if self.synthesize is not None and self.voices:
             cache = self._tts_probe
-            if not cache.get("verified") or now - cache.get("at", 0) > 300:
+            if force or not self._probe_cache_fresh(cache, now):
                 ok, error = False, None
                 gen = None
                 try:
@@ -299,7 +340,7 @@ class Media:
                     pcm, hz = next(iter(gen))
                     ok = (isinstance(pcm, (bytes, bytearray)) and len(pcm) > 0
                           and hz in (16000, 22050, 24000))
-                except Exception as exc:
+                except (Exception, SystemExit) as exc:
                     error = type(exc).__name__
                 finally:
                     close = getattr(gen, "close", None)
@@ -308,7 +349,10 @@ class Media:
                             close()
                         except Exception:
                             pass
-                cache = {"verified": ok, "at": now, "error": error}
+                # Cooldown is measured from probe completion so concurrent
+                # callers queued on the lock share this result instead of
+                # immediately re-probing after a long timeout.
+                cache = {"verified": ok, "at": time(), "error": error}
                 self._tts_probe = cache
             verified = bool(cache.get("verified"))
             return {
@@ -330,14 +374,20 @@ class Media:
             "probed_at": round(now, 3),
         }
 
-    def refresh_tts_readiness(self):
+    def invalidate_tts_probes(self):
+        """Explicitly clear cached probe results so the next refresh re-probes."""
+        with self._tts_lock:
+            self._tts_probe = {}
+            self._lab_probe_cache = {}
+
+    def refresh_tts_readiness(self, *, force: bool = False):
         """Re-probe the configured backend and recover/disable synth dynamically.
 
-        In ``auto`` mode lab health is probed on every refresh even when the
-        current fallback is cloud: startup must not pin the state machine to
-        cloud forever when the lab was merely offline at boot. Lab recovery,
-        lab offline -> cloud fallback, and cloud fallback -> lab recovery all
-        update synthesize/voices/catalog/status atomically.
+        In ``auto`` mode lab health is probed again after a failed probe's
+        short cooldown (or immediately with ``force=True``), even when the
+        current fallback is cloud. Failed lab/cloud probes are cached for the
+        cooldown; concurrent callers serialize on the lock and share the first
+        result instead of each issuing real network/TTS calls.
         """
         with self._tts_lock:
             status = dict(self.tts_status or {})
@@ -357,26 +407,32 @@ class Media:
             pref = config.get("backend_pref") or "auto"
             cloud_configured = bool(config.get("cloud_configured"))
             if pref == "lab":
-                status = self._apply_lab_state(self._probe_lab(1.0), now)
+                state, probed_at, _lab_cached = self._lab_state_for_refresh(now, force=force)
+                status = self._apply_lab_state(state, probed_at)
             elif pref == "cloud":
                 if not cloud_configured:
                     status = self._apply_cloud_unconfigured(now)
                 else:
                     if (status.get("backend") != "cloud" or self.synthesize is None
-                            or (self.voices and not self.cloud_voices)):
+                            or not self.cloud_voices or force):
                         status = self._apply_cloud_config(config, now)
-                    status = self._probe_cloud(config, status, now)
+                    status = self._probe_cloud(config, status, now, force=force)
             else:
-                state = self._probe_lab(1.0)
+                state, probed_at, lab_cached = self._lab_state_for_refresh(now, force=force)
                 if state["ready"]:
-                    status = self._apply_lab_state(state, now)
+                    status = self._apply_lab_state(state, probed_at)
                 elif cloud_configured:
                     if (status.get("backend") != "cloud" or self.synthesize is None
-                            or (self.voices and not self.cloud_voices)):
+                            or not self.cloud_voices or force):
                         status = self._apply_cloud_config(config, now)
-                    status = self._probe_cloud(config, status, now)
+                    status = self._probe_cloud(config, status, now, force=force)
+                    # Keep the lab failure cooldown aligned with the end of the
+                    # full refresh cycle (cloud probe may itself have taken
+                    # seconds), so queued concurrent callers share both results.
+                    if not lab_cached and isinstance(self._lab_probe_cache.get("state"), dict):
+                        self._lab_probe_cache["at"] = time()
                 else:
-                    status = self._apply_auto_unavailable(state, now)
+                    status = self._apply_auto_unavailable(state, probed_at)
             self.tts_status = status
             return status
 

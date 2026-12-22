@@ -189,3 +189,13 @@ def test_preflight_preserves_raw_porcelain_status_and_rename_paths(monkeypatch, 
     assert demo._git(["status", "--porcelain"], strip=False) == " M file.py\n"
     assert demo._git(["rev-parse", "HEAD"]) == "M file.py"
     assert seen[0][:3] == ["git", "status", "--porcelain"]
+
+
+def test_configure_rejects_invalid_csv_instead_of_env_fallback(tmp_path, monkeypatch):
+    csv = tmp_path / "invalid.csv"
+    csv.write_text("foo,bar\n", encoding="utf-8")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "env-key")
+    monkeypatch.setenv("DASHSCOPE_API_HOST", "env-host.example")
+    with pytest.raises(SystemExit):
+        demo.configure(csv)
+    assert "DASHSCOPE_API_KEY" in os.environ

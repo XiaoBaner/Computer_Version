@@ -1537,6 +1537,8 @@ def test_ready_reflects_auto_tts_lab_cloud_lab_transitions(app, media, monkeypat
         {"id": "B", "name": "小红", "voice": "cloud-B"},
         {"id": "13", "name": "小优", "voice": "cloud-13"},
     ])
+    clock = {"now": 70_000.0}
+    monkeypatch.setattr(media_module, "time", lambda: clock["now"])
     built = media_module.Media.from_environment(
         types.SimpleNamespace(warning=lambda *a, **k: None))
     built.asr_status = {"backend": "stub", "status": "ready", "configured": True,
@@ -1562,6 +1564,8 @@ def test_ready_reflects_auto_tts_lab_cloud_lab_transitions(app, media, monkeypat
     assert media.cloud_voice("B") == "cloud-B"
 
     state["up"] = True
+    # The failure cache cools down; /ready after the cooldown re-probes lab.
+    clock["now"] += media_module._TTS_FAILURE_COOLDOWN_S + 0.01
     recovered = client.get("/ready").json
     assert recovered["components"]["tts"]["backend"] == "lab"
     assert recovered["components"]["tts"]["ready"] is True
@@ -1621,6 +1625,29 @@ def test_corrupted_model_file_returns_503_model_hash_mismatch(app, media, tmp_pa
     assert body["components"]["photo_avatar"]["reason"] == "model_hash_mismatch"
     assert body["components"]["photo_avatar"]["mismatched"] == ["face_landmarker.task"]
     assert any(item.get("reason") == "model_hash_mismatch" for item in body["failures"])
+
+
+def test_corrupted_scene_model_file_returns_503_model_hash_mismatch(app, media, tmp_path):
+    scene_root = tmp_path / "scene"
+    scene_root.mkdir()
+    (scene_root / "places365.onnx").write_bytes(b"not-the-real-places-model")
+    app.config["SCENE_MODEL_ROOT"] = scene_root
+    client = app.test_client()
+    client.get("/")
+    response = client.get("/ready")
+    assert response.status_code == 503
+    body = response.json
+    assert body["ready"] is False
+    assert body["reason"] == "model_hash_mismatch"
+    assert body["integrity"]["ready"] is False
+    assert body["integrity"]["mismatched"]["scene_model"] == ["places365.onnx"]
+    scene = body["components"]["scene_model"]
+    assert scene["ready"] is False
+    assert scene["reason"] == "model_hash_mismatch"
+    assert scene["mismatched"] == ["places365.onnx"]
+    assert all(isinstance(value, str) for value in scene["expected_hashes"].values())
+    assert any(item.get("component") == "scene_model"
+               and item.get("reason") == "model_hash_mismatch" for item in body["failures"])
 
 
 def test_ready_marks_fixture_asr_test_only_not_ready(app, media):

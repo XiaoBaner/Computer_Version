@@ -24,7 +24,7 @@
 | 页面与 WebSocket | 本机 Flask + `simple-websocket` | 必须安装 `requirements-live.txt` |
 | 视觉 | 浏览器内 MediaPipe / ONNX 运行时，摄像头画面留在本机 | 无摄像头或拒绝权限时仍可文字/语音 |
 | 对话 | DashScope `qwen-plus`（主）/ `qwen-flash`（审核）；无凭据时 local-ui 回退内置安全短句 | local-ui 可无 CSV 启动；默认 `--profile full` 未就绪会非零退出 |
-| 语音识别 ASR | 可选本地 FunASR 流式 Paraformer | 未安装时自动降级为文字输入 |
+| 语音识别 ASR | 可选本地 FunASR 流式 Paraformer | 未安装时仅 `local-ui` 降级为文字输入；默认 `--profile full` 会非零退出 |
 | 语音合成 TTS | 实验室 IndexTTS-2.5（推荐）；或 DashScope 云端回退 | 都不可用时保留字幕 |
 | 记忆 | 本地 SQLite；写入前需要用户确认 | 不上传原始音视频 |
 
@@ -64,7 +64,7 @@ chmod +x devpack/setup.sh
 ./devpack/setup.sh
 ```
 
-脚本会：找到 Python 3.11+ → 创建项目 `.venv` → 安装 `requirements-live.txt` → 运行 `devpack/check_env.py`（默认 `local-ui` 档）自检；完整语音答辩再运行 `devpack/check_env.py --profile full`。脚本不读取、不打印、不保存任何令牌或凭据。
+脚本会：找到 Python 3.11+ → 创建项目 `.venv` → 安装 `requirements-live.txt` → 运行 `devpack/check_env.py --profile local-ui` 自检；完整语音答辩再运行 `devpack/check_env.py --profile full`。本地 UI 自检不读取凭据；完整档自检按启动器规则检查凭据是否有效，但脚本不打印、不保存任何令牌或凭据值。
 
 **需要在本地麦克风做流式识别**时，再装可选 ASR 依赖（体积较大）：
 
@@ -234,10 +234,10 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 
 ### 4.1 启动
 
-- Windows：双击根目录 `start-psyche.cmd`，或 PowerShell 执行 `.\start-psyche.cmd`；
-- macOS：双击根目录 `start-psyche.command`（首次可能需要右键 → 打开，或 `chmod +x start-psyche.command`）；
-- 任意系统：`python start-psyche.py`；
-- Linux：`./start-psyche.sh`。
+- Windows：双击根目录 `start-psyche.cmd`（默认 `--profile full`），或 PowerShell 执行 `.\start-psyche.cmd --profile full`；本地 UI 演示显式加 `--profile local-ui --no-creds`；
+- macOS：双击根目录 `start-psyche.command`（默认 `--profile full`；首次可能需要右键 → 打开，或 `chmod +x start-psyche.command`）；本地 UI 演示显式加 `--profile local-ui --no-creds`；
+- 任意系统：`python start-psyche.py --profile full`（完整档）/ `python start-psyche.py --profile local-ui --no-creds`（本地演示）；
+- Linux：`./start-psyche.sh --profile full`（或 `--profile local-ui --no-creds`）。
 
 终端会打印实际地址，例如：
 
@@ -446,13 +446,13 @@ curl -s -X POST "$PSYCHE_TTS_URL/tts" \
 默认端口被占用时会报错退出；需要换端口时用 `PSYCHE_PORT` 或 `--port` 指定空闲端口，先停掉旧服务。
 
 **Q6：没有实验室网络或令牌，还能本地测试吗？**
-能。用 `start-psyche.cmd --no-creds`（macOS：`./start-psyche.command --no-creds`）可体验页面、摄像头视觉、文字和内置安全短句；如果有自己的 DashScope 凭据 CSV，可走云端对话/TTS（`PSYCHE_TTS_BACKEND=cloud` 或 `auto` 回退）。云端音色与实验室三音色不同。
+仅本地 UI 降级演示可用 `start-psyche.cmd --profile local-ui --no-creds`（macOS：`./start-psyche.command --profile local-ui --no-creds`）体验页面、摄像头视觉、文字和内置安全短句；默认 `--profile full` 未读取到凭据且必要项未就绪时会非零退出。如果有自己的 DashScope 凭据 CSV，可走云端对话/TTS（`PSYCHE_TTS_BACKEND=cloud` 或 `auto` 回退）。云端音色与实验室三音色不同。
 
 **Q7：实验室语音首包仍然偏慢。**
 当前整句合成在长首句上首包会随字数增长；这是已知限制（见 5.6），不要把单次样本说成 P95 达标。现场可优先使用较短回复句；不要私自改模型或重启共享服务。
 
 **Q8：需要本地 ASR 但安装失败。**
-ASR 是可选增强；不装时使用文字输入即可。FunASR/torch 包较大，确认网络和 Python 版本后重试 `setup.ps1 -WithAsr` / `setup.sh --with-asr`；仍失败时记录报错，不要影响页面与语音合成联调。
+ASR 是可选增强；仅显式 `--profile local-ui` 时可不装并改用文字输入，默认 `--profile full` 需要真实 ASR（缺依赖会非零退出）。FunASR/torch 包较大，确认网络和 Python 版本后重试 `setup.ps1 -WithAsr` / `setup.sh --with-asr`；仍失败时记录报错，不要影响页面与语音合成联调。
 
 ---
 
@@ -460,9 +460,8 @@ ASR 是可选增强；不装时使用文字输入即可。FunASR/torch 包较大
 
 - [ ] 干净 `git clone` 到新目录（不是 ZIP）
 - [ ] 运行 `devpack/setup.ps1` 或 `devpack/setup.sh`，`check_env.py --profile local-ui` 退出码 0
-- [ ] 按第 3 节配置实验室语音（或明确记录使用云端/离线模式）
-- [ ] `check_env.py --probe-tts` 通过，`/health` 显示 `loaded=true`、三音色、队列空闲
-- [ ] 启动 `start-psyche.cmd` / `start-psyche.command` / `start-psyche.py`
+- [ ] 本地 UI 降级演示：显式 `start-psyche.py --profile local-ui --no-creds`（或 `--offline`）可启动页面/文字/摄像头
+- [ ] 完整语音答辩：按第 3 节配置实验室语音/云端/凭据与真实 ASR 后，运行 `check_env.py --profile full --probe-tts` 退出码 0（`/health` 显示 `loaded=true`、三音色、队列空闲）并显式 `start-psyche.py --profile full` 启动
 - [ ] 浏览器允许摄像头/麦克风，完成一轮文字对话和一轮语音播放
 - [ ] 试听三音色与叠字/笑声测试句，记录实际响应头（不记录令牌）
 - [ ] 记录系统版本、Python 版本、commit SHA、命令与结果到 `members/<你的目录>/logs/`

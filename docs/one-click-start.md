@@ -2,7 +2,7 @@
 
 本仓库的正式启动入口是根目录的 `start-psyche.py`，Windows 和 macOS 的双击脚本都只是它的包装。它会启动 Flask + WebSocket + 数字人页，视觉推理仍在浏览器内完成，原始摄像头画面不上传。
 
-> 需要实验室 IndexTTS-2.5 语音（小红 / 小卡 / 小优、逐句情绪、叠字与笑声调校）时，请按 [实验室语音与本地部署最终指南](lab-tts-final-guide.md) 配置 `devpack/lab-tts.env` 或环境变量；只需要文字/摄像头时按本文启动即可。
+> 需要实验室 IndexTTS-2.5 语音（小红 / 小卡 / 小优、逐句情绪、叠字与笑声调校）时，请按 [实验室语音与本地部署最终指南](lab-tts-final-guide.md) 配置 `devpack/lab-tts.env` 或环境变量。默认 `--profile full` 是完整语音答辩档；只需要文字/摄像头时请显式用 `--profile local-ui --no-creds`（或 `--offline`）启动本地 UI 降级演示。
 
 > 请用 `git clone` 获取仓库，不要下载 GitHub 的 ZIP：ZIP 不会按 `.gitattributes` 转换行尾，Windows 的 `.cmd` 可能拿到 LF 版本而无法正常双击运行。
 
@@ -20,7 +20,7 @@ Windows 如果 `python` 指向 Microsoft Store 的占位程序，请用：
 py -3 -m pip install -r requirements-live.txt
 ```
 
-`requirements-live.txt` 只包含网页、WebSocket 和 DashScope 客户端。需要麦克风 ASR 时，再按 `requirements-asr.txt` 安装 FunASR；不装也能用文字输入和摄像头，ASR 会自动降级。
+`requirements-live.txt` 只包含网页、WebSocket 和 DashScope 客户端。需要麦克风 ASR 时，再按 `requirements-asr.txt` 安装 FunASR。默认 `--profile full` 缺少真实 ASR 会直接非零退出；只有显式 `--profile local-ui --no-creds`（或 `--offline`）才可在未装 FunASR 时使用文字输入和摄像头，并按 `/ready` 将 ASR 降级为未配置。
 
 ## 2. 准备 DashScope 凭据（完整语音答辩需要；本地 UI 演示可跳过）
 

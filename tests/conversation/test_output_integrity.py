@@ -181,12 +181,14 @@ def test_semicolon_and_dangling_connective_never_release_sentence():
     # stable gate rejects punctuation-only, one-char, semicolon, ellipsis and dangling connector
     from conversation.sentence_buffer import is_stable_sentence
     for bad in ("。", "第一句；", "对——", "等等……", "“等等……”", "我觉得好，但是。", "因为。",
-                "我正在准备汇报和。", "I like apples and."):
+                "我正在准备汇报和。", "I like apples and.", "我先准备以及。"):
         assert not is_stable_sentence(bad), bad
     for good in ("你好。", "嗯。", "好。", "Hello.", "我觉得对——但是还不够。",
                  "“等等，我想想……”她停顿了一下。", "圆周率是3.14。", "Mr. Smith went home.",
                  "我们先看 e.g. 这个例子。", "我正在准备汇报和材料。", "I like apples and oranges.",
-                 "今天天气很温和。"):
+                 "今天天气很温和。", "I think so.", "I hope so.", "Why is it so?",
+                 "我现在后悔莫及。", "这件事让他追悔莫及。", "结果完全始料未及。",
+                 "这件事只属于你和我。", "He earned a Ph.D.", "E.g."):
         assert is_stable_sentence(good), good
 
 
@@ -290,6 +292,15 @@ def test_respond_streaming_shared_boundary_cases_are_delivered():
         ("“等等，我想想……”她停顿了一下。", ["“等等，我想想……”她停顿了一下。"]),
         ("圆周率是3.1415。", ["圆周率是3.1415。"]),
         ("Mr. Smith went home. Dr. Lee stayed.", ["Mr. Smith went home.", "Dr. Lee stayed."]),
+        ("I think so.", ["I think so."]),
+        ("Why is it so?", ["Why is it so?"]),
+        ("我现在后悔莫及。", ["我现在后悔莫及。"]),
+        ("这件事让他追悔莫及。", ["这件事让他追悔莫及。"]),
+        ("结果完全始料未及。", ["结果完全始料未及。"]),
+        ("这件事只属于你和我。", ["这件事只属于你和我。"]),
+        ("He earned a Ph.D. Then he left.", ["He earned a Ph.D.", "Then he left."]),
+        ("E.g. Next sentence.", ["E.g.", "Next sentence."]),
+        ("She is a Ph.D. candidate.", ["She is a Ph.D. candidate."]),
     ]
     for text, expected in cases:
         result, released, _ = _run_stream(text)
@@ -298,15 +309,37 @@ def test_respond_streaming_shared_boundary_cases_are_delivered():
 
 
 def test_respond_streaming_rejects_unclosed_quotes_and_dangling_connectives():
-    for text in ("“未闭合", "我觉得可以，但是。", "我正在准备汇报和。", "I like apples and."):
+    for text in ("“未闭合", "我觉得可以，但是。", "我正在准备汇报和。", "I like apples and.",
+                 "我先准备以及。"):
         result, released, _ = _run_stream(text)
         assert released == [], (text, released)
         assert result["sentences"] != [text]
         assert result["sentences"]
-    for text in ("我们先看 e.g. 这个例子。", "我正在准备汇报和材料。", "I like apples and oranges."):
+    for text in ("我们先看 e.g. 这个例子。", "我正在准备汇报和材料。", "I like apples and oranges.",
+                 "I think so.", "I hope so.", "Why is it so?", "我现在后悔莫及。",
+                 "这件事让他追悔莫及。", "结果完全始料未及。", "这件事只属于你和我。"):
         result, released, _ = _run_stream(text)
         assert released == [text], (text, released)
         assert result["sentences"] == [text], (text, result)
+
+
+def test_respond_non_streaming_accepts_sentence_end_abbreviation_split():
+    candidate = {"intent": "listen", "voice_style": "gentle",
+                 "sentences": ["He earned a Ph.D.", "Then he left."], "memory_draft": None}
+    service.configure(store=DictMemoryStore(), generator=lambda _c: dict(candidate),
+                      reviewer=lambda _c, _cand: True)
+    result = service.respond(ctx(), "后来呢？", lambda: False)
+    assert result["sentences"] == ["He earned a Ph.D.", "Then he left."]
+
+
+def test_respond_non_streaming_rejects_two_sentences_joined_in_one_item():
+    candidate = {"intent": "listen", "voice_style": "gentle",
+                 "sentences": ["He earned a Ph.D. Then he left."], "memory_draft": None}
+    service.configure(store=DictMemoryStore(), generator=lambda _c: dict(candidate),
+                      reviewer=lambda _c, _cand: True)
+    result = service.respond(ctx(), "后来呢？", lambda: False)
+    assert result["sentences"] != candidate["sentences"]
+    assert "He earned a Ph.D. Then he left." not in result["sentences"]
 
 
 def test_streaming_duplicate_skips_from_previous_five_line_reply_and_keeps_new():

@@ -24,7 +24,7 @@ chmod +x devpack/setup.sh
 ./devpack/setup.sh --with-asr
 ```
 
-脚本会创建项目 `.venv`、安装 `requirements-live.txt` 并运行 `devpack/check_env.py --profile local-ui` 自检；完整语音答辩请用 `devpack/check_env.py --profile full`（与 `start-psyche.py --profile` 对齐；fixture ASR 永远不算就绪）。不读取 DashScope 凭据 CSV，不会打印或保存任何令牌值。
+脚本会创建项目 `.venv`、安装 `requirements-live.txt` 并运行 `devpack/check_env.py --profile local-ui` 自检；完整语音答辩请用 `devpack/check_env.py --profile full`（与 `start-psyche.py --profile` 对齐；fixture ASR 永远不算就绪）。自检与启动器共用归一的后端/凭据解析（按启动器规则检查本地凭据 CSV 是否会被采用），不会打印或保存任何令牌/凭据值。
 
 配置实验室语音（token 只放本机环境变量或忽略文件，不要提交）：
 
@@ -35,11 +35,10 @@ cp devpack/lab-tts.env.example devpack/lab-tts.env
 .venv/bin/python devpack/check_env.py --profile full --probe-tts   # Windows 用 .venv\Scripts\python.exe
 ```
 
-然后启动：
+然后启动（完整语音答辩档需要先完成上一步自检与凭据/ASR/TTS 配置）：
 
-- Windows：双击根目录 `start-psyche.cmd`；
-- macOS：双击根目录 `start-psyche.command`；
-- 任意系统：`python start-psyche.py --profile full`（完整语音答辩；本地看页面用 `--profile local-ui --no-creds`）。
+- 任意系统完整档：`python start-psyche.py --profile full`（Windows 可用 `start-psyche.cmd --profile full`，macOS 可用 `./start-psyche.command --profile full`）；
+- 本地 UI 降级演示（无需凭据/ASR）：`python start-psyche.py --profile local-ui --no-creds`（Windows `start-psyche.cmd --profile local-ui --no-creds`；macOS `./start-psyche.command --profile local-ui --no-creds`）。
 
 ## 文件说明
 

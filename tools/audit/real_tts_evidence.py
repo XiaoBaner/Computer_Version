@@ -117,7 +117,9 @@ def main() -> int:
                         and tts_component.get("backend") in ("lab", "cloud"))
     ready_available = set((tts_component or {}).get("available_voices") or [])
     bootstrap_ids = [v["id"] for v in voices]
-    voices_match_readiness = bool(bootstrap_ids) and set(bootstrap_ids) <= ready_available
+    # README claims complete agreement, so require set equality (both non-empty),
+    # not merely a subset.
+    voices_match_readiness = bool(bootstrap_ids) and set(bootstrap_ids) == ready_available
     rates = [r.get("sample_rate") for r in results if r.get("passed")]
     valid_rate_values = (16000, 22050, 24000)
     sample_rates_ok = bool(rates) and all(rate in valid_rate_values for rate in rates)

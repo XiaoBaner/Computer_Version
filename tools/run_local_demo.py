@@ -36,68 +36,39 @@ DEFAULT_PORT = 8421
 PORT_WINDOW = range(DEFAULT_PORT, DEFAULT_PORT + 20)
 
 
+def _config():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from voice import config as launch_config
+    return launch_config
+
+
 def _desktop_dirs():
     """返回可能存放凭据 CSV 的桌面目录；兼容 Windows OneDrive 桌面。"""
-    home = Path.home()
-    candidates = [home / "Desktop", home / "桌面"]
-    onedrive = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
-    if onedrive:
-        candidates.append(Path(onedrive) / "Desktop")
-    userprofile = os.environ.get("USERPROFILE")
-    if userprofile:
-        candidates.append(Path(userprofile) / "Desktop")
-
-    seen = set()
-    for directory in candidates:
-        try:
-            resolved = directory.resolve()
-        except OSError:
-            continue
-        if resolved in seen or not resolved.is_dir():
-            continue
-        seen.add(resolved)
-        yield resolved
+    return _config().desktop_dirs()
 
 
 def _csv_has_creds(path: Path) -> bool:
     """桌面上常有一些名字像凭据、实际不是的 CSV；只认同时含 apiKey/apiHost 的。"""
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
+        _config().read_credential_fields(path)
+        return True
+    except (OSError, UnicodeError, ValueError):
         return False
-    fields = {}
-    for line in text.splitlines():
-        if "," in line:
-            key, value = line.split(",", 1)
-            fields[key.strip()] = value.strip().strip('"')
-    return bool(fields.get("apiKey")) and bool(fields.get("apiHost"))
 
 
 def discover_creds(explicit: str | None) -> Path | None:
     """按优先级找凭据：命令行 > PSYCHE_CREDS > 桌面常见导出文件名。"""
-    if explicit:
-        return Path(explicit).expanduser()
-    env = os.environ.get("PSYCHE_CREDS", "").strip()
-    if env:
-        return Path(env).expanduser()
-
-    patterns = ("*apiKey*.csv", "*apikey*.csv", "*APIKEY*.csv", "*DashScope*.csv", "*dashscope*.csv")
-    for directory in _desktop_dirs():
-        for pattern in patterns:
-            for candidate in sorted(directory.glob(pattern)):
-                if _csv_has_creds(candidate):
-                    return candidate
-    return None
+    return _config().discover_credential_path(explicit)
 
 
 def _complete_provider_env(environ=None) -> bool:
-    env = os.environ if environ is None else environ
-    if env.get("LLM_BASE_URL", "").strip() and env.get("LLM_MODEL", "").strip():
-        return True
-    if (env.get("CONVERSATION_ENDPOINT", "").strip()
-            and env.get("CONVERSATION_MODEL", "").strip()):
-        return True
-    return False
+    return _config().complete_provider_env(environ)
+
+
+def resolve_launch_credentials(explicit: str | None = None, environ=None) -> dict:
+    """Shared non-secret credential resolution metadata (launcher/self-check)."""
+    return _config().resolve_launch_credentials(explicit, environ)
 
 
 def configure(creds: Path | None, *, explicit: bool = False) -> bool:
@@ -120,9 +91,12 @@ def configure(creds: Path | None, *, explicit: bool = False) -> bool:
 
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from voice.tts import load_creds
+    from voice.config import read_credential_fields
 
-    key, host = load_creds(creds)
+    try:
+        key, host = read_credential_fields(creds)
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise SystemExit(f"凭据文件无法解析：{exc}") from exc
     base = host if host.startswith(("http://", "https://")) else f"https://{host}"
     endpoint = base.rstrip("/") + "/compatible-mode/v1/chat/completions"
     values = {

@@ -52,7 +52,7 @@ if ! "$VENV_PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1
 fi
 
 if [[ "$check_only" == "1" ]]; then
-  exec "$VENV_PY" "$ROOT/devpack/check_env.py"
+  exec "$VENV_PY" "$ROOT/devpack/check_env.py" --profile local-ui
 fi
 
 echo "Installing requirements-live.txt ..."
@@ -64,13 +64,16 @@ if [[ "$with_asr" == "1" ]]; then
   "$VENV_PY" -m pip install -r "$ROOT/requirements-asr.txt"
 fi
 
-"$VENV_PY" "$ROOT/devpack/check_env.py"
+"$VENV_PY" "$ROOT/devpack/check_env.py" --profile local-ui
 
 cat <<'EOF'
 
 Setup complete. Next steps:
-  1. cp devpack/lab-tts.env.example devpack/lab-tts.env  # then edit locally; never commit it
-  2. .venv/bin/python devpack/check_env.py --probe-tts
-  3. ./start-psyche.command  (macOS)  or  ./start-psyche.sh  (Linux)
+  Local UI demo (no credentials needed):
+    .venv/bin/python start-psyche.py --profile local-ui --no-creds
+  Full voice-defense profile (requires provider/DashScope credentials, real ASR deps and TTS):
+    1. cp devpack/lab-tts.env.example devpack/lab-tts.env  # then edit locally; never commit it
+    2. .venv/bin/python devpack/check_env.py --profile full --probe-tts
+    3. .venv/bin/python start-psyche.py --profile full
 See docs/lab-tts-final-guide.md for full Windows/macOS instructions.
 EOF

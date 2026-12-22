@@ -259,17 +259,46 @@ test("matte enforces transparent corners and rejects a rectangle of opaque backg
   assert.ok(result.score > 0);
 });
 
-import { placesModelStatus, PLACES_MODEL_FILES } from "../../web/avatar-preview/places365.mjs";
+import { placesModelFailureMessage, placesModelStatus, PLACES_MODEL_FILES } from "../../web/avatar-preview/places365.mjs";
 
-test("Places365 preflight reports missing local model package instead of assuming ready", async () => {
-  const ok = await placesModelStatus(async () => ({ ok: true }), "https://example.test/places365/");
+test("Places365 preflight consumes /ready and rejects hash mismatches", async () => {
+  const seen = [];
+  const ok = await placesModelStatus(async (url, opts) => {
+    seen.push([url.pathname, opts.method]);
+    return {
+      ok: false, status: 503,
+      json: async () => ({ components: { scene_model: {
+        ready: true, reason: null, missing: [], mismatched: [], checked: PLACES_MODEL_FILES.length,
+      } } }),
+    };
+  }, "https://example.test/places365/");
   assert.equal(ok.ready, true);
   assert.equal(ok.checked, PLACES_MODEL_FILES.length);
-  const missing = await placesModelStatus(async (url) => ({ ok: !url.pathname.endsWith("places365.onnx") }),
-    "https://example.test/places365/");
+  assert.deepEqual(seen, [["/ready", "GET"]]);
+
+  const mismatched = await placesModelStatus(async () => ({
+    ok: false, status: 503,
+    json: async () => ({ components: { scene_model: {
+      ready: false, reason: "model_hash_mismatch", missing: [], mismatched: ["places365.onnx"],
+    } } }),
+  }), "https://example.test/places365/");
+  assert.equal(mismatched.ready, false);
+  assert.equal(mismatched.reason, "model_hash_mismatch");
+  assert.deepEqual(mismatched.mismatched, ["places365.onnx"]);
+  assert.match(placesModelFailureMessage(mismatched), /哈希校验失败/);
+
+  const missing = await placesModelStatus(async () => ({
+    ok: true,
+    json: async () => ({ components: { scene_model: {
+      ready: false, reason: "missing_local_models",
+      missing: ["places365.onnx"], mismatched: [],
+    } } }),
+  }), "https://example.test/places365/");
   assert.equal(missing.ready, false);
   assert.deepEqual(missing.missing, ["places365.onnx"]);
+
   const offline = await placesModelStatus(async () => { throw new Error("offline"); });
   assert.equal(offline.ready, false);
-  assert.equal(offline.missing.length, PLACES_MODEL_FILES.length);
+  assert.equal(offline.reason, "readiness_unavailable");
+  assert.match(placesModelFailureMessage(offline), /\/ready/);
 });

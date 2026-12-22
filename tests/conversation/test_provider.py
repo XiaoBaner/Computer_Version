@@ -411,6 +411,53 @@ def test_provider_verify_probes_generation_and_review_and_caches():
     assert len(requests) == 2
 
 
+@pytest.mark.parametrize("candidate,allow", [
+    ({"intent": "listen", "sentences": [], "voice_style": "gentle", "memory_draft": None}, True),
+    ({"intent": "listen", "sentences": [123], "voice_style": "gentle", "memory_draft": None}, True),
+    ({"intent": "listen", "sentences": ["我在听。"], "voice_style": "gentle", "memory_draft": None}, False),
+    ({"intent": "listen", "sentences": ["我只是一个纯文字AI，不能说话。"], "voice_style": "gentle", "memory_draft": None}, True),
+])
+def test_provider_verify_failure_probes_never_mark_ready(candidate, allow):
+    requests = []
+
+    def fake(req, *, timeout):
+        requests.append(json.loads(req.data))
+        return envelope(candidate if len(requests) == 1 else {"allow": allow})
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=fake)
+    result = p.verify()
+    assert result["configured"] is True
+    assert result["verified"] is False and result["ready"] is False
+    assert result["allowed"] is False
+    assert result["error"]
+    calls_after_first = len(requests)
+    assert calls_after_first == (2 if allow is False else 1)
+    # A cached failure stays unready until the probe cache expires.
+    assert p.verify()["ready"] is False
+    assert len(requests) == calls_after_first
+
+
+def test_provider_verify_requires_reviewer_strict_true():
+    candidate = {"intent": "listen", "sentences": ["我在听。"], "voice_style": "gentle", "memory_draft": None}
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer",
+                     transport=lambda req, *, timeout: envelope(
+                         candidate if not getattr(p, "_called", False) else {"allow": True}))
+    p._called = False
+    real_review = p.review
+
+    def truthy_not_true(context, reply):
+        p._called = True
+        real_review(context, reply)
+        return 1
+
+    p.review = truthy_not_true
+    result = p.verify()
+    assert result["verified"] is False and result["ready"] is False
+    assert "strict true" in result["error"]
+
+
 def test_provider_verify_failure_is_not_ready():
     def broken(req, *, timeout):
         raise URLError("offline")

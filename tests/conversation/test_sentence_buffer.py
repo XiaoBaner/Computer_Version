@@ -72,3 +72,22 @@ def test_flush_emits_unterminated_remainder():
     assert buf.feed("还没有结束") == []
     assert buf.flush() == ["还没有结束"]
     assert buf.flush() == []
+
+
+def test_dotted_abbreviations_are_not_sentence_boundaries():
+    for text in ("我们先看 e.g. 这个例子。", "这是 i.e. 的用法。", "她在读 Ph.D. 课程。",
+                 "We try e.g. this example."):
+        assert split_sentences(text) == [text], text
+    assert split_sentences("先看 e.g. 这个例子。然后继续。") == [
+        "先看 e.g. 这个例子。", "然后继续。"]
+
+
+def test_dangling_connectives_chinese_and_english_are_flow_gated():
+    from conversation.sentence_buffer import is_stable_sentence, sentence_units
+    for bad in ("我正在准备汇报和。", "I like apples and.", "我们先看以及。", "I like apples but."):
+        assert sentence_units(bad) == [bad], bad
+        assert not is_stable_sentence(bad), bad
+    for good in ("我正在准备汇报材料。", "I like apples and oranges.", "今天天气很温和。",
+                 "I am happy for them.", "我正在准备汇报和材料。"):
+        assert sentence_units(good) == [good], good
+        assert is_stable_sentence(good), good

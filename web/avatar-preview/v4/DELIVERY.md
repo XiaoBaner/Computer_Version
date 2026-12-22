@@ -20,7 +20,7 @@
 
 ### 阶段一：真实功能修复
 
-- **v4 接入 `startVision`**（`v4/live.mjs`）：沿用旧页面同一 `/vision/runtime/index.js` 适配器（本地模型目录探测失败回退 CDN），
+- **v4 接入 `startVision`**（`v4/live.mjs`）：沿用旧页面同一 `/vision/runtime/index.js` 适配器（只使用本机固定哈希校验的 `vision/runtime/models/`，无 CDN 回退），
   传入 `bindDevices`；`devices.mjs` 只有在 `features.vision && startVision && navigator.mediaDevices` 时显示摄像头按钮。
   `/web/audio/clock.js` 在建立连接前统一加载，`input.audio`、摄像头 `unavailable` 与视觉事件使用同一页面时钟原点。
 - **摄像头按钮真实可用与统一状态机（P0-1）**：`devices.mjs` 状态统一为
@@ -129,7 +129,7 @@ Flask 联调实例：8422（worktree + `start-psyche.py --no-open --port 8422`�
 - **30 分钟连续长稳**未运行（只完成 30 轮文本流式约 95 s，以及 2 次真实 TTS 单轮）。
 - **真实麦克风 + 真实 FunASR 长句**：本机可用内存不足以在当前会话再加载一份 FunASR 模型（warmup 失败），
   8422 联调用 fixture ASR；8421 旧服务的 FunASR 未用于新 UI 端到端录音测试。ASR 积压修复通过单元/集成测试验证。
-- **真实摄像头成功路径**：Windows Chrome 159 已用主机摄像头（`AMD Privacy View camera`）完成 P0-1 首次挂载/刷新恢复与 20/20 开关循环（见 `docs/evidence/camera-p0-1-chrome-20261221.json`）；但 macOS Chrome/Safari 未测，`NotFoundError/NotReadableError/NotSupportedError` 的真实设备场景在本机 BLOCKED（仅单元 mock 覆盖）。`vision/runtime/models` 本地模型未部署，实际摄像头模型仍依赖 CDN 回退；摄像头实时人脸跟踪视觉事件未做人工验收。
+- **真实摄像头成功路径**：Windows Chrome 159 已用主机摄像头（`AMD Privacy View camera`）完成 P0-1 首次挂载/刷新恢复与 20/20 开关循环（见 `docs/evidence/camera-p0-1-chrome-20261221.json`）；但 macOS Chrome/Safari 未测，`NotFoundError/NotReadableError/NotSupportedError` 的真实设备场景在本机 BLOCKED（仅单元 mock 覆盖）。`vision/runtime/models` 需由 `python tools/setup_vision_runtime.py` 安装并校验 SHA-256，当前实现不回退 CDN；摄像头实时人脸跟踪视觉事件未做人工验收。
 - **真实 TTS 30 轮/30 分钟、听感验收、唇形与音频对齐人工检查、跨浏览器**未做；云端 CosyVoice 未测试。
 - **录屏**未生成；截图仅由浏览器面板 1600×900 舞台缩放生成，分辨率有限。
 - **未 commit / push / 开 PR**：按用户要求，提交与 PR 需当轮明确确认。

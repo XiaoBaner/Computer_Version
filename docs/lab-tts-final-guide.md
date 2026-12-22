@@ -23,7 +23,7 @@
 |---|---|---|
 | 页面与 WebSocket | 本机 Flask + `simple-websocket` | 必须安装 `requirements-live.txt` |
 | 视觉 | 浏览器内 MediaPipe / ONNX 运行时，摄像头画面留在本机 | 无摄像头或拒绝权限时仍可文字/语音 |
-| 对话 | DashScope `qwen-plus`（主）/ `qwen-flash`（审核）；无凭据时内置安全短句 | 没有 CSV 也能启动 |
+| 对话 | DashScope `qwen-plus`（主）/ `qwen-flash`（审核）；无凭据时 local-ui 回退内置安全短句 | local-ui 可无 CSV 启动；默认 `--profile full` 未就绪会非零退出 |
 | 语音识别 ASR | 可选本地 FunASR 流式 Paraformer | 未安装时自动降级为文字输入 |
 | 语音合成 TTS | 实验室 IndexTTS-2.5（推荐）；或 DashScope 云端回退 | 都不可用时保留字幕 |
 | 记忆 | 本地 SQLite；写入前需要用户确认 | 不上传原始音视频 |

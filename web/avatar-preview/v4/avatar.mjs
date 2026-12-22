@@ -424,6 +424,11 @@ export function initAvatar() {
         trigger: fresh,
         apply: (rig) => { try { portraits.restorePhoto(rig); } catch (error) { rig.dispose?.(); throw error; } },
         onNotice: (info) => {
+          if (info?.kind === 'photo-models-unavailable') {
+            const st = $('look-status');
+            if (st) st.textContent = info.reason === 'model_hash_mismatch'
+              ? '照片模型哈希校验失败，自动入口已禁用' : '照片模型未就绪，自动入口已禁用';
+          }
           if (window.__psycheTelemetry) window.__psycheTelemetry.log('avatar', info?.kind || 'photo-applied', {});
         },
       });

@@ -6,7 +6,7 @@
 
 | 数据 | 位置 / 流向 | 边界说明 |
 | --- | --- | --- |
-| 摄像头原始画面 | 仅浏览器内 `vision/runtime/`（MediaPipe） | 视频帧不通过 HTTP/WebSocket 上传；浏览器仍会加载 MediaPipe 模型/wasm（默认 CDN，可本地化） |
+| 摄像头原始画面 | 仅浏览器内 `vision/runtime/`（MediaPipe，本机静态目录） | 视频帧不通过 HTTP/WebSocket 上传；模型/wasm 只从本机 `vision/runtime/models/` 加载（`python tools/setup_vision_runtime.py` 固定 URL 下载并逐文件校验 SHA-256，无 CDN 回退；缺失或哈希不符时 `/ready` 报不可用并禁用摄像头入口） |
 | 本地照片（照片生成数字人） | 浏览器内存/画布处理；确认保存后写入本机浏览器 IndexedDB（`psyche-avatars-v1`，小记录回退 localStorage），不通过 HTTP/WebSocket 上传、不写服务端；刷新可恢复，删除按钮/移除自定义形象会删除对应记录（删除后刷新不复活） | 保存前需用户勾选授权确认；模型文件由 `python tools/setup_photo_fit.py` 安装到被忽略的 `web/avatar-preview/forge/models/`。旧版服务器 `/api/avatars/generate` 仍在内存处理、不落盘 |
 | 关键点 / 52 维 blendshape | 浏览器内存 | 默认不外发原始 52 维；WS 只发送派生事件/过程量（`vision.event` / `affect_state`） |
 | 视觉录制 JSONL | 仅当用户主动导出到本机（浏览器下载） | 本地录制文件**包含** 52 维特征（无视频）；`vision-recording-*.jsonl` 与 `recordings/` 已被 `.gitignore` 忽略，但任意文件名不会自动忽略，必须保存在仓库外或忽略目录，不得提交或上传 |

@@ -180,10 +180,13 @@ def test_semicolon_and_dangling_connective_never_release_sentence():
     assert buf.flush() == []
     # stable gate rejects punctuation-only, one-char, semicolon, ellipsis and dangling connector
     from conversation.sentence_buffer import is_stable_sentence
-    for bad in ("。", "第一句；", "对——", "等等……", "“等等……”", "我觉得好，但是。", "因为。"):
+    for bad in ("。", "第一句；", "对——", "等等……", "“等等……”", "我觉得好，但是。", "因为。",
+                "我正在准备汇报和。", "I like apples and."):
         assert not is_stable_sentence(bad), bad
     for good in ("你好。", "嗯。", "好。", "Hello.", "我觉得对——但是还不够。",
-                 "“等等，我想想……”她停顿了一下。", "圆周率是3.14。", "Mr. Smith went home."):
+                 "“等等，我想想……”她停顿了一下。", "圆周率是3.14。", "Mr. Smith went home.",
+                 "我们先看 e.g. 这个例子。", "我正在准备汇报和材料。", "I like apples and oranges.",
+                 "今天天气很温和。"):
         assert is_stable_sentence(good), good
 
 
@@ -295,11 +298,15 @@ def test_respond_streaming_shared_boundary_cases_are_delivered():
 
 
 def test_respond_streaming_rejects_unclosed_quotes_and_dangling_connectives():
-    for text in ("“未闭合", "我觉得可以，但是。"):
+    for text in ("“未闭合", "我觉得可以，但是。", "我正在准备汇报和。", "I like apples and."):
         result, released, _ = _run_stream(text)
         assert released == [], (text, released)
         assert result["sentences"] != [text]
         assert result["sentences"]
+    for text in ("我们先看 e.g. 这个例子。", "我正在准备汇报和材料。", "I like apples and oranges."):
+        result, released, _ = _run_stream(text)
+        assert released == [text], (text, released)
+        assert result["sentences"] == [text], (text, result)
 
 
 def test_streaming_duplicate_skips_from_previous_five_line_reply_and_keeps_new():

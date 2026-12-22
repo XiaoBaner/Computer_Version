@@ -109,6 +109,30 @@ def main() -> int:
     identity = local_identity()
     server_build = ready.get("build") if isinstance(ready, dict) else bootstrap.get("build")
     identity_ok, identity_error = build_matches(identity, server_build)
+    tts_component = (ready.get("components", {}).get("tts") if isinstance(ready, dict) else None)
+    tts_ready_ok = bool(isinstance(tts_component, dict)
+                        and tts_component.get("ready") is True
+                        and tts_component.get("verified") is True
+                        and tts_component.get("configured") is True
+                        and tts_component.get("backend") in ("lab", "cloud"))
+    ready_available = set((tts_component or {}).get("available_voices") or [])
+    bootstrap_ids = [v["id"] for v in voices]
+    voices_match_readiness = bool(bootstrap_ids) and set(bootstrap_ids) <= ready_available
+    rates = [r.get("sample_rate") for r in results if r.get("passed")]
+    valid_rate_values = (16000, 22050, 24000)
+    sample_rates_ok = bool(rates) and all(rate in valid_rate_values for rate in rates)
+    consistent_sample_rate = sample_rates_ok and len(set(rates)) == 1
+    pcm_format_ok = all(r.get("channels") == 1 and r.get("bits") == 16 for r in results if r.get("passed"))
+    checks = {
+        "build_identity_matched": identity_ok,
+        "tts_backend_ready_and_verified": tts_ready_ok,
+        "bootstrap_tts_feature_enabled": bool((bootstrap.get("features") or {}).get("tts") is True),
+        "bootstrap_voices_match_readiness": voices_match_readiness,
+        "all_voices_passed": bool(results) and all(r["passed"] for r in results),
+        "valid_sample_rates": sample_rates_ok,
+        "consistent_sample_rate": consistent_sample_rate,
+        "pcm_s16le_mono": pcm_format_ok,
+    }
     output = {
         "date": datetime.now(timezone.utc).isoformat(),
         "url": args.url,
@@ -118,14 +142,16 @@ def main() -> int:
         "bootstrap": {k: bootstrap.get(k) for k in ("voice", "voices", "voice_catalog", "build")},
         "bootstrap_features": bootstrap.get("features"),
         "readiness": {k: ready.get(k) for k in ("ready", "status", "warnings", "components", "build")} if isinstance(ready, dict) else ready,
-        "tts_component": (ready.get("components", {}).get("tts") if isinstance(ready, dict) else None),
-        "enumeration": {"available_voices": [v["id"] for v in voices],
+        "tts_component": tts_component,
+        "enumeration": {"available_voices": bootstrap_ids,
                         "attempted": len(results),
                         "passed": sum(1 for r in results if r["passed"]),
-                        "failed": [r for r in results if not r["passed"]]},
+                        "failed": [r for r in results if not r["passed"]],
+                        "sample_rates": sorted(set(rates))},
+        "checks": checks,
         "results": results,
     }
-    output["passed"] = bool(results) and all(r["passed"] for r in results) and identity_ok
+    output["passed"] = all(checks.values())
     path = outdir / f"{args.label}.json"
     path.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"passed": output["passed"], "voices": output["enumeration"],

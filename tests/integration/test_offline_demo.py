@@ -160,3 +160,32 @@ def test_full_profile_refuses_not_ready_application(monkeypatch, tmp_path, capsy
     out = capsys.readouterr()
     assert "profile=full" in out.out
     assert "tts" in out.err
+
+
+def test_preflight_preserves_raw_porcelain_status_and_rename_paths(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from tools import run_local_demo as demo
+
+    raw = ' M src/lead.py\nR  old name.txt -> "new name.txt"\n?? temp dir/\n'
+    original_git = demo._git
+    monkeypatch.setattr(demo, "_git", lambda args, *, strip=True: (
+        ("abc123" if strip else "abc123\n") if args[:2] == ["rev-parse", "HEAD"] else raw))
+    payload = demo.write_preflight(
+        tmp_path / "preflight.json", {"ready": True, "build": {}},
+        host="127.0.0.1", port=8421, url="http://127.0.0.1:8421/user",
+        offline=False, profile="full",
+    )
+    assert payload["dirty"] is True
+    assert payload["dirty_files"] == [
+        ' M src/lead.py', 'R  old name.txt -> "new name.txt"', '?? temp dir/']
+    assert payload["head"] == "abc123"
+    monkeypatch.setattr(demo, "_git", original_git)
+
+    seen = []
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=" M file.py\n")
+    monkeypatch.setattr(demo.subprocess, "run", fake_run)
+    assert demo._git(["status", "--porcelain"], strip=False) == " M file.py\n"
+    assert demo._git(["rev-parse", "HEAD"]) == "M file.py"
+    assert seen[0][:3] == ["git", "status", "--porcelain"]

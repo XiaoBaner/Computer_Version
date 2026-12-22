@@ -177,7 +177,7 @@ cp devpack/lab-tts.env.example devpack/lab-tts.env
 ```
 
 - 实验室 relay 主机 `10.156.0.14:5041`：带令牌时只允许 HTTPS relay 或本机 SSH 隧道（明文 HTTP 仅回环允许）；推荐隧道 `python tools/lab_tts_tunnel.py --host 10.103.108.118 --user wh --port 18440 --remote-port 8440`，应用指向 `http://127.0.0.1:18440`。
-- 没有实验室网络/令牌时：可配置 `PSYCHE_TTS_BACKEND=cloud` 走 DashScope CosyVoice（需要凭据 CSV 或环境变量），或只用文字/视觉 + 内置安全短句。
+- 没有实验室网络/令牌时：可配置 `PSYCHE_TTS_BACKEND=cloud` 走 DashScope CosyVoice（需要凭据 CSV 或环境变量），或显式使用 `--profile local-ui --no-creds`（或 `--offline`）仅本地页面/文字/视觉 + 内置安全短句；默认 `--profile full` 必要项未就绪会非零退出。
 - **任何 token、API Key、凭据 CSV 都不得写入仓库、日志或截图**；真实个人音视频/模型权重也不入库。
 
 ### 3. 启动
@@ -193,7 +193,7 @@ cp devpack/lab-tts.env.example devpack/lab-tts.env
 | --- | --- |
 | `--profile full` / `--profile local-ui` | 完整语音答辩（默认，未就绪即失败）/ 本地 UI 降级演示 |
 | `--offline` | 本地 UI 降级且不读取凭据、不加载外部生成/语音/视觉，保留页面、内置短句、记忆 UI |
-| `--no-creds` | 跳过凭据 CSV，保留当前环境变量 |
+| `--no-creds` | 跳过凭据 CSV，保留当前环境变量；默认 full 仍要求必要项就绪，本地 UI 配 `--profile local-ui --no-creds` |
 | `--creds PATH` | 指定 DashScope 凭据 CSV（显式指定优先于环境变量） |
 | `--check` / `--no-open` / `--port N` / `--host H` | 依赖检查 / 不自动开浏览器 / 指定端口 / 回环监听地址（`0.0.0.0` 被拒绝；跨设备请用 `python -m app --host ... --cert ... --key ...`） |
 

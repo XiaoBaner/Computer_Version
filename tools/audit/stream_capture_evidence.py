@@ -9,6 +9,7 @@ import json
 import struct
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -58,6 +59,17 @@ def main() -> int:
         raise SystemExit("no session cookie")
     bootstrap = json.loads(opener.open(urllib.request.Request(
         origin + "/api/session/bootstrap", headers={"X-Page-ID": "audit-stream-1"}), timeout=10).read())
+    try:
+        ready = json.loads(urllib.request.urlopen(origin + "/ready", timeout=10).read())
+    except urllib.error.HTTPError as error:
+        ready = (json.loads(error.read())
+                 if error.headers.get_content_type() == "application/json" else {"error": error.code})
+    tts_component = (ready.get("components", {}).get("tts") if isinstance(ready, dict) else None)
+    tts_ready_ok = bool(isinstance(tts_component, dict)
+                        and tts_component.get("ready") is True
+                        and tts_component.get("verified") is True
+                        and tts_component.get("configured") is True
+                        and tts_component.get("backend") in ("lab", "cloud"))
     sid = bootstrap["session_id"]
     voice = bootstrap.get("voice") or (bootstrap.get("voices") or [{}])[0].get("id")
     ws_url = origin.replace("http:", "ws:") + bootstrap["ws_path"]
@@ -107,6 +119,7 @@ def main() -> int:
         audio_by_sentence = {}
         audio_order = []
         audio_rate = None
+        audio_rate_samples = []
         got_audio_last = set()
         text_ids = set()
         shown = set()
@@ -124,6 +137,7 @@ def main() -> int:
                     {"seq": m.get("seq"), "text": m["text"]})
             elif m["type"] == "reply.audio" and m.get("turn_id") == target_turn:
                 audio_rate = m["sample_rate"]
+                audio_rate_samples.append(m["sample_rate"])
                 sid_text = m["sentence_id"]
                 if sid_text not in audio_by_sentence:
                     audio_by_sentence[sid_text] = []
@@ -166,6 +180,11 @@ def main() -> int:
         identity = local_identity()
         server_build = bootstrap.get("build")
         identity_ok, identity_error = build_matches(identity, server_build)
+        audio_rates = sorted(set(audio_rate_samples))
+        valid_rates = all(rate in (16000, 22050, 24000) for rate in audio_rates)
+        audio_frames_well_formed = all(
+            chunk and len(chunk) % 2 == 0
+            for chunks in audio_by_sentence.values() for chunk in chunks)
         output = {
             "date": datetime.now(timezone.utc).isoformat(),
             "url": args.url,
@@ -175,33 +194,36 @@ def main() -> int:
             "buildBinding": {"matched": identity_ok, "error": identity_error,
                              "server_build": server_build},
             "bootstrap": {k: bootstrap.get(k) for k in ("voice", "voices", "voice_catalog", "build", "features")},
+            "readiness": {k: ready.get(k) for k in ("ready", "status", "warnings", "components", "build")} if isinstance(ready, dict) else ready,
+            "tts_component": tts_component,
             "turn_id": target_turn,
             "deltas": deltas,
             "texts": texts,
             "delta_text": delta_text,
             "caption_text": caption_text,
             "audio": audio_results,
+            "audio_sample_rates": audio_rates,
             "audio_wav": wav_path.name if wav_path.exists() else None,
             "checks": {
                 "build_identity_matched": identity_ok,
+                "tts_backend_ready_and_verified": tts_ready_ok,
+                "bootstrap_tts_feature_enabled": bool((bootstrap.get("features") or {}).get("tts") is True),
                 "delta_matches_caption_snapshot": delta_text == caption_text,
                 "all_text_has_unique_ids": len(text_ids) == len(texts),
                 "every_caption_has_audio": set(sentence_texts) <= got_audio_last
                     if audio_results else not texts,
                 "all_audio_has_caption": set(audio_order) <= text_ids,
                 "nonempty_audio": bool(all_pcm),
+                "audio_frames_well_formed": audio_frames_well_formed,
+                "valid_audio_sample_rates": bool(audio_rate_samples) and valid_rates,
+                "consistent_audio_sample_rate": bool(audio_rate_samples) and len(audio_rates) == 1,
             },
             "scope": ("Server WebSocket protocol/approved-delta/PCM mapping captured by a Python client; "
                       "does not prove real browser decode/queue playback, speaker output or audio-vs-caption "
                       "subjective alignment."),
             "raw_frames": frames,
         }
-        output["passed"] = (identity_ok
-                            and output["checks"]["delta_matches_caption_snapshot"]
-                            and output["checks"]["all_text_has_unique_ids"]
-                            and output["checks"]["every_caption_has_audio"]
-                            and output["checks"]["all_audio_has_caption"]
-                            and output["checks"]["nonempty_audio"])
+        output["passed"] = all(output["checks"].values())
         path = outdir / f"{args.label}.json"
         path.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps({"passed": output["passed"], "checks": output["checks"],

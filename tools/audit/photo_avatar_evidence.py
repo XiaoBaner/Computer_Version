@@ -51,10 +51,19 @@ def screenshot(browser: Browser, path: Path) -> None:
 
 def upload_and_detect(browser: Browser, photo: Path) -> dict:
     browser.eval("window.__psycheOpenCustom?.(); document.querySelector('#choose-photo').click(); 1")
-    browser.pump(0.8)
-    res = browser.call("Runtime.evaluate", {
-        "expression": "document.querySelector('#photo-wizard [data-pw-input]')",
-    })
+    # The wizard now consumes /ready (including SHA-256 model verification)
+    # before showing, so wait for the asynchronously opened dialog.
+    deadline = time.monotonic() + 10
+    res = None
+    while time.monotonic() < deadline:
+        browser.pump(0.2)
+        res = browser.call("Runtime.evaluate", {
+            "expression": "document.querySelector('#photo-wizard [data-pw-input]')",
+        })
+        if (res.get("result") or {}).get("objectId"):
+            break
+    if not (res and (res.get("result") or {}).get("objectId")):
+        raise RuntimeError("photo wizard did not open (readiness likely not ready)")
     browser.call("DOM.setFileInputFiles", {
         "files": [str(photo.resolve())],
         "objectId": res["result"]["objectId"],
@@ -280,12 +289,17 @@ def main() -> int:
         evidence["fatal_error"] = f"{type(error).__name__}: {error}"
     finally:
         browser.close()
+    evidence["photo_readiness_ready"] = bool(
+        ((evidence.get("readiness") or {}).get("components") or {})
+        .get("photo_avatar", {}).get("ready") is True)
     evidence["passed"] = bool(
         (evidence.get("buildBinding") or {}).get("matched") is True
+        and evidence.get("photo_readiness_ready")
         and evidence.get("detect_passed") and evidence.get("saved_passed")
         and evidence.get("restore_passed") and evidence.get("negative_passed")
         and evidence.get("delete_passed")
         and not evidence.get("fatal_error") and not evidence.get("exceptions")
+        and not evidence.get("console_errors")
     )
     path = outdir / "photo-evidence.json"
     path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")

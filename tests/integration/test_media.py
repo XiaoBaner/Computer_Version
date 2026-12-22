@@ -494,3 +494,127 @@ def test_cloud_tts_requires_real_probe_before_ready(monkeypatch):
     built._tts_probe = {}  # force a fresh probe after the simulated outage recovers
     second = built.refresh_tts_readiness()
     assert second["ready"] is True and second["verified"] is True
+
+
+def _clear_tts_env(monkeypatch):
+    for key in ("PSYCHE_TTS_BACKEND", "PSYCHE_TTS_URL", "PSYCHE_TTS_TOKEN",
+                "DASHSCOPE_API_KEY", "DASHSCOPE_API_HOST", "PSYCHE_TTS_CLOUD_MODEL",
+                "PSYCHE_TTS_VOICE", "PSYCHE_TTS_TRIM_SILENCE", "PSYCHE_TTS_VOICES_STATE"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _healthy_lab():
+    return {
+        "ok": True, "loaded": True, "models": ["base", "lora01"],
+        "queue": {"worker_alive": True},
+        "voices": {vid: {"name": name, "backend": "lora01" if vid == "01" else "base"}
+                   for vid, name in media.lab.VOICES.items()},
+    }
+
+
+def _install_auto_tts(monkeypatch, state, *, trim=False):
+    _clear_tts_env(monkeypatch)
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "auto")
+    if trim:
+        monkeypatch.setenv("PSYCHE_TTS_TRIM_SILENCE", "1")
+
+    def health(timeout_s=1.0):
+        if not state["up"]:
+            raise OSError("lab offline")
+        return _healthy_lab()
+
+    def lab_synth(text, style, cancelled, **kwargs):
+        yield b"\x01\x00", 22050
+
+    def cloud_synth(text, style, cancelled, **kwargs):
+        yield b"\x02\x00", 24000
+
+    monkeypatch.setattr(media.lab, "health", health)
+    monkeypatch.setattr(media.lab, "synthesize", lab_synth)
+    monkeypatch.setattr(media.tts, "synthesize", cloud_synth)
+    monkeypatch.setattr(media.tts, "voices", lambda: [
+        {"id": "B", "name": "小红", "voice": "cloud-B"},
+        {"id": "13", "name": "小优", "voice": "cloud-13"},
+    ])
+
+
+def _pcm_of(synthesize):
+    pcm, hz = next(iter(synthesize("你好。", "neutral", lambda: False)))
+    return pcm, hz
+
+
+def test_auto_lab_offline_without_cloud_recovers_on_refresh(monkeypatch):
+    state = {"up": False}
+    _install_auto_tts(monkeypatch, state)
+    built = media.Media.from_environment(types.SimpleNamespace(warning=lambda *a, **k: None))
+    assert built.tts_status["backend"] != "cloud"
+    assert built.tts_status["ready"] is False
+    assert built.tts_status["configured"] is False
+    assert built.synthesize is None
+    assert built.voices == ()
+    assert all(entry["available"] is False for entry in built.voice_catalog)
+
+    state["up"] = True
+    refreshed = built.refresh_tts_readiness()
+    assert refreshed["backend"] == "lab" and refreshed["ready"] is True
+    assert refreshed["verified"] is True and refreshed["configured"] is True
+    assert refreshed["probed_at"] > 1_000_000_000
+    assert [v["id"] for v in built.voices] == ["B", "01", "13", "ao", "lin"]
+    assert [e["id"] for e in built.voice_catalog if e["available"]] == [
+        "B", "01", "13", "ao", "lin"]
+    assert built.cloud_voice("B") == "B"
+    assert _pcm_of(built.synthesize) == (b"\x01\x00", 22050)
+
+
+def test_auto_lab_online_then_offline_falls_back_to_cloud(monkeypatch):
+    state = {"up": True}
+    _install_auto_tts(monkeypatch, state, trim=True)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "x")
+    monkeypatch.setenv("DASHSCOPE_API_HOST", "x")
+    monkeypatch.setattr(media, "find_spec", lambda name: object())
+    built = media.Media.from_environment(types.SimpleNamespace(warning=lambda *a, **k: None))
+    assert built.tts_status["backend"] == "lab" and built.tts_status["ready"] is True
+    assert _pcm_of(built.synthesize)[1] == 22050
+    assert built.trim_silence is True
+
+    state["up"] = False
+    refreshed = built.refresh_tts_readiness()
+    assert refreshed["backend"] == "cloud"
+    assert refreshed["ready"] is True and refreshed["verified"] is True
+    assert refreshed["status"] == "ready"
+    assert refreshed["probed_at"] > 1_000_000_000
+    assert [v["id"] for v in built.voices] == ["B", "13"]
+    assert [e["backend"] for e in built.voice_catalog] == ["cloud", "cloud"]
+    assert all(e["available"] is True for e in built.voice_catalog)
+    assert built.cloud_voice("B") == "cloud-B"
+    assert built.trim_silence is False
+    assert _pcm_of(built.synthesize) == (b"\x02\x00", 24000)
+
+
+def test_auto_cloud_fallback_returns_to_lab_when_lab_recovers(monkeypatch):
+    state = {"up": False}
+    _install_auto_tts(monkeypatch, state)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "x")
+    monkeypatch.setenv("DASHSCOPE_API_HOST", "x")
+    monkeypatch.setattr(media, "find_spec", lambda name: object())
+    built = media.Media.from_environment(types.SimpleNamespace(warning=lambda *a, **k: None))
+    assert built.tts_status["backend"] == "cloud"
+    assert built.tts_status["verified"] is False
+    assert built.tts_status["ready"] is False
+
+    first = built.refresh_tts_readiness()
+    assert first["backend"] == "cloud" and first["ready"] is True
+    assert [v["id"] for v in built.voices] == ["B", "13"]
+    assert _pcm_of(built.synthesize) == (b"\x02\x00", 24000)
+
+    state["up"] = True
+    recovered = built.refresh_tts_readiness()
+    assert recovered["backend"] == "lab" and recovered["ready"] is True
+    assert recovered["configured"] is True and recovered["verified"] is True
+    assert [v["id"] for v in built.voices] == ["B", "01", "13", "ao", "lin"]
+    assert [e["id"] for e in built.voice_catalog if e["available"]] == [
+        "B", "01", "13", "ao", "lin"]
+    assert [e["backend"] for e in built.voice_catalog if e["available"]] == [
+        "base", "lora01", "base", "base", "base"]
+    assert built.cloud_voice("B") == "B"
+    assert _pcm_of(built.synthesize) == (b"\x01\x00", 22050)

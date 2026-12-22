@@ -53,6 +53,28 @@ def probe_tts(url: str, token: str = "", timeout: float = 2.5) -> dict:
         return json.loads(response.read(65536))
 
 
+def _cloud_tts_problem() -> str | None:
+    """Return why cloud TTS is not usable, or None when configured with voices."""
+    if not _module_available("dashscope"):
+        return "cloud TTS 需要 dashscope（pip install -r requirements-live.txt）"
+    if not (os.environ.get("DASHSCOPE_API_KEY") and os.environ.get("DASHSCOPE_API_HOST")):
+        have_csv = False
+        try:
+            from tools.run_local_demo import discover_creds
+            have_csv = discover_creds(None) is not None
+        except Exception:
+            have_csv = False
+        if not have_csv:
+            return "cloud TTS 需要 DASHSCOPE_API_KEY/HOST（或由启动器读取凭据 CSV）"
+    try:
+        from voice import tts as cloud_tts
+        if not cloud_tts.voices():
+            return "cloud TTS 没有可用音色（检查 PSYCHE_TTS_VOICES_STATE / voices.json）"
+    except Exception as exc:
+        return f"cloud TTS 音色清单不可读：{type(exc).__name__}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=["local-ui", "full"], default="local-ui",
@@ -151,34 +173,54 @@ def main(argv: list[str] | None = None) -> int:
                 failures.append(f"{label} 模型哈希不符（model_hash_mismatch）：{', '.join(bad)}")
             elif missing:
                 print(f"提示：{label} 本地模型未安装（{len(missing)} 个），对应 UI 会由 /ready 禁用")
-        # In full profile verify lab TTS whenever it is the selected/auto backend.
-        if backend in ("lab", "auto") and url_safe:
-            try:
-                health = probe_tts(url, os.environ.get("PSYCHE_TTS_TOKEN", ""), args.timeout)
-                queue = health.get("queue") or {}
-                voices = health.get("voices") or {}
-                voice_names = ", ".join(f"{key}={value.get('name', '?')}" for key, value in voices.items())
-                print(f"TTS /health: ok={health.get('ok')} loaded={health.get('loaded')} "
-                      f"voices=[{voice_names}] worker_alive={queue.get('worker_alive')}")
-                if (health.get("ok") is not True or health.get("loaded") is not True
-                        or queue.get("worker_alive") is not True or not voices):
-                    failures.append("TTS 服务未就绪（需 ok/loaded/worker_alive=true 且有已部署音色）")
-            except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError) as exc:
-                print(f"TTS /health: 连接失败（{type(exc).__name__}）", file=sys.stderr)
-                failures.append("无法连接 PSYCHE_TTS_URL；请检查 HTTPS relay 或本机 SSH 隧道与令牌")
+        # In full profile verify lab TTS whenever it is the selected/auto backend;
+        # auto accepts a usable cloud fallback when lab is offline, matching Media.
+        lab_failure = None
+        lab_ok = False
+        if backend in ("lab", "auto"):
+            if not url_safe:
+                lab_failure = ("带令牌的实验室 TTS 不能使用非回环明文 HTTP；"
+                               "请改用 HTTPS relay 或本机 SSH 隧道（如 http://127.0.0.1:18440）")
+            else:
+                try:
+                    health = probe_tts(url, os.environ.get("PSYCHE_TTS_TOKEN", ""), args.timeout)
+                    queue = health.get("queue") or {}
+                    voices = health.get("voices") or {}
+                    voice_names = ", ".join(f"{key}={value.get('name', '?')}"
+                                            for key, value in voices.items())
+                    print(f"TTS /health: ok={health.get('ok')} loaded={health.get('loaded')} "
+                          f"voices=[{voice_names}] worker_alive={queue.get('worker_alive')}")
+                    if (health.get("ok") is not True or health.get("loaded") is not True
+                            or queue.get("worker_alive") is not True or not voices):
+                        lab_failure = "TTS 服务未就绪（需 ok/loaded/worker_alive=true 且有已部署音色）"
+                    else:
+                        lab_ok = True
+                except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError) as exc:
+                    print(f"TTS /health: 连接失败（{type(exc).__name__}）", file=sys.stderr)
+                    lab_failure = "无法连接 PSYCHE_TTS_URL；请检查 HTTPS relay 或本机 SSH 隧道与令牌"
+        cloud_problem = _cloud_tts_problem() if backend in ("cloud", "auto") else None
+        if backend == "lab":
+            if not lab_ok:
+                failures.append(lab_failure or "TTS 服务未就绪")
         elif backend == "cloud":
-            if not (os.environ.get("DASHSCOPE_API_KEY") and os.environ.get("DASHSCOPE_API_HOST")):
-                failures.append("cloud TTS 需要 DASHSCOPE_API_KEY/HOST（或由启动器读取凭据 CSV）")
-            try:
-                from voice import tts as cloud_tts
-                if not cloud_tts.voices():
-                    failures.append("cloud TTS 没有可用音色（检查 PSYCHE_TTS_VOICES_STATE / voices.json）")
-            except Exception as exc:
-                failures.append(f"cloud TTS 音色清单不可读：{type(exc).__name__}")
-            print("提示：cloud TTS 为 configured；启动时 /ready 会做一次真实合成探活后才显示 ready")
+            if cloud_problem:
+                failures.append(cloud_problem)
+            else:
+                print("提示：cloud TTS 为 configured；启动时 /ready 会做一次真实合成探活后才显示 ready")
+        elif backend == "auto":
+            if lab_ok:
+                pass
+            elif cloud_problem is None:
+                print(f"提示：实验室 TTS 当前不可用（{lab_failure}）；"
+                      "auto 将回退到云端 cloud TTS（configured，启动时 /ready 做真实合成探活）")
+            else:
+                failures.append(
+                    f"auto TTS 无可用后端：实验室不可用（{lab_failure}）；"
+                    f"云端回退不可用（{cloud_problem}）")
     elif args.probe_tts:
         if not url_safe:
-            print("提示：当前 TTS URL 会被运行时安全门禁拒绝（仅影响 TTS，local-ui 仍可启动）")
+            print("TTS URL 安全校验失败：--probe-tts 无法探测", file=sys.stderr)
+            failures.append("TTS URL 会被运行时安全门禁拒绝，无法通过 --probe-tts 检查")
         else:
             try:
                 health = probe_tts(url, os.environ.get("PSYCHE_TTS_TOKEN", ""), args.timeout)
@@ -191,10 +233,13 @@ def main(argv: list[str] | None = None) -> int:
                           rate=health.get("sample_rate"), voices=voice_names,
                           depth=queue.get("depth"), alive=queue.get("worker_alive")))
                 if (health.get("ok") is not True or health.get("loaded") is not True
-                        or queue.get("worker_alive") is not True):
-                    print("TTS 服务未完全就绪（仅影响语音；local-ui 仍可启动）", file=sys.stderr)
+                        or queue.get("worker_alive") is not True or not voices):
+                    print("TTS 服务未就绪：--probe-tts 要求 ok/loaded/worker_alive 为真且音色清单非空",
+                          file=sys.stderr)
+                    failures.append("TTS 服务未通过 --probe-tts 检查（ok/loaded/worker_alive/音色清单不完整）")
             except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError) as exc:
                 print(f"TTS /health: 连接失败（{type(exc).__name__}）", file=sys.stderr)
+                failures.append("无法连接 PSYCHE_TTS_URL（--probe-tts）")
 
     if failures:
         print("检查未通过：")

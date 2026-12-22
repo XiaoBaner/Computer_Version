@@ -1500,6 +1500,106 @@ def test_unapproved_policy_is_degraded_warning_not_default_startup_blocker(app, 
     assert data["readiness"]["status"] == "degraded"
 
 
+def test_ready_reflects_auto_tts_lab_cloud_lab_transitions(app, media, monkeypatch):
+    import types
+    import app.media as media_module
+
+    for key in ("PSYCHE_TTS_BACKEND", "PSYCHE_TTS_URL", "PSYCHE_TTS_TOKEN",
+                "DASHSCOPE_API_KEY", "DASHSCOPE_API_HOST", "PSYCHE_TTS_CLOUD_MODEL",
+                "PSYCHE_TTS_VOICE", "PSYCHE_TTS_TRIM_SILENCE", "PSYCHE_TTS_VOICES_STATE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "auto")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "x")
+    monkeypatch.setenv("DASHSCOPE_API_HOST", "x")
+    monkeypatch.setattr(media_module, "find_spec", lambda name: object())
+    state = {"up": True}
+
+    def health(timeout_s=1.0):
+        if not state["up"]:
+            raise OSError("lab offline")
+        return {
+            "ok": True, "loaded": True, "models": ["base", "lora01"],
+            "queue": {"worker_alive": True},
+            "voices": {vid: {"name": name, "backend": "lora01" if vid == "01" else "base"}
+                       for vid, name in media_module.lab.VOICES.items()},
+        }
+
+    def lab_synth(text, style, cancelled, **kwargs):
+        yield b"\x01\x00", 22050
+
+    def cloud_synth(text, style, cancelled, **kwargs):
+        yield b"\x02\x00", 24000
+
+    monkeypatch.setattr(media_module.lab, "health", health)
+    monkeypatch.setattr(media_module.lab, "synthesize", lab_synth)
+    monkeypatch.setattr(media_module.tts, "synthesize", cloud_synth)
+    monkeypatch.setattr(media_module.tts, "voices", lambda: [
+        {"id": "B", "name": "小红", "voice": "cloud-B"},
+        {"id": "13", "name": "小优", "voice": "cloud-13"},
+    ])
+    built = media_module.Media.from_environment(
+        types.SimpleNamespace(warning=lambda *a, **k: None))
+    built.asr_status = {"backend": "stub", "status": "ready", "configured": True,
+                        "verified": True, "ready": True, "reason": None}
+    media.__dict__.update(built.__dict__)
+    client = app.test_client()
+    client.get("/")
+
+    lab_body = client.get("/ready").json
+    assert lab_body["components"]["tts"]["backend"] == "lab"
+    assert lab_body["components"]["tts"]["ready"] is True
+    assert [v["id"] for v in lab_body["voices"]] == ["B", "01", "13", "ao", "lin"]
+    assert [v["id"] for v in lab_body["voice_catalog"]] == ["B", "01", "13", "ao", "lin"]
+    assert all(v["available"] for v in lab_body["voice_catalog"])
+
+    state["up"] = False
+    cloud_body = client.get("/ready").json
+    assert cloud_body["components"]["tts"]["backend"] == "cloud"
+    assert cloud_body["components"]["tts"]["ready"] is True
+    assert [v["id"] for v in cloud_body["voices"]] == ["B", "13"]
+    assert [v["id"] for v in cloud_body["voice_catalog"]] == ["B", "13"]
+    assert all(v["backend"] == "cloud" and v["available"] for v in cloud_body["voice_catalog"])
+    assert media.cloud_voice("B") == "cloud-B"
+
+    state["up"] = True
+    recovered = client.get("/ready").json
+    assert recovered["components"]["tts"]["backend"] == "lab"
+    assert recovered["components"]["tts"]["ready"] is True
+    assert [v["id"] for v in recovered["voices"]] == ["B", "01", "13", "ao", "lin"]
+    assert [v["id"] for v in recovered["voice_catalog"]] == ["B", "01", "13", "ao", "lin"]
+    assert all(v["available"] and v["backend"] != "cloud"
+               for v in recovered["voice_catalog"])
+
+
+def test_ready_returns_503_when_provider_probe_gate_fails(app, media):
+    from io import BytesIO
+    from conversation.provider import ChatProvider
+
+    def fake(req, *, timeout):
+        body = json.loads(req.data)
+        payload = ({"intent": "listen", "sentences": [], "voice_style": "gentle",
+                    "memory_draft": None}
+                   if body["max_tokens"] == 600 else {"allow": True})
+        return BytesIO(json.dumps({"choices": [{"message": {
+            "content": json.dumps(payload)}}]}).encode())
+
+    provider = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                            reviewer_model="reviewer", transport=fake)
+    service.configure(store=app.extensions["psyche_memory"],
+                      generator=provider.generate, reviewer=provider.review,
+                      stream_generator=provider.generate_stream)
+    client = app.test_client()
+    client.get("/")
+    response = client.get("/ready")
+    assert response.status_code == 503
+    body = response.json
+    dialogue_state = body["components"]["dialogue"]
+    assert dialogue_state["configured"] is True
+    assert dialogue_state["verified"] is False and dialogue_state["ready"] is False
+    assert dialogue_state["reason"] == "provider_probe_failed"
+    assert body["ready"] is False
+
+
 def test_corrupted_model_file_returns_503_model_hash_mismatch(app, media, tmp_path, monkeypatch):
     import app as app_module
     import hashlib

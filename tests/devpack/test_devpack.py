@@ -133,3 +133,74 @@ def test_check_env_full_rejects_plain_http_non_loopback_with_token(tmp_path):
     )
     assert result.returncode == 1
     assert "HTTPS" in result.stdout and "test-only" in result.stdout
+
+
+def _clean_check_env(monkeypatch, tmp_path):
+    from devpack import check_env
+    for key in ("PSYCHE_TTS_BACKEND", "PSYCHE_TTS_URL", "PSYCHE_TTS_TOKEN",
+                "DASHSCOPE_API_KEY", "DASHSCOPE_API_HOST", "PSYCHE_TTS_VOICES_STATE",
+                "VOICE_ASR_BACKEND", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY",
+                "CONVERSATION_ENDPOINT", "CONVERSATION_MODEL", "CONVERSATION_TOKEN",
+                "PSYCHE_CREDS"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(check_env, "_module_available", lambda name: True)
+    state = tmp_path / "voices.json"
+    state.write_text('{"p35B": {"voice": "longxiaochun_v2"}}', encoding="utf-8")
+    return check_env, state
+
+
+def test_check_env_full_auto_accepts_cloud_fallback_when_lab_is_offline(
+        monkeypatch, tmp_path, capsys):
+    check_env, state = _clean_check_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "auto")
+    monkeypatch.setenv("PSYCHE_TTS_URL", "http://127.0.0.1:18440")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "fixture-key")
+    monkeypatch.setenv("DASHSCOPE_API_HOST", "fixture-host")
+    monkeypatch.setenv("PSYCHE_TTS_VOICES_STATE", str(state))
+    monkeypatch.setenv("VOICE_ASR_BACKEND", "stub")
+    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.test/v1")
+    monkeypatch.setenv("LLM_MODEL", "fixture-model")
+    monkeypatch.setattr(check_env, "probe_tts", lambda *a, **k: (_ for _ in ()).throw(
+        OSError("lab offline")))
+
+    rc = check_env.main(["--profile", "full", "--env-file", str(tmp_path / "missing.env")])
+    out = capsys.readouterr()
+    assert rc == 0, out.out + out.err
+    assert "回退" in out.out and "cloud" in out.out.lower()
+    assert "TTS /health: 连接失败" in out.err
+
+
+def test_check_env_full_auto_fails_when_lab_offline_and_cloud_unusable(
+        monkeypatch, tmp_path, capsys):
+    check_env, _state = _clean_check_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "auto")
+    monkeypatch.setenv("PSYCHE_TTS_URL", "http://127.0.0.1:18440")
+    monkeypatch.setenv("VOICE_ASR_BACKEND", "stub")
+    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.test/v1")
+    monkeypatch.setenv("LLM_MODEL", "fixture-model")
+    monkeypatch.setattr(check_env, "probe_tts", lambda *a, **k: {
+        "ok": False, "loaded": False, "queue": {"worker_alive": False}, "voices": {}})
+    rc = check_env.main(["--profile", "full", "--env-file", str(tmp_path / "missing.env")])
+    out = capsys.readouterr()
+    assert rc == 1
+    assert "auto TTS 无可用后端" in out.out
+
+
+def test_check_env_local_ui_probe_tts_rejects_empty_voices(monkeypatch, tmp_path, capsys):
+    check_env, _state = _clean_check_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("PSYCHE_TTS_URL", "http://127.0.0.1:18440")
+    payload = {"ok": True, "loaded": True, "sample_rate": 22050,
+               "queue": {"worker_alive": True, "depth": 0}, "voices": {}}
+    monkeypatch.setattr(check_env, "probe_tts", lambda *a, **k: payload)
+    rc = check_env.main(["--profile", "local-ui", "--probe-tts",
+                         "--env-file", str(tmp_path / "missing.env")])
+    out = capsys.readouterr()
+    assert rc == 1
+    assert "音色清单" in out.err and "检查未通过" in out.out
+
+    payload["voices"] = {"B": {"name": "小红"}}
+    rc = check_env.main(["--profile", "local-ui", "--probe-tts",
+                         "--env-file", str(tmp_path / "missing.env")])
+    out = capsys.readouterr()
+    assert rc == 0, out.out + out.err
+    assert "检查通过" in out.out

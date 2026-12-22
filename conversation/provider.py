@@ -137,7 +137,7 @@ class ChatProvider:
             result = {"configured": True, "verified": False, "ready": False,
                       "mode": "provider", "model": self.model,
                       "reviewer_model": self.reviewer_model, "probed_at": round(time.time(), 3),
-                      "error": None}
+                      "allowed": False, "error": None}
             try:
                 context = {
                     "text": "你好。", "route": "listen", "history": [],
@@ -150,12 +150,23 @@ class ChatProvider:
                     },
                 }
                 candidate = self.generate(context)
-                if not isinstance(candidate, dict) or not isinstance(candidate.get("sentences"), list):
-                    raise ValueError("provider probe returned invalid candidate")
+                # Use the exact production gates rather than a loose shape check:
+                # a syntactically small probe ([]) or a gate-violating line must
+                # never mark the provider ready.
+                from . import service as dialogue_service
+                runtime = dialogue_service._config()
+                limits = dialogue_service._limits(runtime.policy, "brief")
+                if dialogue_service._invalid_candidate(candidate, limits):
+                    raise ValueError("provider probe failed production structure/boundary gate")
+                if not all(dialogue_service.is_stable_sentence(sentence)
+                           for sentence in candidate["sentences"]):
+                    raise ValueError("provider probe failed stable sentence boundary gate")
+                if dialogue_service._hard_violation(candidate):
+                    raise ValueError("provider probe failed capability/safety gate")
                 decision = self.review(context, candidate)
-                if not isinstance(decision, bool):
-                    raise ValueError("reviewer probe returned non-boolean decision")
-                result.update({"verified": True, "ready": True, "allowed": decision})
+                if decision is not True:
+                    raise ValueError("reviewer probe did not return strict true")
+                result.update({"verified": True, "ready": True, "allowed": True})
             except Exception as exc:
                 result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             result["probed_monotonic"] = now

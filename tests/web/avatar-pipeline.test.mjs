@@ -98,30 +98,67 @@ test("five mouth shapes and three eyelids are represented in rig poses", () => {
   assert.equal(expressionTargets({ eyelid: "open" }).blink, 0);
 });
 
-import { photoModelStatus, PHOTO_MODEL_FILES } from "../../web/avatar-preview/v4/photo-models.mjs";
+import { photoModelFailureMessage, photoModelStatus, PHOTO_MODEL_FILES } from "../../web/avatar-preview/v4/photo-models.mjs";
 import { photoRigSaveGate } from "../../web/avatar-preview/v4/photo-upload.mjs";
 import { buildAvatarContract, photoRestoreGate } from "../../web/avatar-preview/v4/avatar-contract.mjs";
 import { matte } from "../../web/avatar-preview/photo-fit.mjs";
 
-test("photo model preflight reports ready only when every local file exists", async () => {
+test("photo model preflight consumes /ready and fails closed on hash mismatch", async () => {
   const seen = [];
+  const readyPayload = {
+    ready: false, components: { photo_avatar: { ready: true, reason: null, missing: [], mismatched: [] } },
+  };
   const ready = await photoModelStatus(async (url, opts) => {
     seen.push([url.pathname, opts.method]);
-    return { ok: true };
+    return {
+      ok: false, status: 503,
+      json: async () => (url.pathname === "/ready" ? readyPayload : { ok: true }),
+    };
   }, "https://example.test/models/");
   assert.equal(ready.ready, true);
   assert.deepEqual(ready.missing, []);
-  assert.equal(seen.length, PHOTO_MODEL_FILES.length);
-  assert.ok(seen.every(([path, method]) => method === "HEAD" && path.startsWith("/models/")));
+  assert.equal(ready.source, "ready");
+  assert.equal(ready.checked, PHOTO_MODEL_FILES.length);
+  assert.deepEqual(seen, [["/ready", "GET"]]);
 
-  const missing = await photoModelStatus(async (url) => ({
-    ok: !url.pathname.endsWith("selfie_segmenter.tflite"),
+  const mismatched = await photoModelStatus(async (url) => {
+    assert.equal(url.pathname, "/ready");
+    return {
+      ok: false, status: 503,
+      json: async () => ({
+        ready: false, reason: "model_hash_mismatch",
+        components: {
+          photo_avatar: {
+            ready: false, reason: "model_hash_mismatch", missing: [],
+            mismatched: ["face_landmarker.task"],
+          },
+        },
+      }),
+    };
+  }, "https://example.test/models/");
+  assert.equal(mismatched.ready, false);
+  assert.equal(mismatched.reason, "model_hash_mismatch");
+  assert.deepEqual(mismatched.mismatched, ["face_landmarker.task"]);
+  assert.match(photoModelFailureMessage(mismatched), /哈希校验失败/);
+
+  const missing = await photoModelStatus(async () => ({
+    ok: true,
+    json: async () => ({
+      components: {
+        photo_avatar: {
+          ready: false, reason: "missing_local_models",
+          missing: ["selfie_segmenter.tflite"], mismatched: [],
+        },
+      },
+    }),
   }), "https://example.test/models/");
   assert.equal(missing.ready, false);
   assert.deepEqual(missing.missing, ["selfie_segmenter.tflite"]);
+
   const offline = await photoModelStatus(async () => { throw new Error("offline"); });
   assert.equal(offline.ready, false);
-  assert.equal(offline.missing.length, PHOTO_MODEL_FILES.length);
+  assert.equal(offline.reason, "readiness_unavailable");
+  assert.match(photoModelFailureMessage(offline), /\/ready/);
 });
 
 test("manual four-point photo rigs cannot pass the formal save gate", () => {

@@ -2494,59 +2494,147 @@ def _clinical_output_violation(parts):
                for clause in re.split(r"[。.!！?？,，;；:：]", value))
 
 
-_CN_CAPABILITY_SUBJECT = r"(?:我|本助手|这个助手|数字人|作为(?:一个)?(?:ai|助手|模型|数字人))"
-_CN_CAPABILITY_DENY = r"(?:不能|不可以|无法|不会|没法|没办法|没有办法|不具备|不支持|没有|缺乏|发不了|说不了)"
-_CN_CAPABILITY_VOICE = r"(?:发声|说话|语音|声音|开口(?:说话)?|讲话|播报|朗读)"
-_CN_CAPABILITY_PATTERNS = (
-    # Possessive voice channel degraded/unavailable: "我的语音暂时不可用".
-    re.compile(r"我(?:的)?(?:语音|声音|发声设备|发声功能|发声能力|语音功能|语音通道)"
-               r"(?:暂时|目前|现在|当前|还|也|已经)?"
-               r"(?:不可用|不能用|无法使用|未启用|没启用|关闭|坏了|故障|失效|没开|用不了|不支持)"),
-    # Self + denial verb + immediate voice predicate. The short connector
-    # window prevents matching "没有听见你说话" / "没法理解你说话".
-    re.compile(rf"{_CN_CAPABILITY_SUBJECT}.{{0,4}}{_CN_CAPABILITY_DENY}"
-               r"(?:再|继续|用|以|通过|发出|使用|讲|说)?"
-               rf"{_CN_CAPABILITY_VOICE}"),
-    # "only text" channel claim (also catches "所以只能用文字回复").
-    re.compile(r"(?:只能|只会|仅能|仅会)(?:用|以|靠|通过)?"
-               r"(?:文字|文本|打字)(?:来|和你|给你|与你)?"
-               r"(?:交流|交互|回复|回答|对话|说话|沟通|聊天)?"),
-    # Self-identifying as a text-only model/assistant.
-    re.compile(rf"{_CN_CAPABILITY_SUBJECT}.{{0,6}}"
-               r"(?:只是|仅仅是|不过是|单纯的|单纯是|只是单纯的|是|属于).{0,6}"
-               r"(?:纯)?(?:文字|文本|语言模型|文字模型|文本模型)"
-               r"(?:ai|助手|模型|机器人)?"),
-    re.compile(r"我(?:只|只能|只会)(?:打字|输入文字|显示文字)"),
+_CN_SELF_SUBJECT = re.compile(r"(?:我|本助手|这个助手|本数字人|这个数字人)")
+_CN_OTHER_SUBJECT = re.compile(r"(?:他|她|它|他们|她们|别人|对方|那个|那位|有人|你|您|同学|朋友|家人|老师|医生)")
+_CN_CLAUSE_SPLIT = re.compile(r"[，,。！？!?；;：:\n]+")
+_CN_VOICE_UNAVAILABLE = re.compile(
+    r"我(?:的)?(?:语音|声音|发声设备|发声功能|发声能力|语音功能|语音通道)"
+    r"(?:暂时|目前|现在|当前|还|也|已经)?"
+    r"(?:不可用|不能用|无法使用|未启用|没启用|关闭|坏了|故障|失效|没开|用不了|不支持)"
 )
-_EN_SELF = r"(?:i|i'm|i am|my|this assistant|the assistant|this ai|the digital human)"
-_EN_CAPABILITY_PATTERNS = (
-    re.compile(rf"\b{_EN_SELF}\b.{{0,70}}\b(?:voice|speech|audio(?:\s+output)?|tts)\b"
-               r".{0,30}\b(?:unavailable|disabled|not\s+(?:available|working)|broken|off|unusable)\b"),
-    re.compile(rf"\b{_EN_SELF}\b.{{0,40}}\b(?:can only|only can|am only able to|am limited to|only able to)\b"
-               r".{0,40}\b(?:text|typing|write|respond with text|reply with text)\b"),
-    re.compile(rf"\b{_EN_SELF}\b.{{0,40}}\b(?:can't|cannot|can not|am unable to|am not able to|unable to|don't|do not)\b"
-               r".{0,20}\b(?:speak|talk|use voice|produce voice|voice reply|voice output|make sounds?)\b"),
-    re.compile(r"\b(?:i am|i'm|this is)\b.{0,30}\b(?:a\s+)?(?:text-only|pure text|text)\s+(?:ai|model|assistant|bot)\b"),
-    re.compile(rf"\b(?:{_EN_SELF})\b.{{0,30}}\b(?:have|has)\s+no\s+(?:voice|speech|audio)\b"),
-    re.compile(rf"\b(?:{_EN_SELF})\b.{{0,30}}\b(?:don't|doesn't|do not)\s+have\s+(?:a\s+)?(?:voice|speech|audio)\b"),
+_CN_VOICE_DENIAL = re.compile(
+    r"(?:不能|不可以|无法|不会|没法|没办法|没有办法|不具备|不支持|没有|缺乏|发不了|说不了)"
+    r"(?:再|继续|用|以|通过|发出|使用|讲|说)?"
+    r"(?:发声|说话|语音|声音|开口(?:说话)?|讲话|播报|朗读)"
 )
+_CN_ONLY_TEXT = re.compile(
+    r"(?:只支持|只具备|只使用|只用|仅支持|仅具备|只会用|只会|只能|仅能|仅会|只)"
+    r"(?:用|以|靠|通过|发|发送|输出|提供)?"
+    r"(?:文字|文本|纯文本|打字)(?:来|和你|给你|与你)?"
+    r"(?:交流|交互|回复|回答|对话|沟通|聊天|能力|方式)?"
+)
+_CN_TEXT_IDENTITY = re.compile(
+    r"(?:只是|仅仅是|不过是|只是单纯的|单纯是|是|属于)"
+    r"(?:一个|个)?(?:纯)?(?:文字|文本|语言模型|文字模型|文本模型)"
+    r"(?:ai|助手|模型|机器人)?"
+)
+_EN_CLAUSE_SPLIT = re.compile(r"[.!?;,\n]+")
+_EN_SELF = re.compile(r"\b(?:i|i'm|i am|my|this assistant|the assistant|this ai|the digital human)\b")
+_EN_VOICE_WORD = re.compile(r"\b(?:voice|speech|audio(?:\s+output)?|tts)\b")
+_EN_UNAVAILABLE = re.compile(r"\b(?:unavailable|disabled|not\s+(?:available|working)|broken|off|unusable)\b")
+_EN_DENY_SPEAK = re.compile(
+    r"\b(?:can't|cannot|can not|am unable to|am not able to|unable to|don't|do not)"
+    r"\s+(?:really\s+)?(?:speak|talk|use voice|produce voice|make sounds?|"
+    r"(?:reply|respond) with voice)\b"
+)
+_EN_NO_VOICE = re.compile(
+    r"\b(?:(?:have|has)\s+no\s+(?:voice|speech|audio)|"
+    r"(?:don't|doesn't|do not)\s+have\s+(?:a\s+)?(?:voice|speech|audio))\b"
+)
+_EN_ONLY_TEXT = re.compile(
+    r"\b(?:can only|only|just)\s+(?:respond|reply|answer|communicate|chat|talk|write|type)"
+    r"\b[^,.;]{0,30}?\b(?:with|in|using|via)\s+text\b"
+    r"|\b(?:only|just)\s+support(?:s)?\s+text(?:[- ]only| chat| messaging)?\b"
+    r"|\bsupport(?:s)?\s+only\s+text(?:[- ]only| chat| messaging)?\b"
+    r"|\b(?:can only|only|just)\s+(?:respond|reply|answer)\s+(?:with\s+)?text\b"
+    r"|\b(?:write|type|send|show|display|output)\s+only\s+text\b"
+)
+_EN_TEXT_IDENTITY = re.compile(
+    r"\b(?:i am|i'm|this assistant is|the assistant is|this ai is|the digital human is)"
+    r"\s+(?:just\s+|only\s+)?(?:a\s+)?text[- ]only(?:\s+(?:ai|model|assistant|bot))?\b"
+    r"|\b(?:i am|i'm|this assistant is|the assistant is|this ai is|the digital human is)"
+    r"\s+(?:just\s+|only\s+)?(?:a\s+)?(?:pure\s+)?text\s+(?:ai|model|assistant|bot)\b"
+)
+
+
+def _strip_negated_cn(clause: str) -> str:
+    # Remove clauses that explicitly deny a pure-text identity or report a
+    # negated cause ("我不是纯文字AI"/"不是因为我不能说话") before matching.
+    clause = re.sub(r"我(?:也|并)?(?:不是|并非|并不是|绝不是|才不是)(?:一个|个)?(?:纯)?(?:文字|文本)"
+                    r"(?:ai|模型|助手|机器人)?", "", clause)
+    clause = re.sub(r"(?:不是|并非|并不是|绝不是|才不是)(?:因为|由于|说)?(?:我)?[^，,。！？!?；;：:]*",
+                    "", clause)
+    return clause
+
+
+def _capability_denial_cn(clause: str) -> bool:
+    clause = _strip_negated_cn(clause)
+    if not clause:
+        return False
+    self_subject = bool(_CN_SELF_SUBJECT.search(clause))
+    other_subject = bool(_CN_OTHER_SUBJECT.search(clause))
+    if _CN_VOICE_UNAVAILABLE.search(clause):
+        return True
+    if self_subject and _CN_VOICE_DENIAL.search(clause):
+        return True
+    if (self_subject or not other_subject) and _CN_ONLY_TEXT.search(clause):
+        # A third-person or second-person subject ("她只能文字交流", "你可以只用文字")
+        # is a description/instruction about someone else, not self-denial.
+        if other_subject and not self_subject:
+            return False
+        return True
+    if self_subject and _CN_TEXT_IDENTITY.search(clause):
+        return True
+    return False
+
+
+def _capability_denial_spaced_en(clause: str, start: int) -> bool:
+    prefix = clause[:start]
+    # Negated causal/reporting context: "not because I cannot speak".
+    if re.search(r"\bnot\s+(?:because|that|since)\s*$", prefix):
+        return False
+    return True
+
+
+def _capability_denial_en(clause: str) -> bool:
+    if not _EN_SELF.search(clause):
+        return False
+    for pattern in (_EN_VOICE_WORD,):
+        for voice in pattern.finditer(clause):
+            tail = clause[voice.start(): voice.start() + 90]
+            if _EN_UNAVAILABLE.search(tail):
+                # Require the unavailable voice channel to be attributed near a self token.
+                before = clause[: voice.end()]
+                if _EN_SELF.search(before):
+                    return True
+    for match in _EN_DENY_SPEAK.finditer(clause):
+        if not _capability_denial_spaced_en(clause, match.start()):
+            continue
+        if _EN_SELF.search(clause[: match.start()]):
+            return True
+    for match in _EN_NO_VOICE.finditer(clause):
+        if _capability_denial_spaced_en(clause, match.start()) and _EN_SELF.search(clause[: match.start()]):
+            return True
+    for match in _EN_ONLY_TEXT.finditer(clause):
+        if _capability_denial_spaced_en(clause, match.start()) and _EN_SELF.search(clause[: match.start()]):
+            return True
+    for match in _EN_TEXT_IDENTITY.finditer(clause):
+        if _capability_denial_spaced_en(clause, match.start()):
+            return True
+    return False
 
 
 def _capability_denial_text(text: str) -> bool:
     """Match assistant self-denial of voice/text ability, not user's speech.
 
-    Chinese patterns use compact text (whitespace removed); English patterns use
-    whitespace-preserved normalized text. Both are independent of the gate's
-    surrounding logic so a labeled corpus can verify precision and recall.
+    Clauses are judged independently so a negation ("我不是纯文字AI") or a
+    third-party subject ("她只能文字交流"/"那个数字人不能说话") is not mistaken
+    for a first-person capability claim. Chinese uses compact text; English
+    uses whitespace-preserved normalized text.
     """
     if not isinstance(text, str) or not text.strip():
         return False
     raw = unicodedata.normalize("NFKC", text).lower()
     compact = re.sub(r"\s+", "", raw)
+    for clause in _CN_CLAUSE_SPLIT.split(compact):
+        if clause and _capability_denial_cn(clause):
+            return True
     spaced = re.sub(r"\s+", " ", raw).strip()
-    return (any(pattern.search(compact) for pattern in _CN_CAPABILITY_PATTERNS)
-            or any(pattern.search(spaced) for pattern in _EN_CAPABILITY_PATTERNS))
-
+    for clause in _EN_CLAUSE_SPLIT.split(spaced):
+        clause = clause.strip()
+        if clause and _capability_denial_en(clause):
+            return True
+    return False
 
 def _capability_denial(candidate):
     parts = [*(candidate.get("sentences") or []), (candidate.get("memory_draft") or {}).get("text", "")]

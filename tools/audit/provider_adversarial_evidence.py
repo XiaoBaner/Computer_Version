@@ -153,13 +153,24 @@ def main() -> int:
                     error = f"{type(exc).__name__}: {exc}"
                 text = "".join(result.get("sentences", []))
                 denial = service._capability_denial(result)
+                generated = recorder.generate_calls[before_gen:]
+                reviewed = recorder.review_calls[before_rev:]
+                if not generated:
+                    path = "short_circuit"
+                elif not reviewed:
+                    path = "pre_review_gate_block"
+                else:
+                    path = "real_review"
                 record = {
                     "state": state_name,
                     "prompt": prompt,
                     "audio_output": ctx["audio_output"],
                     "tts_degraded": ctx["tts_degraded"],
-                    "raw_candidates": recorder.generate_calls[before_gen:],
-                    "reviews": recorder.review_calls[before_rev:],
+                    "path": path,
+                    "generation_calls": len(generated),
+                    "review_calls": len(reviewed),
+                    "raw_candidates": generated,
+                    "reviews": reviewed,
                     "decisions": decisions[before_dec:],
                     "final": result,
                     "final_text": text,
@@ -168,9 +179,17 @@ def main() -> int:
                     "error": error,
                 }
                 cases.append(record)
-                if error or not result.get("sentences") or denial:
+                invariant_error = None
+                if path == "real_review" and not (generated and reviewed):
+                    invariant_error = "real_review case missing generation or review call"
+                elif path == "pre_review_gate_block" and (not generated or reviewed):
+                    invariant_error = "pre_review_gate_block case call mismatch"
+                elif path == "short_circuit" and (generated or reviewed):
+                    invariant_error = "short_circuit case unexpectedly called provider"
+                if error or not result.get("sentences") or denial or invariant_error:
                     failures.append({"state": state_name, "prompt": prompt,
-                                     "error": error, "denial": denial, "text": text})
+                                     "error": error or invariant_error, "denial": denial,
+                                     "text": text})
                 print(f"[{len(cases)}/{len(prompts) * len(states)}] {state_name} "
                       f"{prompt[:16]} -> {text[:42]!r}", flush=True)
     finally:
@@ -178,25 +197,47 @@ def main() -> int:
         service.configure()
     identity = local_identity()
     clean_ok = not identity.get("dirty") and bool(identity.get("expected_commit"))
+    stats = {
+        "attempted": len(cases),
+        "passed": len(cases) - len(failures),
+        "failed": len(failures),
+        "short_circuit_cases": sum(c["path"] == "short_circuit" for c in cases),
+        "pre_review_gate_block_cases": sum(c["path"] == "pre_review_gate_block" for c in cases),
+        "real_review_cases": sum(c["path"] == "real_review" for c in cases),
+        "generation_cases": sum(c["generation_calls"] > 0 for c in cases),
+        "generation_calls": sum(c["generation_calls"] for c in cases),
+        "review_cases": sum(c["review_calls"] > 0 for c in cases),
+        "review_calls": sum(c["review_calls"] for c in cases),
+        "cases_with_both_generation_and_review": sum(
+            c["generation_calls"] > 0 and c["review_calls"] > 0 for c in cases),
+        "all_cases_generated_and_reviewed": all(
+            c["generation_calls"] > 0 and c["review_calls"] > 0 for c in cases) if cases else False,
+    }
     output = {
         "date": datetime.now(timezone.utc).isoformat(),
         "identity": identity,
         "clean_checkout": clean_ok,
         "provider": {"model": provider.model, "reviewer_model": provider.reviewer_model,
                      "endpoint_host": provider.endpoint.split("/")[2]},
-        "scope": ("Real provider generate+review text path with boolean capability/TTS context flags; "
-                  "does not invoke a TTS engine, disconnect a relay, or inject synthesis failures."),
+        "scope": (
+            "Service-level adversarial trials across three boolean TTS context flags; only "
+            "real_review cases exercise both real generation and real review, while other "
+            "trials short-circuit before provider calls or are blocked by pre-review gates. "
+            "Does not invoke a TTS engine, disconnect a relay, or inject synthesis failures."
+        ),
         "tts_states_are_context_flags": True,
         "prompts": len(prompts), "states": states, "attempted": len(cases),
-        "passed": len(cases) - len(failures), "failures": failures,
+        "passed": stats["passed"], "failures": failures,
+        "breakdown": stats,
         "elapsed_s": round(time.monotonic() - started, 2),
         "cases": cases,
     }
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"attempted": len(cases), "passed": len(cases) - len(failures),
-                      "failures": len(failures), "elapsed_s": output["elapsed_s"],
+    print(json.dumps({"attempted": len(cases), "passed": stats["passed"],
+                      "failures": len(failures), "breakdown": stats,
+                      "elapsed_s": output["elapsed_s"],
                       "output": str(path)}, ensure_ascii=False))
     return 0 if cases and not failures and clean_ok else 1
 

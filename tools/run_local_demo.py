@@ -182,11 +182,13 @@ def default_preflight_path() -> Path:
     return Path.home() / ".psyche" / "preflight.json"
 
 
-def _git(args):
+def _git(args, *, strip=True):
     try:
         result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
                                 timeout=3, check=False)
-        return result.stdout.strip() if result.returncode == 0 else ""
+        if result.returncode != 0:
+            return ""
+        return result.stdout.strip() if strip else result.stdout
     except Exception:
         return ""
 
@@ -203,8 +205,11 @@ def write_preflight(path, readiness, *, host, port, url, offline, profile="full"
             return value
         return None
     head = _git(["rev-parse", "HEAD"])
-    dirty_output = _git(["status", "--porcelain"])
-    dirty_files = [line for line in dirty_output.splitlines() if line.strip()]
+    # Keep the raw porcelain lines: the two status columns (including the
+    # leading space of " M path"), quoted/rename paths and untracked markers
+    # must not be destroyed by a global .strip().
+    dirty_output = _git(["status", "--porcelain"], strip=False)
+    dirty_files = [line for line in dirty_output.splitlines() if line]
     build = readiness.get("build") or {}
     payload = plain({
         "workdir": str(Path.cwd().resolve()),

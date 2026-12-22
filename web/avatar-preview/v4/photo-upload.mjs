@@ -3,7 +3,7 @@
 // success confirm or failure with four-point manual calibration.
 import { analyze } from '../photo-fit.mjs';
 import { qualitySummary } from './avatar-contract.mjs';
-import { photoModelStatus } from './photo-models.mjs';
+import { photoModelFailureMessage, photoModelStatus } from './photo-models.mjs';
 import {
   CALIBRATION_POINTS, anchorsFromLandmarks, anchorsValid, createCalibratedPortrait,
   defaultAnchors, manualRigManifest, normalizeAnchors,
@@ -194,29 +194,39 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
     const ready = status?.ready === true;
     refs.models.dataset.error = ready ? 'false' : 'true';
     refs.models.textContent = ready
-      ? '本地视觉模型已就绪（人脸 + 前景分割，本机运行）'
-      : '本地视觉模型缺失：' + (status?.missing?.join('、') || '未知')
-        + '。自动照片入口已禁用，请部署者运行 python tools/setup_photo_fit.py；不会走 CDN 或生成未抠图半成品。';
+      ? '本地视觉模型已就绪（人脸 + 前景分割，哈希校验通过，本机运行）'
+      : photoModelFailureMessage(status);
   }
 
-  function open() {
+  let opening = false;
+  async function open() {
+    if (opening || (dialog && dialog.open)) return;
+    opening = true;
+    let status;
+    try {
+      status = await photoModelStatus();
+    } catch (error) {
+      status = { ready: false, missing: [], mismatched: [], reason: 'readiness_unavailable' };
+    }
+    opening = false;
+    if (status?.ready !== true) {
+      const message = photoModelFailureMessage(status);
+      trigger.disabled = true;
+      trigger.setAttribute('aria-disabled', 'true');
+      trigger.title = message;
+      trigger.setAttribute('aria-label', message);
+      onNotice?.({ kind: 'photo-models-unavailable', reason: status?.reason || 'not_ready',
+        missing: status?.missing || [], mismatched: status?.mismatched || [], message });
+      return;
+    }
     build();
     resetState();
     showPanel('pick');
+    state.models = status;
+    state.modelsReady = true;
+    renderModelStatus(status);
+    syncStart();
     if (!dialog.open) dialog.showModal();
-    renderModelStatus(null);
-    photoModelStatus().then((status) => {
-      if (!state || !refs) return;
-      state.models = status;
-      state.modelsReady = status.ready === true;
-      renderModelStatus(status);
-      syncStart();
-    }).catch(() => {
-      if (!state || !refs) return;
-      state.modelsReady = false;
-      renderModelStatus({ ready: false, missing: ['预检失败'] });
-      syncStart();
-    });
   }
 
   function cancel() {

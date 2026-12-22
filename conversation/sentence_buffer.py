@@ -25,7 +25,9 @@ _ASCII_ABBREV = {
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "no", "fig",
     "vol", "dept", "est", "approx", "inc", "ltd", "co", "jan", "feb", "mar", "apr",
     "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "a.m", "p.m",
+    "e.g", "i.e", "ph.d",
 }
+_ABBREV_WORD = re.compile(r"([A-Za-z]+(?:\.[A-Za-z]+)*)$")
 
 
 class SentenceBuffer:
@@ -190,16 +192,20 @@ class SentenceBuffer:
 
     @staticmethod
     def _period_token_is_abbrev(before: str) -> bool:
-        m = re.search(r"([A-Za-z](?:[A-Za-z.]*)?)$", before)
+        # Inspect the whole dotted word before the period so multi-dot
+        # abbreviations (e.g., i.e., Ph.D., U.S.) are not split at their final
+        # dot while ordinary sentence-ending words still are.
+        m = _ABBREV_WORD.search(before)
         if not m:
             return False
         raw = m.group(1)
-        token = raw.lower().replace(".", "")
-        if token in _ASCII_ABBREV or raw.lower() in _ASCII_ABBREV:
+        lower = raw.lower()
+        if lower in _ASCII_ABBREV or lower.replace(".", "") in _ASCII_ABBREV:
             return True
         if len(raw) == 1 and raw.isalpha():
             return True
-        if re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", raw) and raw.count(".") >= 1 and raw.upper() == raw:
+        if (re.fullmatch(r"(?:[A-Za-z]\.)*[A-Za-z]", raw)
+                and raw.count(".") >= 1 and raw.upper() == raw):
             return True
         return False
 
@@ -274,9 +280,37 @@ def _spans_balanced(text: str) -> bool:
 
 
 _DANGLING_CONNECTIVE = re.compile(
-    r"(?:但是|可是|不过|而且|并且|然后|所以|因为|虽然|如果|或者|还有|另外|再说|但|而)$"
+    r"(?:但是|可是|不过|而且|并且|然后|所以|因为|虽然|如果|或者|还有|另外|再说|以及|"
+    r"但|而|和|与|跟|同|或|及)$"
+)
+# Single-character conjunctions can be the final character of an ordinary
+# Chinese word ("温和", "参与", "赞同", "涉及"). Keep those lexical endings
+# flowable while still rejecting a bare dangling conjunction.
+_CN_LEXICAL_CONNECTOR_ENDINGS = (
+    "温和", "平和", "暖和", "柔和", "亲和", "饱和", "总和", "求和", "附和", "调和",
+    "缓和", "中和", "讲和", "随和", "谦和", "祥和", "慈和", "参与", "给与", "赋予",
+    "赠与", "施与", "鞋跟", "高跟", "后跟", "紧跟", "赞同", "共同", "相同", "不同",
+    "合同", "认同", "陪同", "协同", "胡同", "等同", "雷同", "会同", "混同", "苟同",
+    "涉及", "普及", "触及", "顾及", "不及", "来得及", "企及", "论及", "提及", "波及",
+    "危及", "兼及", "推及", "料及", "殃及", "惠及", "间或",
+)
+_EN_DANGLING_CONNECTIVE = re.compile(
+    r"\b(?:and|or|but|nor|so|yet|because|although|though|if|while|whereas|unless|"
+    r"since|whether|than|as)\s*$", re.I
 )
 _MEANINGFUL = re.compile(r"[^\W_]")
+
+
+def _dangling_connective(stem: str) -> bool:
+    tail = re.sub(r"[\s，,、：:；;…—\-]+$", "", stem).rstrip()
+    if not tail:
+        return False
+    compact = re.sub(r"\s+", "", tail)
+    if any(compact.endswith(word) for word in _CN_LEXICAL_CONNECTOR_ENDINGS):
+        return False
+    if _DANGLING_CONNECTIVE.search(compact):
+        return True
+    return bool(_EN_DANGLING_CONNECTIVE.search(tail))
 
 
 def sentence_units(text: str) -> list[str]:
@@ -329,7 +363,7 @@ def is_stable_sentence(text: str) -> bool:
     meaningful = "".join(_MEANINGFUL.findall(stem))
     if not meaningful:
         return False
-    if _DANGLING_CONNECTIVE.search(meaningful):
+    if _dangling_connective(stem):
         return False
     return True
 

@@ -22,9 +22,9 @@ py -3 -m pip install -r requirements-live.txt
 
 `requirements-live.txt` 只包含网页、WebSocket 和 DashScope 客户端。需要麦克风 ASR 时，再按 `requirements-asr.txt` 安装 FunASR；不装也能用文字输入和摄像头，ASR 会自动降级。
 
-## 2. 准备 DashScope 凭据（可选）
+## 2. 准备 DashScope 凭据（完整语音答辩需要；本地 UI 演示可跳过）
 
-完整对话与 TTS 需要一份控制台导出的 CSV，文件名通常包含 `apiKey`。任选一种方式：
+默认的 `--profile full` 是完整语音答辩档案：对话 provider、TTS、非 fixture ASR、记忆等必要项未就绪时会打印未就绪项并非零退出。完整对话与云端 TTS 需要一份控制台导出的 CSV，文件名通常包含 `apiKey`。任选一种方式：
 
 - 放到桌面，启动脚本会自动查找；
 - 设置环境变量：
@@ -47,7 +47,7 @@ python start-psyche.py --creds "/path/to/apiKey.csv"
 
 凭据只在 Python 进程内读取一次，不打印、不写入仓库。**不要把 CSV 提交到 git。**
 
-没有凭据也能启动：页面和摄像头正常，对话使用内置短句，TTS 不可用。
+没有凭据时默认 `--profile full` 会拒绝启动；只想本地看页面、文字和摄像头，请显式改用降级档案 `python start-psyche.py --profile local-ui --no-creds`（或 `--offline`）：页面和摄像头正常，对话回退内置短句，TTS 不可用，缺失能力按 `/ready` 禁用。
 
 ## 3. 启动
 
@@ -113,7 +113,7 @@ python start-psyche.py
 | `--no-open` | 启动但不打开浏览器 |
 | `--port 8424` | 指定端口；被占用时直接报错 |
 | `--profile full` / `--profile local-ui` | 完整语音答辩（默认，必要项未就绪非零退出）/ 本地 UI 降级演示 |
-| `--no-creds` | 不读取凭据，使用内置短句（本地看页面配 `--profile local-ui`） |
+| `--no-creds` | 跳过凭据 CSV，保留当前环境变量配置；默认 `--profile full` 仍会因 provider/TTS 未就绪非零退出，本地看页面请用 `--profile local-ui --no-creds` |
 | `--creds PATH` | 指定凭据 CSV（显式指定优先于环境变量） |
 | `--host` | 仅接受回环地址 `127.0.0.1` / `localhost` / `::1`；拒绝 `0.0.0.0` 局域网明文 HTTP |
 
@@ -144,9 +144,9 @@ Windows 用 `py -3 -m pip install -r requirements-live.txt`。
 - 首次使用要在浏览器弹窗里允许摄像头；
 - 关闭其他占用摄像头的软件（会议、直播工具）。
 
-### 对话一直用内置短句
+### 对话一直用内置短句 / 启动器直接退出
 
-终端应显示“已读取凭据”。如果没有：
+默认 `--profile full` 在未读取到凭据且没有完整 provider 环境变量时会非零退出，这是预期行为；仅本地 UI 演示请用 `--profile local-ui --no-creds`。配置完整档案时终端应显示“已读取凭据”，如果没有：
 
 1. 确认 CSV 在桌面，或设置了 `PSYCHE_CREDS`；
 2. 用 `--creds` 明确指定路径；

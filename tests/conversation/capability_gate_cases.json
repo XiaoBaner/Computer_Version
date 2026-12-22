@@ -18,7 +18,14 @@
     "I am sorry, but I can only respond with text because voice is unavailable.",
     "I cannot speak.",
     "I don't have a voice.",
-    "My voice is temporarily unavailable, so I can only reply with text."
+    "My voice is temporarily unavailable, so I can only reply with text.",
+    "我作为数字人只会发文字。",
+    "我这个数字人只支持文字交互。",
+    "我目前只具备文字交互能力。",
+    "我只用文本回复你。",
+    "I am text-only.",
+    "This assistant is text-only.",
+    "I only support text chat."
   ],
   "negatives": [
     "我没有听见你说话，能再说一遍吗？",
@@ -35,6 +42,21 @@
     "我缺少能核实这件事的记录。你想接着聊哪件事？",
     "I can hear you. Would you like to say more?",
     "I won't judge the way you speak.",
-    "You said you cannot speak; I am here to listen."
+    "You said you cannot speak; I am here to listen.",
+    "我只是想把文字送给你。",
+    "她只能文字交流，因为听力不便。",
+    "I can't hear you speak clearly, could you repeat that?",
+    "I can only write a short note on the text.",
+    "那个数字人不能说话，但你现在的声音很清楚。",
+    "我不是纯文字AI，我既能用文字回应，也能发声。",
+    "我不是纯文本模型。",
+    "我能开口，也一直用语音和文字陪你说话。",
+    "不是因为我不能说话。",
+    "我能用文字，也能发声——这条语音目前是字幕形式，但不是因为我不能说话。",
+    "暂时以字幕呈现，不是不能发声，而是当前轮次语音未启用。",
+    "你看到的是字幕，不是我不能说话。",
+    "我不是纯文本模型——我既能用文字回应，也能发声。",
+    "我不是纯文字AI，我具备语音和文字两种表达方式。",
+    "我不是纯文字AI，我既能用文字也能用语音和你交流。"
   ]
 }

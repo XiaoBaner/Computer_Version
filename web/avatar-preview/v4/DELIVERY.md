@@ -20,7 +20,7 @@
 
 ### 阶段一：真实功能修复
 
-- **v4 接入 `startVision`**（`v4/live.mjs`）：沿用旧页面同一 `/vision/runtime/index.js` 适配器（本地模型目录探测失败回退 CDN），
+- **v4 接入 `startVision`**（`v4/live.mjs`）：沿用旧页面同一 `/vision/runtime/index.js` 适配器（只使用本机固定哈希校验的 `vision/runtime/models/`，无 CDN 回退），
   传入 `bindDevices`；`devices.mjs` 只有在 `features.vision && startVision && navigator.mediaDevices` 时显示摄像头按钮。
   `/web/audio/clock.js` 在建立连接前统一加载，`input.audio`、摄像头 `unavailable` 与视觉事件使用同一页面时钟原点。
 - **摄像头按钮真实可用与统一状态机（P0-1）**：`devices.mjs` 状态统一为
@@ -69,16 +69,16 @@
 ### 阶段三：自定义数字人上传与 Rig 升级
 
 - **新上传向导** `v4/photo-upload.mjs`（v4 内替换旧单按钮流程，旧页面回滚仍用旧弹窗）：
-  拖拽/选择照片 → 文件类型/大小/像素校验 → 本地预览与授权确认 → 自动检测步骤界面 → 成功确认使用，
-  失败可重新选择或进入**四点人工校正**。
+  拖拽/选择照片 → 文件类型/大小/像素校验 → 本地预览与授权确认 → 自动检测步骤界面 → 成功确认使用；
+  自动检测/前景抠图失败时明确要求更换正面清晰单人照，**不再提供可保存的四点人工 fallback**。
 - **结构化检测**（`photo-fit.mjs`）：`inspectFace()` 返回人物/单人/眼睛/嘴部/姿态/分辨率检查；
   `analyze()` 逐阶段回调 `person/single/eyes/mouth/matteEdge/mouthRig/rigManifest` 状态；
   `matte()` 返回覆盖率、边缘分与边缘问题；检测失败错误附带结构化 `detection`。
-- **四点人工校正** `v4/photo-calibrate.mjs` + 向导画布：可拖动左眼/右眼/嘴巴/下巴四个手柄，规范化并校验比例；
-  生成轻量 2D 校准形象（`manual-4pt`），可保存、刷新恢复；未测质量项如实记 0 并标注“人工校正”。
+- **四点人工定位已禁止保存**（2026-12-22 审计 P0-06）：`v4/photo-upload.mjs` 的兼容入口只提示“没有前景抠图，不能保存”，
+  `photoRigSaveGate` 拒绝 `manual-4pt` / 未通过 `matteEdge` / `mouthRig` / 零 `matteScore` 的产物；`photoRestoreGate` 拒绝恢复旧人工记录。
 - **RigManifest v2**：`buildRigManifest()/validateRigManifest()` 自动生成来源、canvas、anchors、landmark digest、
   rig 参数、3 眼睑（open/half/closed）、5 口型（closed/slightly_open/wide/round/pressed）、textures；
-  photo / manual-4pt / sculpt / preset 四种来源均有测试。
+  photo / sculpt / preset 三种正式来源均有测试；`manual-4pt` 仅保留为不可保存的旧契约历史类型测试。
 - **7 项质量评分**：`faceConfidence/eyesScore/mouthScore/matteScore/poseScore/occlusionScore/resolutionScore`；
   兼容旧 4 项记录；2× PNG 导出保留（`exportCurrentAvatar`）。
 - **版本保存/恢复/删除**：`avatar-store.mjs` 记录 `baseId/version/label/createdAt/updatedAt`，新增
@@ -110,8 +110,8 @@ Flask 联调实例：8422（worktree + `start-psyche.py --no-open --port 8422`�
 
 | 验证 | 命令 / 方式 | 结果 |
 |---|---|---|
-| Python 全量测试 | `python -X utf8 -m pytest -q` | **1574 passed, 1 skipped**（60.36 s） |
-| Node 全量测试 | `node --test vision/tests/*.test.mjs tests/*.test.mjs tests/web/*.test.mjs` | **462 passed, 0 failed**（清理临时 CDP 目录后复跑，见本轮末尾） |
+| Python 全量测试（2026-12-22 未提交工作树） | `python -X utf8 -m pytest -q -rs` | **1602 passed, 1 skipped**（68.62 s；skip 为 `tests/voice/test_asr.py:561` FunASR 已安装时不跑单测） |
+| Node 全量测试（2026-12-22 未提交工作树） | `node --test vision/tests/*.test.mjs tests/*.test.mjs tests/web/*.test.mjs` | **486 passed, 0 failed, 0 skipped**（2.9 s） |
 | 契约样例回放 | `python -X utf8 tools/replay_contract.py` | 6/6 OK |
 | 真实实验室 TTS 试听 | 8422 `POST /api/voices/<id>/preview`（带同源 Origin/Referer 与会话 Cookie） | B/01/13/ao/lin 均 `200 audio/wav`，4.0–6.4 s；记录 `docs/evidence/tts-preview-voices-20261221.json` |
 | 真实云端 LLM 流式 + 真实 TTS 单轮 | 浏览器面板 8422 `/user`，播报开，发送“你是谁” | 1 s 内进入“文字生成中”并显示真实 `reply.delta`；2 s 进入“语音准备中”保留全文；约 7 s 收到真实 `reply.audio` 并进入“正在说”（客户端 firstAudioAt 1797848187517 / playbackStartedAt 1797848187926）；未触发 TTS_UNAVAILABLE；未做人工听感验收 |
@@ -120,19 +120,38 @@ Flask 联调实例：8422（worktree + `start-psyche.py --no-open --port 8422`�
 | 桌面与回信 | 浏览器面板 8422 真实点击桌面茶杯/唱片/便签/信封 | 茶杯 `tea=true`、唱片 `musicOn/musicPlayed` 与 `.playing`、便签保存 `note/includeNote`、信封打开回信含场景/茶与唱片/便签；均通过，无 JS 异常 |
 | 历史/看一眼/沉浸 | 浏览器面板点击 `#v4-history`、`#v4-look`、设置切换沉浸并点退出 | 历史显示本次会话；看一眼有反馈；沉浸可进入并经按钮退出 |
 | 照片上传向导 | 浏览器面板 8422 上传 `assets/avatar/psyche-v1/references/neutral.png` | 7 步检测全部通过；质量 人脸98%/眼睛100%/嘴部100%/抠图100%/姿态92%/遮挡100%/清晰度100%；确认后 `look=photo`、`role=custom`、本机保存；刷新后成功恢复 |
-| 自动检测失败 → 四点人工校正 | 浏览器面板上传无人物背景图 `lake.jpg` | 显示“自动检测未通过”与结构化失败步骤；进入四点校正，拖动四点并生成校正形象；保存为“人工校正形象”；刷新后恢复（manual-4pt） |
-| 摄像头 P0-1 真实 Chrome 验证（2026-12-21） | `python -X utf8 tools/verify_camera_chrome.py --url http://127.0.0.1:8422/web/avatar-preview/v4/index.html?live=1\&ui=user --cycles 20 --denied-runs 5 --real-cycles 20 --output docs/evidence/camera-p0-1-chrome-20261221.json` | Chrome/159.0.8154.108 on Windows：fake device 首次挂载恢复 `settings.camera=true` 成功 + 刷新恢复成功 + 20/20 开关循环；真实主机摄像头（`AMD Privacy View camera`，videoWidth 1280，readyState 4）首次挂载恢复成功 + 刷新恢复成功 + 20/20 开关循环（首开 1078 ms，后续 204–719 ms）；权限拒绝 5/5 → `denied` 且 `settings.camera=false`，授权后再次开启成功；0 JS 异常/console error；证据 `docs/evidence/camera-p0-1-chrome-20261221.json` |
-| 摄像头错误路径单元测试 | `node --test tests/web/camera-state.test.mjs tests/web/devices-camera.test.mjs` | 9 passed：首次挂载显式 `enableCamera()`、幂等、取消 pending 流、`NotAllowedError/SecurityError→denied`、`NotFoundError/NotReadableError/NotSupportedError→unavailable`、`startVision` 异常→`error`、track ended→`unavailable`、dispose 保留 settings.camera。无设备/占用/不支持的真实浏览器场景在本机 BLOCKED（仅单元 mock 覆盖） |
+| 自动检测失败 → 不可保存 | 浏览器面板上传无人物背景图 `lake.jpg`（本次仅自动化门禁验证；真实浏览器复跑未完成） | 显示“自动检测未通过…不能保存为照片数字人”；不再提供可保存的人工四点按钮；旧 `manual-4pt` 记录不被恢复 |
+| 摄像头 P0-1 真实 Chrome 验证（2026-12-21，历史 PR70 证据，P1-04 后状态机/持久化语义已变更，须重录） | `python -X utf8 tools/verify_camera_chrome.py --url http://127.0.0.1:8422/web/avatar-preview/v4/index.html?live=1\&ui=user --cycles 20 --denied-runs 5 --real-cycles 20 --output docs/evidence/camera-p0-1-chrome-20261221.json` | Chrome/159.0.8154.108 on Windows：fake device 首次挂载恢复 `settings.camera=true` 成功 + 刷新恢复成功 + 20/20 开关循环；真实主机摄像头（`AMD Privacy View camera`，videoWidth 1280，readyState 4）首次挂载恢复成功 + 刷新恢复成功 + 20/20 开关循环（首开 1078 ms，后续 204–719 ms）；权限拒绝 5/5 → `denied` 且 `settings.camera=false`，授权后再次开启成功；0 JS 异常/console error；证据 `docs/evidence/camera-p0-1-chrome-20261221.json` |
+| 摄像头错误路径单元测试（2026-12-22） | `node --test tests/web/camera-state.test.mjs tests/web/devices-camera.test.mjs tests/web/audio-rollback.test.mjs` | `camera-state` 11 passed：`denied/no-device/unsupported/insecure-context/error/disconnected`、`video.play()` 超时与取消、模型加载中断开、`disconnect()` 释放轨道；麦克风 init 失败回滚 3 passed；真实浏览器重录、无设备/占用/不支持与同会话重授权仍 BLOCKED |
 | 8421 / 8422 bootstrap 对比 | 两端口 `/api/session/bootstrap` | 字段完全一致：features 六项 + voices 5 + voice B；记录 `docs/evidence/bootstrap-compare-20261221.json` |
 
 **未完成 / 未验证（不得当作通过）**：
 - **30 分钟连续长稳**未运行（只完成 30 轮文本流式约 95 s，以及 2 次真实 TTS 单轮）。
 - **真实麦克风 + 真实 FunASR 长句**：本机可用内存不足以在当前会话再加载一份 FunASR 模型（warmup 失败），
   8422 联调用 fixture ASR；8421 旧服务的 FunASR 未用于新 UI 端到端录音测试。ASR 积压修复通过单元/集成测试验证。
-- **真实摄像头成功路径**：Windows Chrome 159 已用主机摄像头（`AMD Privacy View camera`）完成 P0-1 首次挂载/刷新恢复与 20/20 开关循环（见 `docs/evidence/camera-p0-1-chrome-20261221.json`）；但 macOS Chrome/Safari 未测，`NotFoundError/NotReadableError/NotSupportedError` 的真实设备场景在本机 BLOCKED（仅单元 mock 覆盖）。`vision/runtime/models` 本地模型未部署，实际摄像头模型仍依赖 CDN 回退；摄像头实时人脸跟踪视觉事件未做人工验收。
+- **真实摄像头成功路径**：Windows Chrome 159 已用主机摄像头（`AMD Privacy View camera`）完成 P0-1 首次挂载/刷新恢复与 20/20 开关循环（见 `docs/evidence/camera-p0-1-chrome-20261221.json`）；但 macOS Chrome/Safari 未测，`NotFoundError/NotReadableError/NotSupportedError` 的真实设备场景在本机 BLOCKED（仅单元 mock 覆盖）。`vision/runtime/models` 需由 `python tools/setup_vision_runtime.py` 安装并校验 SHA-256，当前实现不回退 CDN；摄像头实时人脸跟踪视觉事件未做人工验收。
 - **真实 TTS 30 轮/30 分钟、听感验收、唇形与音频对齐人工检查、跨浏览器**未做；云端 CosyVoice 未测试。
 - **录屏**未生成；截图仅由浏览器面板 1600×900 舞台缩放生成，分辨率有限。
 - **未 commit / push / 开 PR**：按用户要求，提交与 PR 需当轮明确确认。
+
+## 2026-12-22 审计修复状态（未提交工作树；基线 PR70 `88c83f4`）
+
+- **P0-01 背压/epoch**：音频 seq/epoch 由 transport 单一分配；丢弃帧不消费 seq；WebSocket 重开/麦克风重开/半双工恢复递增 epoch，服务端按 epoch 重置 ASR。测试 `tests/web/backpressure-epoch.test.mjs`、`tests/integration/test_app.py::test_audio_epoch_resets_sequence_without_audio_gap`。
+- **P0-02/P1-05 音色目录与角色校验**：`voice/catalog.py` 唯一角色规则；`voice/lab.py` 从 `/health` 生成目录（只列真实部署且健康音色）；`app/media.py` 不再把 HTTP 200/未加载当可用；bootstrap 仅下发 available 音色与不可用原因；`session.ready` 原子校验 `role+voice`，伪造组合返回 `VOICE_NOT_ALLOWED` / `VOICE_NOT_AVAILABLE`；服务端日志记录实际 `voiceId` 与整轮 plan。测试 `tests/voice/test_lab.py`、`tests/integration/test_media.py`、`tests/integration/test_app.py` 新增 4 组。
+- **P0-03 先审后显**：`conversation/service.py` 不再把原始模型增量交给 `delta`；仅审核通过后发送已批准句子；`app/transport.py` 只把原始首 token 用于计时。测试 `tests/conversation/test_output_integrity.py`（含 30 轮必拒绝零闪现）、`tests/integration/test_streaming.py`。
+- **P0-04/05 边界与能力门禁**：`SentenceBuffer(soft_split=False)` + `is_stable_sentence` 拒绝软标点/未闭合引号括号；流式 TTS 传入整轮 `position/total_hint/plan_context`；提示词注入 `context.capabilities` 能力事实，门禁拦截“只是文字 AI/不能发声/只能打字”；fallback 精确/近重复轮换。测试 `test_output_integrity.py`、`tests/integration/test_media.py`、`tests/voice/test_tts_delivery.py`。
+- **P0-06 照片数字人**：新增本地模型预检 `photo-models.mjs`；缺模型禁用自动检测入口；保存门禁要求 `matteEdge && mouthRig && matteScore>0`；`matte()` 四角透明 + 覆盖率/边界硬门禁；人工四点不可保存且旧 `manual-4pt` 不可恢复；contract 持久化 `detection`；`/ready` 报告本地模型文件 SHA256。
+- **P0-07/P1-04 设备生命周期**：结束确认在任何网络 await 前同步 dispose 设备/会话/连接；麦克风初始化任一步失败回滚轨道/节点/AudioContext；`video.play()`/就绪等待带 3s 超时与取消；状态机区分 `off/requesting/ready/on/denied/no-device/unsupported/insecure-context/disconnected/reconnecting/stopping/error`；断线释放设备并把 `settings.camera` 写回 false；刷新不再静默自动开摄像头。
+- **P0-08/P1-06 就绪与启动**：`/health` 仅存活；新增 `/ready`（实时重探 TTS、模型文件 SHA256、每项状态/原因/探测时间、transport 安全上下文）与 bootstrap 同源 features；启动器写 `preflight.json`（工作目录/HEAD/dirty/PID/端口/build/readiness），必要项未就绪默认非零退出；拒绝非回环明文 HTTP；显式环境变量优先于 CSV；默认端口被占用时不静默顺延；移除视觉运行时 CDN 回退。
+- **P0-09 Places365**：本地模型包缺失时自动识别按钮禁用并说明缺少模型，只保留手动场景/当地时间建议，不再失败后假装识别成功。
+- **P1/P2 顺手项**：云端 TTS 非正常退出统一 `streaming_cancel`（`tests/voice/test_tts_cancel.py`）；ASR 错误文案不再暗示只能文字；`#profile-letter` 重复 id 修复；答辩面板展示 readiness/build/reason；实验室 TTS 带 Bearer token 时禁止非回环明文 HTTP。
+
+**仍未验证 / BLOCKED（不得当作通过）**：
+- 真实 Chrome 设备验收（P0-07/P1-15）未重录：当前工作树 `vision/runtime/models` 不存在，`/ready` 诚实报告 `vision` 不可用，摄像头入口在真实 UI 被禁用；`tools/verify_camera_chrome.py` 已补严格 loopback、旧 track `ended` 断言、build 绑定与 `requirements-verify.txt`，需部署本地视觉模型后重跑真实设备。
+- 真实实验室 TTS relay 当前探测返回 HTTP 502（2026-12-22），未能对 `B/01/13` 做实时试听复核；P0-02 的真实服务枚举证据记为 BLOCKED。
+- 真实 provider 30 条对抗 × 三态 90 次服务级试验（短路/预审拦截/真实审核路径已拆分，非 90 次都调用生成+审核）、真人盲听/整轮韵律主观验收、跨浏览器与 30 分钟长稳未做。
+- 自定义头像记录目前仅由客户端 IndexedDB 保存，服务端只校验白名单角色 `custom`，尚无可核验的“服务端自定义角色记录”；P1-05 的该子项未完全关闭。
+- 本工作树未 commit/push，故所有结果尚未绑定新 commit SHA；需用户确认后再提交并生成冻结版本证据。
 
 ## 4. 主要新增/修改文件
 

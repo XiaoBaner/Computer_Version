@@ -20,9 +20,12 @@ start-psyche.command（macOS）。
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -33,112 +36,185 @@ DEFAULT_PORT = 8421
 PORT_WINDOW = range(DEFAULT_PORT, DEFAULT_PORT + 20)
 
 
+def _config():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from voice import config as launch_config
+    return launch_config
+
+
 def _desktop_dirs():
     """返回可能存放凭据 CSV 的桌面目录；兼容 Windows OneDrive 桌面。"""
-    home = Path.home()
-    candidates = [home / "Desktop", home / "桌面"]
-    onedrive = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
-    if onedrive:
-        candidates.append(Path(onedrive) / "Desktop")
-    userprofile = os.environ.get("USERPROFILE")
-    if userprofile:
-        candidates.append(Path(userprofile) / "Desktop")
-
-    seen = set()
-    for directory in candidates:
-        try:
-            resolved = directory.resolve()
-        except OSError:
-            continue
-        if resolved in seen or not resolved.is_dir():
-            continue
-        seen.add(resolved)
-        yield resolved
+    return _config().desktop_dirs()
 
 
 def _csv_has_creds(path: Path) -> bool:
     """桌面上常有一些名字像凭据、实际不是的 CSV；只认同时含 apiKey/apiHost 的。"""
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
+        _config().read_credential_fields(path)
+        return True
+    except (OSError, UnicodeError, ValueError):
         return False
-    fields = {}
-    for line in text.splitlines():
-        if "," in line:
-            key, value = line.split(",", 1)
-            fields[key.strip()] = value.strip().strip('"')
-    return bool(fields.get("apiKey")) and bool(fields.get("apiHost"))
 
 
 def discover_creds(explicit: str | None) -> Path | None:
     """按优先级找凭据：命令行 > PSYCHE_CREDS > 桌面常见导出文件名。"""
-    if explicit:
-        return Path(explicit).expanduser()
-    env = os.environ.get("PSYCHE_CREDS", "").strip()
-    if env:
-        return Path(env).expanduser()
-
-    patterns = ("*apiKey*.csv", "*apikey*.csv", "*APIKEY*.csv", "*DashScope*.csv", "*dashscope*.csv")
-    for directory in _desktop_dirs():
-        for pattern in patterns:
-            for candidate in sorted(directory.glob(pattern)):
-                if _csv_has_creds(candidate):
-                    return candidate
-    return None
+    return _config().discover_credential_path(explicit)
 
 
-def configure(creds: Path | None) -> bool:
-    """把凭据与对话模型配置放进当前进程环境；返回是否启用了云端能力。"""
+def _complete_provider_env(environ=None) -> bool:
+    return _config().complete_provider_env(environ)
+
+
+def resolve_launch_credentials(explicit: str | None = None, environ=None) -> dict:
+    """Shared non-secret credential resolution metadata (launcher/self-check)."""
+    return _config().resolve_launch_credentials(explicit, environ)
+
+
+def configure(creds: Path | None, *, explicit: bool = False) -> bool:
+    """Apply a credential CSV with deterministic precedence.
+
+    Priority: explicit CLI ``--creds`` > complete provider environment config >
+    PSYCHE_CREDS/auto-discovered CSV defaults. A complete explicit provider
+    configuration is never mixed with an automatically discovered CSV. Passing
+    ``explicit=True`` (CLI flag) overwrites stale CSV-derived variables in this
+    process and clears competing LLM_* provider variables so the chosen file is
+    actually used. Returns True when CSV values were applied.
+    """
+    env = os.environ
     if creds is None:
         return False
     if not creds.is_file():
         raise SystemExit(f"凭据文件不存在：{creds}")
+    if not explicit and _complete_provider_env(env):
+        return False
 
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from voice.tts import load_creds
+    from voice.config import read_credential_fields
 
-    key, host = load_creds(creds)
-    os.environ["DASHSCOPE_API_KEY"] = key
-    os.environ["DASHSCOPE_API_HOST"] = host
+    try:
+        key, host = read_credential_fields(creds)
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise SystemExit(f"凭据文件无法解析：{exc}") from exc
     base = host if host.startswith(("http://", "https://")) else f"https://{host}"
-    # 这个入口就是本机演示的权威配置：直接覆盖，而不是 setdefault。
-    # 否则从旧终端启动时会继承上一次调试留下的 endpoint/model，CSV 配的
-    # qwen-plus/qwen-flash 静默失效，又会出现“模型没生效”的假象。
-    os.environ["CONVERSATION_ENDPOINT"] = (
-        base.rstrip("/") + "/compatible-mode/v1/chat/completions"
-    )
-    os.environ["CONVERSATION_MODEL"] = "qwen-plus"
-    os.environ["CONVERSATION_REVIEW_MODEL"] = "qwen-flash"
-    os.environ["CONVERSATION_TOKEN"] = key
-    os.environ["CONVERSATION_TIMEOUT"] = "25"
+    endpoint = base.rstrip("/") + "/compatible-mode/v1/chat/completions"
+    values = {
+        "DASHSCOPE_API_KEY": key,
+        "DASHSCOPE_API_HOST": host,
+        "CONVERSATION_ENDPOINT": endpoint,
+        "CONVERSATION_MODEL": "qwen-plus",
+        "CONVERSATION_REVIEW_MODEL": "qwen-flash",
+        "CONVERSATION_TOKEN": key,
+        "CONVERSATION_TIMEOUT": "25",
+    }
+    if explicit:
+        # Competing LLM_* variables take priority inside ChatProvider; clear
+        # stale process values so an explicit --creds file is the real source.
+        for name in ("LLM_BASE_URL", "LLM_MODEL", "LLM_REVIEW_MODEL", "LLM_API_KEY",
+                     "LLM_TIMEOUT", "LLM_RESPONSE_FORMAT"):
+            env.pop(name, None)
+        env.update(values)
+    else:
+        for name, value in values.items():
+            env.setdefault(name, value)
     return True
 
 
 def _port_in_use(host: str, port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.2)
         return sock.connect_ex((host, port)) == 0
 
 
-def choose_port(host: str, requested: int | None) -> int:
-    """选一个可用端口；默认端口被占用时自动顺延，显式指定时直接报错。"""
-    if requested is not None:
-        if _port_in_use(host, requested):
-            raise SystemExit(
-                f"端口 {requested} 已被占用。请先停掉旧服务，或用 --port 指定其他端口。"
-            )
-        return requested
+def _url_host(host: str) -> str:
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
-    for port in PORT_WINDOW:
-        if not _port_in_use(host, port):
-            if port != DEFAULT_PORT:
-                print(f"端口 {DEFAULT_PORT} 已被占用，改用 {port} 启动本次代码。")
-            return port
-    raise SystemExit(
-        f"{PORT_WINDOW.start}–{PORT_WINDOW.stop - 1} 都被占用。"
-        "请先停掉旧服务，或用 --port 指定端口。"
-    )
+
+def _site_url(host: str, port: int) -> str:
+    return f"http://{_url_host(host)}:{port}/user"
+
+
+def choose_port(host: str, requested: int | None) -> int:
+    """Select one port; refuse to silently shift away from an occupied port."""
+    port = requested if requested is not None else DEFAULT_PORT
+    if _port_in_use(host, port):
+        raise SystemExit(
+            f"端口 {port} 已被占用。请先停掉旧服务（避免同时打开多个版本），"
+            "或显式用 --port 指定另一个端口。"
+        )
+    return port
+
+
+def is_loopback_host(host: str) -> bool:
+    return host.lower() in {"127.0.0.1", "localhost", "::1"}
+
+
+def default_preflight_path() -> Path:
+    """Default preflight file outside the repository so startup never dirties git."""
+    return Path.home() / ".psyche" / "preflight.json"
+
+
+def _git(args, *, strip=True):
+    try:
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
+                                timeout=3, check=False)
+        if result.returncode != 0:
+            return ""
+        return result.stdout.strip() if strip else result.stdout
+    except Exception:
+        return ""
+
+
+def write_preflight(path, readiness, *, host, port, url, offline, profile="full"):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    def plain(value):
+        if isinstance(value, dict):
+            return {str(k): plain(v) for k, v in value.items() if isinstance(k, str)}
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        return None
+    head = _git(["rev-parse", "HEAD"])
+    # Keep the raw porcelain lines: the two status columns (including the
+    # leading space of " M path"), quoted/rename paths and untracked markers
+    # must not be destroyed by a global .strip().
+    dirty_output = _git(["status", "--porcelain"], strip=False)
+    dirty_files = [line for line in dirty_output.splitlines() if line]
+    build = readiness.get("build") or {}
+    payload = plain({
+        "workdir": str(Path.cwd().resolve()),
+        "root": str(ROOT),
+        "head": head,
+        "expected_commit": head,
+        "dirty": bool(dirty_files),
+        "dirty_files": dirty_files,
+        "pid": os.getpid(),
+        "host": host,
+        "port": port,
+        "url": url,
+        "offline": bool(offline),
+        "profile": profile,
+        "browser": {
+            "version": os.environ.get("PSYCHE_BROWSER_VERSION") or None,
+            "device_labels": [],
+            "note": "browser/device labels are collected by browser verification evidence",
+        },
+        "build": readiness.get("build"),
+        "ready": readiness.get("ready"),
+        "status": readiness.get("status"),
+        "required": readiness.get("required"),
+        "warnings": readiness.get("warnings") or [],
+        "components": readiness.get("components"),
+        "voices": readiness.get("voices"),
+        "voice_catalog": readiness.get("voice_catalog"),
+        "transport": readiness.get("transport"),
+    }) or {}
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return payload
 
 
 def check_dependencies() -> bool:
@@ -171,25 +247,46 @@ def main() -> None:
     parser.add_argument("--creds", help="控制台导出的 DashScope 凭据 CSV；不传就自动找桌面 CSV")
     parser.add_argument("--no-creds", action="store_true", help="跳过凭据 CSV，保留环境变量配置")
     parser.add_argument("--offline", action="store_true", help="仅使用内置文字，不连接生成、语音和视觉服务")
-    parser.add_argument("--port", type=int, default=None, help=f"监听端口；默认 {DEFAULT_PORT}，被占用时自动顺延")
+    parser.add_argument("--port", type=int, default=None, help=f"监听端口；默认 {DEFAULT_PORT}，被占用时报错")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--open", dest="open_browser", action="store_true", default=True, help="启动后打开浏览器（默认）")
     parser.add_argument("--no-open", dest="open_browser", action="store_false", help="不打开浏览器（测试/远程用）")
     parser.add_argument("--check", action="store_true", help="只检查依赖，不启动服务")
+    parser.add_argument("--profile", choices=["full", "local-ui"], default="full",
+                        help="full=完整语音答辩（必要项未就绪即失败）；local-ui=本地 UI 降级演示（无外部语音/模型也可看页面、文字、摄像头/照片）")
+    parser.add_argument("--preflight", default=str(default_preflight_path()),
+                        help="preflight.json 输出路径（默认在用户目录 ~/.psyche/，不污染工作树）")
+    parser.add_argument("--allow-degraded", action="store_true",
+                        help="向后兼容别名：等同 --profile local-ui")
     args = parser.parse_args()
+
+    if not is_loopback_host(args.host):
+        parser.error("监听地址必须是回环地址（127.0.0.1/localhost/::1）；"
+                     "非回环地址需要 HTTPS 反向代理，本启动器拒绝局域网明文 HTTP。")
 
     if args.check:
         raise SystemExit(0 if check_dependencies() else 1)
 
+    if (args.allow_degraded or args.offline) and args.profile == "full":
+        args.profile = "local-ui"
     if args.offline and args.creds:
         parser.error("--offline 与 --creds 不可同时使用")
     creds = None if args.no_creds or args.offline else discover_creds(args.creds)
     try:
-        enabled = configure(creds)
+        enabled = configure(creds, explicit=bool(args.creds))
     except SystemExit as exc:
+        if args.creds:
+            # An explicitly requested credential file must never silently fall
+            # back to unrelated inherited environment variables.
+            raise SystemExit(f"凭据读取失败：{exc}") from exc
         # 桌面上可能有同名但不是 DashScope 的 CSV；不要因此让整个页面起不来。
         print(f"凭据读取失败：{exc}；将保留环境变量配置继续启动。", file=sys.stderr)
         creds, enabled = None, False
+    if creds is not None and not enabled:
+        # A complete explicit provider environment won; do not claim the CSV
+        # was used (and do not merge auto-discovered credentials into it).
+        print("环境变量已提供完整的对话模型配置，未使用自动发现的凭据 CSV。")
+        creds = None
     # ASR 预热失败只影响麦克风，文字输入和摄像头不受影响；app 会自己降级。
     if not args.offline:
         os.environ.setdefault("VOICE_ASR_BACKEND", "funasr")
@@ -214,7 +311,31 @@ def main() -> None:
     else:
         print("正在加载应用与语音模型，首次启动可能需要十几秒……", flush=True)
         application = create_app()
-    url = f"http://{args.host}:{port}/user"
+    url = _site_url(args.host, port)
+    extensions = getattr(application, "extensions", {})
+    readiness_fn = extensions.get("psyche_readiness") if isinstance(extensions, dict) else None
+    readiness = readiness_fn() if callable(readiness_fn) else {"ready": False, "status": "unknown",
+                                                               "components": {}}
+    if not isinstance(readiness, dict):
+        readiness = {"ready": False, "status": "unknown", "components": {}}
+    preflight = write_preflight(args.preflight, readiness, host=args.host, port=port,
+                                url=url, offline=args.offline, profile=args.profile)
+    print(f"preflight：{args.preflight}（profile={args.profile}）")
+    for warning in (readiness.get("warnings") or []):
+        print(f"降级警告：{warning.get('component')} · {warning.get('reason')}", file=sys.stderr)
+    if not preflight["ready"]:
+        failures = list(readiness.get("failures") or [])
+        print("未就绪项：" + (", ".join(item.get("component", "unknown") for item in failures)
+                              or "unknown"), file=sys.stderr)
+        for item in failures:
+            print(f"  - {item.get('component')}: {item.get('reason')}", file=sys.stderr)
+        if args.profile == "full":
+            print("完整语音答辩档案（--profile full）必要依赖未就绪，已拒绝启动。"
+                  "修复依赖后重试；仅本地看页面/文字/摄像头可用 --profile local-ui。",
+                  file=sys.stderr)
+            raise SystemExit(1)
+        print("本地 UI 降级演示（--profile local-ui）：允许未就绪项，缺失的语音/对话能力会按 /ready 禁用。",
+              file=sys.stderr)
     print(f"数字人页：{url}")
     if args.offline:
         print("离线文字模式，未启用外部生成、语音与视觉。")

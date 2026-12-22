@@ -24,7 +24,7 @@
   - 角色设置：`角色`菜单提供 6 个内置角色卡片（普绪喀/林/小棠 + 小禾/知屿/秋棠）+「自定义数字人」入口，全部在 v4 内完成；切换同步角色名、字幕 meta、音色清单并持久化；真实模式只列后端真实可用音色并按角色过滤（女：小红/小卡/小优；男：小奥/小林；插画角色与自定义：全部），选中调用 `session.setVoiceId`；无可用音色时禁用播报并明确提示不借用其它角色声音。
 5. **自定义数字人并入 v4（PR65 照片动态形象 + 3D 捏脸 + 预设）**：
    - 新增 `v4/avatar.mjs`，直接复用主项目 `portraits.mjs` / `portrait-rig.mjs` / `photo-fit.mjs` / `photo-editor.mjs` / `sculpt.mjs` / `human.mjs`，把 v4 的 `#avatar` 改为 1086×1448 canvas，按 PR65 取景实时绘制。
-   - `角色` →「自定义数字人」在 v4 内打开 Liquid Glass 对话框（**不再跳旧界面**）：内置预设缩略图、照片生成（本机 MediaPipe 定位/抠图 + WebGL2 动态照片人像，仅本页内存、刷新清除）、3D 捏脸（HumanForge 本地运行时，配方存本机 `localStorage: psyche-forge-v1`，刷新自动恢复）、移除本页数字人、镜头距离滑杆、预览动作。
+   - `角色` →「自定义数字人」在 v4 内打开 Liquid Glass 对话框（**不再跳旧界面**）：内置预设缩略图、照片生成（本机 MediaPipe 定位/抠图 + WebGL2 动态照片人像；历史描述为仅本页内存，当前已改为本机 IndexedDB 保存/恢复/删除，见 docs/security-privacy.md）、3D 捏脸（HumanForge 本地运行时，配方存本机 `localStorage: psyche-forge-v1`，刷新自动恢复）、移除本页数字人、镜头距离滑杆、预览动作。
    - 实时驱动：真实会话 `onView` → `composeAvatarPose`（`reflex.mjs`）→ `portraits.draw` 驱动口型/表情/眨眼/视线跟随；演示模式同样有眨眼/视线；3D 角色绘制到舞台内 `#human-stage`（z-index 8）。
    - 角色/音色同步：照片或 3D 选中后进入 `custom` 角色（`voices: 'all'`），可用后端全部真实音色；切回内置角色会同步 `portraits.select(id)` 并恢复音色分组；照片刷新后如实回退并提示，3D 自动恢复。
    - `portraits.mjs` 最小向后兼容扩展：`onSelect` 回调、返回 `select/selected`、图片未加载完成时 `draw` 跳过当帧；旧页面不受影响。
@@ -89,7 +89,7 @@ IDLE → GREETING → LISTENING → ASR_PARTIAL → ASR_FINAL → THINKING → T
 - **§14.5–14.6**：服务端无 `CANCELLING` 阶段；无半双工 VAD 门控与自动监听；麦克风仍为手动开关。
 - **§14.10 统一日志**：`asrFinalAt/modelFirstTokenAt/ttsRequestAt/firstAudioAt/captionShownAt/cancelAt/audioEndAt/voiceId/sceneId/errorCode` 未写入后端日志。
 - **v4 未并入**：`sound-room` 环境声/混音、`room-moments` 便签/茶/唱片/回信、背景音乐同步、摄像头视觉、字幕字号/音量/沉浸设置、回信生成；进入配景弹窗已迁入，但城市输入/Open-Meteo 天气源未迁入（当地时间回退固定昆明 + clear），Places365 的 ONNX/ORT 模型文件与原页面一样不在仓库分发，需按 `places365/SOURCES.md` 本地部署（本次仅验证了缺模型/无摄像头时的回退链路）。（自定义照片/3D 与实时驱动已并入 v4，见上。）
-- **自定义数字人的边界**：照片动态形象按 PR65 原设计仅本页内存（刷新清除、不上传、不持久化），3D 配方仅存本机 `localStorage`；照片人像 MediaPipe 模型目录被 gitignore，部署需 `python tools/setup_photo_fit.py`；真实会话口型仍由音频 RMS/播放时钟驱动，未做音素级 viseme；取景比例沿用 PR65。
+- **自定义数字人的边界**：历史记录：照片动态形象原为仅本页内存；当前实现为浏览器本机 IndexedDB 保存并可删除（不上传，详见 docs/security-privacy.md），3D 配方存本机 `localStorage`；照片人像 MediaPipe 模型目录被 gitignore，部署需 `python tools/setup_photo_fit.py`；真实会话口型仍由音频 RMS/播放时钟驱动，未做音素级 viseme；取景比例沿用 PR65。
 - **§15 PR65 自定义头像**：未改动其渲染/编辑算法与输出契约；仍为内存态，无 `avatarId/version/sourceImage/previewImage/transparentAsset/landmarks/rig manifest/quality` 契约、无质量评分与高级校正、无版本恢复/服务端持久化、无 ≥2× 导出、无音素/viseme 对齐。
 - **测试/验收**：已跑 `node --test tests/web/*.test.mjs`（83 passed）与两个集成 pytest 文件；未跑后端全量 pytest、真实 DeepSeek/TTS/ASR/vision 联调、真实麦克风/摄像头、30 轮/取消回归/30 分钟长稳、全场景 30s 录屏、5090 性能验收；上一轮室内 30s 动画 WebP 与性能数据见 `output/design-20261220/v4/`（不随仓库提交）。
 - **HD**：`snow` 背景宽 2250px（源站上限）。

@@ -347,6 +347,7 @@ def health():
     return {"ok": True, "loaded": all(k in models for k in MODEL_DIRS),
             "sample_rate": SAMPLE_RATE,
             "voices": {k: {"name": v["name"], "backend": v["backend"],
+                           "ref": os.path.basename(v["ref"]),
                            "duration_factor": v["duration_factor"]}
                        for k, v in VOICES.items()},
             "models": sorted(models),

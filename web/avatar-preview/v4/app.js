@@ -1966,7 +1966,7 @@
       const thumb = assetUrl('thumbs', k) || assetUrl('bg', k);
       html += '<button type="button" class="bg-item' + (k === sceneKey ? ' active' : '') + '" data-bg="' + k + '" aria-label="切换到' + (SCENE_NAMES[k] || k) + '"><img src="' + thumb + '" alt="" loading="lazy"><b>' + (SCENE_NAMES[k] || k) + '</b></button>';
     }
-    html += '</div><button type="button" class="bg-scenery-btn" id="bg-open-scenery">用摄像头 / 当地时间 / 原房间 帮我配景…</button>';
+    html += '</div><button type="button" class="bg-scenery-btn" id="bg-open-scenery">手动场景 / 当地时间 / 原房间…</button>';
     bgPop.innerHTML = html;
     bgPop.querySelectorAll('[data-bg]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.bg; hidePopovers(); if (k !== sceneKey) setScene(k); else renderBgPopover();
@@ -1974,11 +1974,16 @@
     bgPop.querySelector('#bg-open-scenery')?.addEventListener('click', () => {
       hidePopovers();
       if (window.__psycheOpenScenery) window.__psycheOpenScenery();
-      else if (window.__psycheToast) window.__psycheToast({ title: '自动配景', body: '配景模块尚未加载完成，请稍后重试。' });
+      else if (window.__psycheToast) window.__psycheToast({ title: '场景与环境建议', body: '配景模块尚未加载完成，请稍后重试。' });
     });
   }
   function roleVoiceRule(group) {
     return group === 'male' ? '男角色可选：小奥 / 小林' : group === 'all' ? '该角色可使用全部可用音色' : '女角色可选：小红 / 小卡 / 小优';
+  }
+  function voiceUnavailableReason(reason) {
+    return reason === 'not_deployed' ? '服务端未部署'
+      : reason === 'server_unhealthy' ? '语音服务未就绪'
+      : reason === 'unavailable' ? '未通过服务端自检' : '当前不可用';
   }
   function voiceList() {
     const id = currentRoleId(), group = roleOf(id).voices;
@@ -2038,12 +2043,19 @@
     html += '<div class="voice-current"><span><b>' + role.name + '</b> · ' + role.tag + '</span><button type="button" data-open-role>切换角色</button></div>';
     const rule = roleVoiceRule(role.voices);
     html += '<div class="sub" style="margin-bottom:4px">' + rule + (live ? ' · 只显示后端清单里真实可用的音色' : '') + '</div>';
+    const catalog = live && typeof live.catalog === 'function' ? live.catalog(role.voices) : [];
+    const unavailable = catalog.filter((entry) => !entry.available && !list.some((x) => x[0] === entry.id));
     if (!list.length) html += '<div class="sub" data-voice-note>该角色在当前音色清单中暂无可用音色，不会用其它角色的声音代替。</div>';
     else {
       html += '<div class="voice-row voice-lines">';
       for (const [id, name] of list) html += '<div class="voice-line"><button type="button" class="voice-item" data-voice="' + id + '" aria-pressed="' + (id === cur) + '">' + name + '</button><button type="button" class="voice-preview" data-preview="' + id + '"' + (live ? '' : ' disabled title="需连接真实后端"') + '>试听</button></div>';
       html += '</div><div class="sub" data-voice-note>当前音色：' + ((list.find((x) => x[0] === cur) || list[0])[1]) + '</div>';
       html += '<div class="sub voice-preview-status" data-preview-status role="status"></div>';
+    }
+    if (unavailable.length) {
+      html += '<div class="voice-row voice-lines voice-unavailable">';
+      for (const entry of unavailable) html += '<div class="voice-line"><button type="button" class="voice-item" disabled aria-disabled="true" data-voice-unavailable="' + entry.id + '" title="' + voiceUnavailableReason(entry.reason) + '">' + (entry.name || entry.id) + ' · 不可用</button><span class="sub">' + voiceUnavailableReason(entry.reason) + '</span></div>';
+      html += '</div>';
     }
     voicePop.innerHTML = html;
     const openBtn = voicePop.querySelector('[data-open-role]');
@@ -2073,16 +2085,20 @@
   }
   function renderProfile() {
     const rows = allDiscoverables(), found = rows.filter((r) => discovered.has(r.key)).length;
-    let body = '<div id="profile-discovered"><div style="margin-bottom:8px">已发现 <b>' + found + '</b> / ' + rows.length + ' 个场景物件</div><div class="disc-list">';
+    // Keep each id unique: the discovered list is refreshed in place and
+    // #profile-letter / #profile-memory are only inserted once as siblings.
+    let discoveredHtml = '<div style="margin-bottom:8px">已发现 <b>' + found + '</b> / ' + rows.length + ' 个场景物件</div><div class="disc-list">';
     for (const r of rows) {
       const ok = discovered.has(r.key);
-      body += '<div class="disc-row' + (ok ? ' found' : '') + '"><span>' + (SCENE_NAMES[r.scene] || r.scene) + ' · ' + r.label + '</span><em>' + (ok ? '已发现' : '未发现') + '</em></div>';
+      discoveredHtml += '<div class="disc-row' + (ok ? ' found' : '') + '"><span>' + (SCENE_NAMES[r.scene] || r.scene) + ' · ' + r.label + '</span><em>' + (ok ? '已发现' : '未发现') + '</em></div>';
     }
-    body += '</div><div class="sub">发现记录仅保存在本机浏览器（localStorage），重复点击不会重复提示。</div></div><div id="profile-letter"></div><div id="profile-memory"></div>';
-    if (profileWin.querySelector('#profile-discovered')) {
-      profileWin.querySelector('#profile-discovered').innerHTML = body.slice('<div id="profile-discovered">'.length, body.lastIndexOf('<div id="profile-memory">'));
+    discoveredHtml += '</div><div class="sub">发现记录仅保存在本机浏览器（localStorage），重复点击不会重复提示。</div>';
+    const existing = profileWin.querySelector('#profile-discovered');
+    if (existing) {
+      existing.innerHTML = discoveredHtml;
     } else {
-      profileWin.innerHTML = '<div class="win-head" data-win-head><b>我的档案</b><button type="button" data-win-pin aria-pressed="false" title="固定位置">钉</button><button type="button" data-win-close title="关闭">×</button></div><div class="win-body">' + body + '</div>';
+      profileWin.innerHTML = '<div class="win-head" data-win-head><b>我的档案</b><button type="button" data-win-pin aria-pressed="false" title="固定位置">钉</button><button type="button" data-win-close title="关闭">×</button></div>'
+        + '<div class="win-body"><div id="profile-discovered">' + discoveredHtml + '</div><div id="profile-letter"></div><div id="profile-memory"></div></div>';
       bindWindow(profileWin, 'profile', { x: 1188, y: 126 });
     }
     let letterHost = profileWin.querySelector('#profile-letter');
@@ -2407,6 +2423,20 @@
       turnHtml += '<div class="def-muted">服务端 turn_timing 日志含 sceneId/voiceId/firstAudioAt/errorCode，与客户端观测互补。</div></section>';
       rows.push(turnHtml);
       rows.push('<section><h4>性能</h4><div>' + escapeHtml(s.fps) + ' FPS · P95 帧 ' + escapeHtml(s.p95FrameMs) + 'ms · 首帧 ' + escapeHtml(s.firstFrameMs) + 'ms · 堆 ' + escapeHtml(fmt(s.heapMB)) + 'MB · 画布 ' + s.canvas.w + '×' + s.canvas.h + ' · DPR ' + s.canvas.dpr + '</div></section>');
+      const ready = window.__psycheReadiness;
+      const build = window.__psycheBuild;
+      if (ready) {
+        let readyHtml = '<section><h4>服务就绪 / 构建</h4><div>build '
+          + escapeHtml(fmt(build && build.commit ? String(build.commit).slice(0, 12) : '—'))
+          + ' · 前端 ' + escapeHtml(fmt(build && build.frontend_hash))
+          + ' · <b>' + escapeHtml(ready.ready ? '全部必要项就绪' : '存在未就绪项') + '</b></div>';
+        for (const [name, item] of Object.entries(ready.components || {})) {
+          readyHtml += '<div>' + escapeHtml(name) + ' <b>' + escapeHtml(fmt(item.state || (item.ready ? 'ready' : 'unavailable')))
+            + '</b>' + (item.reason ? ' · ' + escapeHtml(String(item.reason)) : '') + '</div>';
+        }
+        readyHtml += '<div>可用音色 ' + escapeHtml((ready.voices || []).map((v) => v.id).join(' / ') || '无') + '</div></section>';
+        rows.push(readyHtml);
+      }
       let logHtml = '<section><h4>事件日志</h4><div class="def-log">';
       const events = (snap.events || []).slice(-16).reverse();
       if (!events.length) logHtml += '<div class="def-muted">暂无事件</div>';
@@ -2424,6 +2454,7 @@
       window.__psycheDefense = {
         mode: uiMode, scene: sceneKey, vision: v, turns, events: snap.events,
         perf: s, spatial: spatial ? { characterSafeRegion: safe, deskSurface: desk } : null,
+        readiness: ready || null, build: build || null,
       };
     }
     renderDefense();

@@ -36,13 +36,41 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
   let retryCount = 0;
   let request;
   let disposed = false;
+  // P0-01: the WebSocket transport is the single owner of input.audio seq/epoch.
+  // A frame dropped under backpressure never consumes a seq, so the server sees
+  // a contiguous sequence and does not turn ordinary backpressure into AUDIO_GAP.
+  let audioSeq = 0;
+  let audioEpoch = 0;
+  let audioDropped = 0;
+  let audioSent = 0;
+
+  function beginAudioEpoch() {
+    audioEpoch += 1;
+    audioSeq = 0;
+  }
 
   function send(event) {
     if (socket?.readyState !== WebSocket.OPEN) return false;
-    if ((event.type === "input.audio" || event.event === "affect_state")
-        && socket.bufferedAmount > 90_000) return false;
+    if (event.type === "input.audio") {
+      if (socket.bufferedAmount > 90_000) {
+        audioDropped += 1;
+        return false;
+      }
+      event.seq = audioSeq;
+      event.epoch = audioEpoch;
+      try {
+        socket.send(JSON.stringify(event));
+      } catch {
+        return false;
+      }
+      audioSeq += 1;
+      audioSent += 1;
+      onSend?.(event);
+      return true;
+    }
+    if (event.event === "affect_state" && socket.bufferedAmount > 90_000) return false;
     socket.send(JSON.stringify(event));
-    onSend(event);
+    onSend?.(event);
     return true;
   }
 
@@ -86,6 +114,7 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
     connection.addEventListener("open", () => {
       if (disposed || socket !== connection) return;
       retryCount = 0;
+      beginAudioEpoch();
       session.ready();
       onStatus("online");
       for (const [input_id, entry] of pending) session.emit("input.text", { input_id, text: entry.text, ...entry.context });
@@ -143,6 +172,12 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
       pending.set(input_id, { text, context });
       session.emit("input.text", { input_id, text, ...context });
       return true;
+    },
+    resetAudioEpoch() {
+      beginAudioEpoch();
+    },
+    audioStats() {
+      return { epoch: audioEpoch, lastSeq: audioSeq - 1, sentAudioFrames: audioSent, droppedAudioFrames: audioDropped };
     },
     dispose() {
       disposed = true;

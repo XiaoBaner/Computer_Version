@@ -49,8 +49,10 @@ def find_browser() -> str:
 
 
 class Browser:
-    def __init__(self, *, fake_media: bool = True, deny_media: bool = False, width: int = 1600, height: int = 900):
+    def __init__(self, *, fake_media: bool = True, width: int = 1600, height: int = 900,
+                 disable_gpu: bool = False):
         self.browser = find_browser()
+        self.fake_media = fake_media
         temp_root = tempfile.gettempdir()
         self.profile = tempfile.mkdtemp(prefix="psyche-camera-", dir=temp_root)
         self.console: list[dict] = []
@@ -58,7 +60,7 @@ class Browser:
         self.ws = None
         self.child = None
         args = [
-            self.browser, "--headless=new", "--disable-gpu", "--no-sandbox",
+            self.browser, "--headless=new", "--no-sandbox",
             "--no-first-run", "--no-default-browser-check", "--disable-extensions",
             "--disable-background-networking", "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
@@ -66,12 +68,12 @@ class Browser:
             f"--user-data-dir={self.profile}", f"--window-size={width},{height}",
             "about:blank",
         ]
+        if disable_gpu:
+            args.insert(1, "--disable-gpu")
         if fake_media:
             args.insert(1, "--use-fake-device-for-media-stream")
-        if deny_media:
-            args.insert(1, "--deny-permission-prompts")
-        else:
-            args.insert(1, "--use-fake-ui-for-media-stream")
+        # Permissions are granted/denied explicitly over CDP (no fake-ui flag),
+        # so denial and same-session re-authorization are real permission changes.
         self.child = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             port = self._wait_port()
@@ -140,6 +142,17 @@ class Browser:
         elif method == "Runtime.exceptionThrown":
             details = params.get("exceptionDetails", {})
             self.exceptions.append(details.get("exception", {}).get("description") or details.get("text") or "exception")
+
+    def set_permission(self, origin: str, setting: str) -> None:
+        """Set camera permission for the origin in this browser session (no restart)."""
+        if setting not in {"granted", "denied", "prompt"}:
+            raise ValueError("unsupported permission setting")
+        self.call("Browser.setPermission", {
+            "permission": {"name": "camera"},
+            "setting": setting,
+            "origin": origin.rstrip("/"),
+        })
+        self.pump(0.15)
 
     def pump(self, seconds: float = 0.1) -> None:
         end = time.monotonic() + seconds
@@ -223,7 +236,7 @@ SNAPSHOT_JS = """(() => {
     checked: Boolean(document.querySelector('#camera')?.checked),
     trackReadyState: track ? track.readyState : null,
     trackLabel: track ? (track.label || '') : null,
-    trackKind: track ? (/fake/i.test(track.label || '') ? 'fake-device' : 'non-fake-label') : null,
+    trackKind: track ? (/fake/i.test(track.label || '') ? 'fake-device' : 'physical-label') : null,
     videoReadyState: video ? video.readyState : null,
     videoWidth: video ? video.videoWidth : 0,
     srcActive: Boolean(video && video.srcObject),
@@ -311,6 +324,7 @@ def success_cycles(base: Browser, cycles: int) -> dict:
     target = base.eval("location.href")
     origin = base.eval("location.origin")
     prepare_camera_true(base, origin, target)
+    base.set_permission(origin, "granted")
     # P1-04: persisted camera=true must NOT silently re-open camera on reload.
     first_mount = wait_state(base, {"off", "on", "denied", "no-device", "unsupported",
                                     "insecure-context", "disconnected", "error"}, timeout=25)
@@ -328,7 +342,8 @@ def success_cycles(base: Browser, cycles: int) -> dict:
     result["explicitOpenMs"] = round((time.monotonic() - opened_at) * 1000)
     result["explicitOpen"] = opened
     result["explicitOpenPassed"] = opened["state"] == "on" and opened["trackReadyState"] == "live" \
-        and opened["videoReadyState"] >= 2 and opened["srcActive"] and opened["settingsCamera"]
+        and opened["videoReadyState"] >= 2 and opened["srcActive"] and opened["settingsCamera"] \
+        and opened.get("trackKind") == "fake-device"
     if opened["state"] == "on":
         capture_track(base)
         base.click("#v4-cam")
@@ -357,7 +372,7 @@ def success_cycles(base: Browser, cycles: int) -> dict:
         record["openMs"] = round((time.monotonic() - opened_at) * 1000)
         record["passed"] = on["state"] == "on" and on["trackReadyState"] == "live" \
             and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"] \
-            and record.get("offPassed", True)
+            and on.get("trackKind") == "fake-device" and record.get("offPassed", True)
         result["cycles"].append(record)
         if not record["passed"]:
             break
@@ -376,11 +391,13 @@ def success_cycles(base: Browser, cycles: int) -> dict:
 def denial_runs(target_url: str, runs: int) -> list[dict]:
     results = []
     for index in range(runs):
-        browser = Browser(fake_media=True, deny_media=True)
+        browser = Browser(fake_media=True)
         try:
             browser.navigate(target_url, wait=3.0)
             close_scenery(browser)
             wait_online(browser)
+            origin = browser.eval("location.origin")
+            browser.set_permission(origin, "denied")
             browser.click("#v4-cam")
             denied = wait_state(browser, {"denied", "no-device", "unsupported", "error"}, timeout=20)
             results.append({
@@ -397,16 +414,27 @@ def denial_runs(target_url: str, runs: int) -> list[dict]:
 
 
 def recovery_run(target_url: str) -> dict:
-    browser = Browser(fake_media=True, deny_media=False)
+    """Deny then grant camera permission in the SAME browser session and retry."""
+    browser = Browser(fake_media=True)
     try:
         browser.navigate(target_url, wait=3.0)
         close_scenery(browser)
         wait_online(browser)
+        origin = browser.eval("location.origin")
+        browser.set_permission(origin, "denied")
+        browser.click("#v4-cam")
+        denied = wait_state(browser, {"denied", "no-device", "unsupported", "error"}, timeout=20)
+        browser.set_permission(origin, "granted")
         browser.click("#v4-cam")
         on = wait_state(browser, {"on", "denied", "no-device", "unsupported", "insecure-context", "error"}, timeout=25)
         return {
+            "sameSession": True,
+            "denied": denied,
+            "granted": on,
             "snapshot": on,
-            "passed": on["state"] == "on" and on["trackReadyState"] == "live" and on["videoReadyState"] >= 2,
+            "passed": denied["state"] == "denied" and not denied["checked"] and not denied["settingsCamera"]
+                and on["state"] == "on" and on["trackReadyState"] == "live"
+                and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"],
         }
     finally:
         browser.close()
@@ -414,13 +442,14 @@ def recovery_run(target_url: str) -> dict:
 
 def real_device_run(target_url: str, cycles: int) -> dict:
     """Saved camera=true must not auto-open; explicit open + close asserts old track ended."""
-    browser = Browser(fake_media=False, deny_media=False)
+    browser = Browser(fake_media=False)
     try:
         version = browser.call("Browser.getVersion")
         browser.navigate(target_url, wait=3.0)
         close_scenery(browser)
         wait_online(browser)
         origin = browser.eval("location.origin")
+        browser.set_permission(origin, "granted")
         prepare_camera_true(browser, origin, target_url)
         reset_state = wait_state(browser, {"off", "on", "denied", "no-device", "unsupported",
                                            "insecure-context", "disconnected", "error"}, timeout=25)
@@ -438,6 +467,10 @@ def real_device_run(target_url: str, cycles: int) -> dict:
         out["explicitOpen"] = opened
         out["opened"] = opened["state"] == "on"
         out["deviceKind"] = opened.get("trackKind") or "unknown"
+        if out["opened"] and out["deviceKind"] == "fake-device":
+            out["opened"] = False
+            out["status"] = "unexpected-fake-device-in-physical-run"
+            return out
         if not out["opened"]:
             out["status"] = "unavailable-" + opened["state"]
             return out
@@ -463,7 +496,7 @@ def real_device_run(target_url: str, cycles: int) -> dict:
             record["openMs"] = round((time.monotonic() - opened_at) * 1000)
             record["passed"] = on["state"] == "on" and on["trackReadyState"] == "live" \
                 and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"] \
-                and record.get("offPassed", True)
+                and on.get("trackKind") == "physical-label" and record.get("offPassed", True)
             out["cycles"].append(record)
             if not record["passed"]:
                 break
@@ -492,77 +525,131 @@ def main() -> int:
     parser.add_argument("--skip-real", action="store_true")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
+    if args.cycles <= 0 or args.real_cycles <= 0 or args.denied_runs <= 0:
+        raise SystemExit("cycle/denied counts must be positive")
+    if args.skip_fake and args.skip_real:
+        raise SystemExit("at least one of fake/real device scenarios must run")
     parsed = urllib.parse.urlsplit(args.url)
     if parsed.scheme not in {"http", "https"} or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise SystemExit("Use a loopback URL only (127.0.0.1 / localhost / ::1)")
     if parsed.username or parsed.password:
         raise SystemExit("Do not embed credentials in the URL")
     server_ready = fetch_server_ready(args.url)
+    server_build = server_ready.get("build") if isinstance(server_ready, dict) else None
+    build_ok = bool(isinstance(server_build, dict) and server_build.get("commit")
+                    and server_build.get("frontend_hash"))
+    components = (server_ready.get("components") if isinstance(server_ready, dict) else {}) or {}
+    vision_ready = bool((components.get("vision") or {}).get("ready") is True)
     output = {"date": datetime.now(timezone.utc).isoformat(), "os": platform.platform(),
               "python": sys.version.split()[0], "url": args.url,
               "serverReady": server_ready,
-              "serverBuild": (server_ready or {}).get("build"),
+              "serverBuild": server_build,
               "cyclesFakeDevice": args.cycles, "cyclesRealDevice": args.real_cycles,
               "deniedRunsRequested": args.denied_runs,
               "sameSessionReauthorization": {
-                  "status": "BLOCKED-NOT-COVERED",
-                  "reason": "Headless Chrome cannot present an interactive same-session permission prompt; unit tests cover state transitions.",
+                  "method": "CDP Browser.setPermission denied -> granted in same browser session",
               },
-              "realDevicePermissionMode": "headless --use-fake-ui-for-media-stream auto-grant; distinguish by captured track label",
-              "fakeDeviceBrowserArgs": ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]}
-    passed_parts = []
-    if not args.skip_fake:
-        browser = Browser(fake_media=True, deny_media=False)
+              "realDevicePermissionMode": "CDP Browser.setPermission (no --use-fake-ui-for-media-stream)",
+              "failures": [],
+              "errors": []}
+    if not build_ok:
+        output["failures"].append("server /ready build.commit/frontend_hash missing or invalid")
+    if not vision_ready:
+        output["failures"].append("server /ready vision component is not ready (local models missing?)")
+    passed_parts: list[bool] = []
+    if build_ok and vision_ready:
+        if not args.skip_fake:
+            try:
+                browser = Browser(fake_media=True)
+                try:
+                    version = browser.call("Browser.getVersion")
+                    output["browser"] = version.get("product")
+                    output["userAgent"] = version.get("userAgent")
+                    browser.navigate(args.url, wait=3.0)
+                    close_scenery(browser)
+                    wait_online(browser)
+                    output["initial"] = snapshot(browser)
+                    output["successFakeDevice"] = success_cycles(browser, args.cycles)
+                    output["consoleErrors"] = [item for item in browser.console if item.get("type") == "error"][:20]
+                    output["exceptions"] = list(browser.exceptions)[:20]
+                finally:
+                    browser.close()
+            except Exception as error:
+                output["successFakeDevice"] = {"error": f"{type(error).__name__}: {error}"}
+                output["errors"].append("successFakeDevice: " + output["successFakeDevice"]["error"])
+            fake = output.get("successFakeDevice") or {}
+            passed_parts.extend([
+                bool(fake.get("firstMountPassed")),
+                bool(fake.get("explicitOpenPassed")),
+                bool(fake.get("explicitClosePassed")),
+                fake.get("cyclesPassed") == args.cycles,
+                fake.get("finalCloseTrackEnded") == "ended",
+            ])
+            if not all(passed_parts[-5:]):
+                output["failures"].append("fake-device success scenario failed")
         try:
-            version = browser.call("Browser.getVersion")
-            output["browser"] = version.get("product")
-            output["userAgent"] = version.get("userAgent")
-            browser.navigate(args.url, wait=3.0)
-            close_scenery(browser)
-            wait_online(browser)
-            output["initial"] = snapshot(browser)
-            output["successFakeDevice"] = success_cycles(browser, args.cycles)
-            output["consoleErrors"] = [item for item in browser.console if item.get("type") == "error"][:20]
-            output["exceptions"] = list(browser.exceptions)[:20]
-        finally:
-            browser.close()
-        passed_parts.append(bool(output["successFakeDevice"]["firstMountPassed"]))
-        passed_parts.append(bool(output["successFakeDevice"].get("explicitOpenPassed")))
-        passed_parts.append(bool(output["successFakeDevice"].get("explicitClosePassed")))
-        passed_parts.append(output["successFakeDevice"]["cyclesPassed"] == args.cycles)
-        passed_parts.append(output["successFakeDevice"].get("finalCloseTrackEnded") == "ended")
-    output["deniedRuns"] = denial_runs(args.url, args.denied_runs)
-    output["deniedPassed"] = sum(1 for item in output["deniedRuns"] if item.get("passed"))
-    passed_parts.append(output["deniedPassed"] == args.denied_runs)
-    output["recovery"] = recovery_run(args.url)
-    passed_parts.append(bool(output["recovery"]["passed"]))
-    if not args.skip_real:
-        output["successRealDevice"] = real_device_run(args.url, args.real_cycles)
-        real = output["successRealDevice"]
-        passed_parts.append(real.get("opened") is True and real.get("firstMountPassed") is True \
-            and real.get("explicitClosePassed") is True and real.get("finalCloseTrackEnded") == "ended" \
-            and real.get("cyclesPassed") == args.real_cycles)
-    output["noDevice"] = {
-        "status": "BLOCKED-ON-THIS-HOST" if output.get("successRealDevice", {}).get("opened") else "no-device-result-recorded",
-        "reason": "A real host camera is available; NotFoundError path is covered by automated unit tests (camera-state.test.mjs).",
-    }
+            output["deniedRuns"] = denial_runs(args.url, args.denied_runs)
+        except Exception as error:
+            output["deniedRuns"] = [{"passed": False, "error": f"{type(error).__name__}: {error}"}]
+            output["errors"].append("deniedRuns: " + output["deniedRuns"][0]["error"])
+        output["deniedPassed"] = sum(1 for item in output["deniedRuns"] if item.get("passed"))
+        denied_ok = output["deniedPassed"] == args.denied_runs
+        passed_parts.append(denied_ok)
+        if not denied_ok:
+            output["failures"].append("permission-denied scenario failed")
+        try:
+            output["recovery"] = recovery_run(args.url)
+        except Exception as error:
+            output["recovery"] = {"passed": False, "error": f"{type(error).__name__}: {error}"}
+            output["errors"].append("recovery: " + output["recovery"]["error"])
+        passed_parts.append(bool(output["recovery"].get("passed")))
+        if not output["recovery"].get("passed"):
+            output["failures"].append("same-session re-authorization failed")
+        if not args.skip_real:
+            try:
+                output["successRealDevice"] = real_device_run(args.url, args.real_cycles)
+            except Exception as error:
+                output["successRealDevice"] = {"opened": False, "error": f"{type(error).__name__}: {error}"}
+                output["errors"].append("successRealDevice: " + output["successRealDevice"]["error"])
+            real = output["successRealDevice"]
+            real_ok = (real.get("opened") is True and real.get("firstMountPassed") is True
+                       and real.get("explicitClosePassed") is True
+                       and real.get("finalCloseTrackEnded") == "ended"
+                       and real.get("cyclesPassed") == args.real_cycles
+                       and real.get("deviceKind") != "fake-device")
+            passed_parts.append(real_ok)
+            if not real_ok:
+                output["failures"].append("physical camera scenario failed or unavailable")
+            output["noDevice"] = {
+                "status": "OBSERVED" if (real.get("explicitOpen") or {}).get("state") == "no-device" else "BLOCKED-ON-THIS-HOST",
+                "reason": "No-device path is covered by camera-state.test.mjs when a physical camera is present.",
+            }
+        else:
+            output["successRealDevice"] = {"skipped": True}
+            output["failures"].append("physical camera scenario was explicitly skipped")
+    output["noDevice"] = output.get("noDevice", {
+        "status": "BLOCKED-ON-THIS-HOST",
+        "reason": "A real host camera is available; NotFoundError path is covered by automated unit tests.",
+    })
     output["busyDevice"] = {
         "status": "BLOCKED-NO-SECOND-PROCESS-LOCK",
         "reason": "NotReadableError path is covered by automated unit tests (camera-state.test.mjs).",
     }
     output["unsupportedDevice"] = {
         "status": "BLOCKED-NO-UNSUPPORTED-ENVIRONMENT",
-        "reason": "NotSupportedError / missing mediaDevices path is covered by automated unit tests (camera-state.test.mjs).",
+        "reason": "NotSupportedError / missing mediaDevices path is covered by automated unit tests.",
     }
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    passed = bool(passed_parts) and all(passed_parts) and not output["failures"]
+    output["passed"] = passed
     Path(args.output).write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
-    passed = all(passed_parts)
     summary = {
         "passed": passed,
-        "fakeCycles": output.get("successFakeDevice", {}).get("cyclesPassed"),
-        "realCycles": output.get("successRealDevice", {}).get("cyclesPassed"),
-        "denied": f"{output['deniedPassed']}/{args.denied_runs}",
-        "recovery": output["recovery"]["passed"],
+        "fakeCycles": (output.get("successFakeDevice") or {}).get("cyclesPassed"),
+        "realCycles": (output.get("successRealDevice") or {}).get("cyclesPassed"),
+        "denied": f"{output.get('deniedPassed', 0)}/{args.denied_runs}",
+        "recovery": (output.get("recovery") or {}).get("passed"),
+        "failures": output["failures"],
         "output": args.output,
     }
     print(json.dumps(summary, ensure_ascii=False))

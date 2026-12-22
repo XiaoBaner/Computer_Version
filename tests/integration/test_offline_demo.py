@@ -67,3 +67,58 @@ def test_non_loopback_plain_http_is_rejected(monkeypatch):
     with pytest.raises(SystemExit) as error:
         demo.main()
     assert error.value.code == 2
+
+
+def test_explicit_creds_overrides_stale_environment_atomically(tmp_path, monkeypatch):
+    csv = tmp_path / "explicit.csv"
+    csv.write_text("apiKey,explicit-key\napiHost,explicit-host.example\n", encoding="utf-8")
+    for key, value in {
+        "CONVERSATION_ENDPOINT": "https://stale.example/v1/chat/completions",
+        "CONVERSATION_MODEL": "stale-model",
+        "CONVERSATION_REVIEW_MODEL": "stale-review",
+        "CONVERSATION_TOKEN": "stale-token",
+        "DASHSCOPE_API_KEY": "stale-key",
+        "DASHSCOPE_API_HOST": "stale-host.example",
+        "LLM_BASE_URL": "https://stale-llm.example/v1",
+        "LLM_MODEL": "stale-llm",
+        "LLM_API_KEY": "stale-llm-key",
+    }.items():
+        monkeypatch.setenv(key, value)
+    assert demo.configure(csv, explicit=True) is True
+    assert os.environ["CONVERSATION_ENDPOINT"] == "https://explicit-host.example/compatible-mode/v1/chat/completions"
+    assert os.environ["CONVERSATION_MODEL"] == "qwen-plus"
+    assert os.environ["CONVERSATION_REVIEW_MODEL"] == "qwen-flash"
+    assert os.environ["CONVERSATION_TOKEN"] == "explicit-key"
+    assert os.environ["DASHSCOPE_API_KEY"] == "explicit-key"
+    assert os.environ["DASHSCOPE_API_HOST"] == "explicit-host.example"
+    for name in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"):
+        assert name not in os.environ
+    from conversation.provider import ChatProvider
+    provider = ChatProvider.from_environment()
+    assert provider.endpoint == os.environ["CONVERSATION_ENDPOINT"]
+    assert provider.model == "qwen-plus" and provider.token == "explicit-key"
+
+
+def test_auto_discovered_creds_never_mix_with_complete_env_provider(tmp_path, monkeypatch):
+    csv = tmp_path / "auto.csv"
+    csv.write_text("apiKey,csv-key\napiHost,csv-host.example\n", encoding="utf-8")
+    monkeypatch.setenv("LLM_BASE_URL", "https://env.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "env-model")
+    monkeypatch.setenv("LLM_API_KEY", "env-key")
+    for name in ("CONVERSATION_ENDPOINT", "CONVERSATION_MODEL", "CONVERSATION_TOKEN",
+                 "DASHSCOPE_API_KEY", "DASHSCOPE_API_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    assert demo.configure(csv, explicit=False) is False
+    assert os.environ["LLM_BASE_URL"] == "https://env.example/v1"
+    assert os.environ["LLM_MODEL"] == "env-model"
+    assert os.environ["LLM_API_KEY"] == "env-key"
+    assert "DASHSCOPE_API_KEY" not in os.environ
+    assert "CONVERSATION_ENDPOINT" not in os.environ
+
+
+def test_explicit_missing_creds_fails_instead_of_falling_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "argv", ["start-psyche.py", "--creds", str(tmp_path / "missing.csv"),
+                                      "--no-open", "--preflight", str(tmp_path / "preflight.json")])
+    with pytest.raises(SystemExit) as error:
+        demo.main()
+    assert error.value.code not in (0, None)

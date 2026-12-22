@@ -16,6 +16,7 @@ reply.audio.data 要的就是这个，由陈尧武适配 base64 与分片编号�
 
 from __future__ import annotations
 
+import os
 import queue
 import threading
 from pathlib import Path
@@ -150,12 +151,20 @@ def load_creds(csv_path: str | Path | None = None) -> tuple[str, str]:
     raise SystemExit("没有凭据：传 --creds <控制台导出的 csv>，或设置 DASHSCOPE_API_KEY/HOST")
 
 
+def _state_path() -> Path:
+    override = os.environ.get("PSYCHE_TTS_VOICES_STATE", "").strip()
+    return Path(override) if override else STATE
+
+
 def voice_id(key: str = "B") -> str:
     """从 voices.json 取某个人设的复刻音色 id。"""
     import json
 
-    state = json.loads(STATE.read_text())
-    for k in (key, key.lower(), key.upper()):
+    state = json.loads(_state_path().read_text())
+    aliases = [key, key.lower(), key.upper()]
+    if key in VOICES:
+        aliases.append(VOICES[key][1])
+    for k in aliases:
         if k in state:
             return state[k]["voice"]
     raise KeyError(f"voices.json 里没有 {key}；现有 {list(state)}")
@@ -267,7 +276,9 @@ def synthesize(
 
     kw = dict(format=AudioFormat.PCM_24000HZ_MONO_16BIT, callback=_Cb())
     prompt = _instruction(voice_style, extra, scene)
-    if prompt:
+    # CosyVoice v2 built-in voices reject the `instruction` field (engine 428);
+    # keep the v3.5 prompter behaviour for the repo's cloned voices.
+    if prompt and not model.startswith("cosyvoice-v2"):
         kw["instruction"] = prompt
     effective_rate = _effective_rate(speech_rate)
     if abs(effective_rate - 1.0) > 1e-3:

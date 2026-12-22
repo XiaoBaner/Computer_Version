@@ -24,7 +24,8 @@
 - 照片生成使用 [MediaPipe Tasks Vision](https://www.npmjs.com/package/@mediapipe/tasks-vision) `0.10.22-rc.20250304`（npm 包 `mediapipe-tasks-vision-0.10.22-rc.20250304.tgz`，SHA-256 `22394f64b4ad92d1e97a586ea08002d73735a390b726af40beac9bb3b0cc6563`，许可证 Apache-2.0；tarball 仅在 `package.json` 标注 license，未附 LICENSE 文件）。`tools/setup_photo_fit.py` 从中只提取 `vision_bundle.mjs` 与 `wasm/vision_wasm{,_nosimd}_internal.{js,wasm}`。
 - Face Landmarker：`face_landmarker.task`（float16/1，[下载地址](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task)，SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`），许可证 Apache-2.0。[模型卡](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)（由 [Google AI Edge 文档](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) 链接）声明监控与身份识别不在允许用途内。
 - Selfie Segmenter：`selfie_segmenter.tflite`（float16/1，[下载地址](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite)，SHA-256 `191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b`），许可证 Apache-2.0。[模型卡](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square)（由 [Google AI Edge 文档](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter) 链接）同样限定非监控/非身份识别用途。
-- 以上 6 个文件约 19.5 MB，由 `python tools/setup_photo_fit.py` 下载并校验 SHA-256 后写入被 `.gitignore` 忽略的 `web/avatar-preview/forge/models/`，不进入仓库；照片只在浏览器内处理，不上传服务器。
+- 以上 7 个安装产物约 19.5 MB，由 `python tools/setup_photo_fit.py` 从公开固定 URL 下载并校验 tarball、模型与每个提取文件的 SHA-256 后写入被 `.gitignore` 忽略的 `web/avatar-preview/forge/models/`，不进入仓库；`--check` 只校验现有文件，不通过则非零退出。照片只在浏览器内处理，不上传服务器。
+- 实时视觉运行时另有 `python tools/setup_vision_runtime.py`（`--check` 只校验）：从同一公开 MediaPipe tasks-vision 包与 Face Landmarker 固定 URL 安装 8 个文件到被忽略的 `vision/runtime/models/`，逐一校验 SHA-256（含由固定 CJS 生成的 classic Worker 包装文件），不执行下载的 JS、不回退 CDN；缺失时 `/ready` 报 `vision` 不可用且 UI 禁用摄像头入口。
 
 ## 本地 3D 依赖
 

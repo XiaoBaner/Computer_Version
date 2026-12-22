@@ -266,9 +266,10 @@ def create_app(config=None):
         )
         vision_models = _model_group(
             ROOT / "vision" / "runtime" / "models",
-            ("vendor/vision_bundle.mjs", "vendor/vision_bundle.js",
-             "face_landmarker.task", "wasm/vision_wasm_internal.js",
-             "wasm/vision_wasm_internal.wasm"),
+            ("vendor/vision_bundle.mjs", "vendor/vision_bundle.cjs",
+             "vendor/vision_bundle.js", "face_landmarker.task",
+             "wasm/vision_wasm_internal.js", "wasm/vision_wasm_internal.wasm",
+             "wasm/vision_wasm_nosimd_internal.js", "wasm/vision_wasm_nosimd_internal.wasm"),
         )
         scene_model = _model_group(
             ROOT / "web" / "avatar-preview" / "places365",
@@ -393,13 +394,23 @@ def create_app(config=None):
                 "ready": bool(policy.get("crisis_text_approved")),
                 "state": "ready" if policy.get("crisis_text_approved") else "degraded",
                 "reason": None if policy.get("crisis_text_approved") else "crisis_text_unapproved",
+                "blocking": False,
+                "early_safety_notice_enabled": bool(policy.get("crisis_text_approved")),
                 "version": policy.get("policy_version"),
                 "crisis_text_approved": bool(policy.get("crisis_text_approved")),
                 "probed_at": build["started_at"],
             },
         }
-        required = ("dialogue", "tts", "asr", "memory", "policy")
+        # Crisis text approval is a deployment warning, not a core startup
+        # blocker: unapproved text keeps the early notice disabled (`degraded`)
+        # but must not make the whole app impossible to start by default.
+        required = ("dialogue", "tts", "asr", "memory")
         ready = all(components[name]["ready"] for name in required)
+        warnings = [
+            {"component": name, "state": item.get("state"), "reason": item.get("reason")}
+            for name, item in components.items()
+            if not item.get("ready") and name not in required
+        ]
         if has_request_context():
             scheme = request.scheme
             host = request.host.rsplit(":", 1)[0] if not request.host.startswith("[") else request.host.split("]")[0] + "]"
@@ -423,9 +434,10 @@ def create_app(config=None):
             } for entry in live_voice_catalog]
         else:
             voice_entries = []
+        status_label = "not_ready" if not ready else ("degraded" if warnings else "ready")
         return {
-            "v": 1, "ready": ready, "status": "ready" if ready else "not_ready",
-            "required": list(required), "components": components,
+            "v": 1, "ready": ready, "status": status_label,
+            "required": list(required), "warnings": warnings, "components": components,
             "voices": live_voices, "voice_catalog": voice_entries,
             "transport": {
                 "scheme": scheme, "host": host, "loopback": loopback,

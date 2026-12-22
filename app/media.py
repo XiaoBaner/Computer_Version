@@ -166,7 +166,11 @@ class Media:
                 and find_spec("dashscope")):
             # 首包按 8 s 兜底，由 provider 先报自己的超时；外层的 17 s
             # 交付期限再兜底一次。旧的 3 s 会把正常长句误判成不可用。
-            synthesize = partial(tts.synthesize, timeout_s=20, first_packet_timeout_s=8)
+            cloud_model = environ.get("PSYCHE_TTS_CLOUD_MODEL", "").strip()
+            cloud_kwargs = {"timeout_s": 20, "first_packet_timeout_s": 8}
+            if cloud_model:
+                cloud_kwargs["model"] = cloud_model
+            synthesize = partial(tts.synthesize, **cloud_kwargs)
             catalog = tts.voices()
             voices = tuple({"id": v["id"], "name": v["name"]} for v in catalog)
             cloud_voices = {v["id"]: v["voice"] for v in catalog}
@@ -203,7 +207,9 @@ class Media:
         没有这条透传，app 里选小卡/小优 都会被换成默认的小红。
         """
         if self.cloud_voices:
-            return self.cloud_voices.get(voice_id) or self.default_cloud
+            return (self.cloud_voices.get(voice_id)
+                    or self.cloud_voices.get(self.default_voice)
+                    or self.default_cloud)
         return voice_id or self.default_voice or self.default_cloud
 
 

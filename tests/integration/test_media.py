@@ -392,3 +392,25 @@ def test_capability_fact_is_injected_into_generation_and_review_prompts():
     review = (prompts / "review.txt").read_text(encoding="utf-8")
     assert "context.capabilities.voice_output_supported" in review
     assert "能力审核" in review
+
+
+def test_cloud_voice_none_uses_default_voice_mapping():
+    m = media.Media(synthesize=lambda *a, **k: iter(()),
+                    voices=({"id": "B", "name": "小红"},), default_voice="B",
+                    cloud_voices={"B": "cosy-voice-B"})
+    assert m.cloud_voice(None) == "cosy-voice-B"
+    assert m.cloud_voice("B") == "cosy-voice-B"
+
+
+def test_cloud_backend_model_can_be_configured(monkeypatch):
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "cloud")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "x")
+    monkeypatch.setenv("DASHSCOPE_API_HOST", "x")
+    monkeypatch.setenv("PSYCHE_TTS_CLOUD_MODEL", "cosyvoice-v2")
+    monkeypatch.setattr(media, "find_spec", lambda name: object())
+    monkeypatch.setattr(media.tts, "synthesize", lambda *a, **k: iter(()))
+    monkeypatch.setattr(media.tts, "voices", lambda: [{"id": "B", "name": "小红", "voice": "longxiaochun_v2"}])
+    built = media.Media.from_environment(types.SimpleNamespace(warning=lambda *a, **k: None))
+    assert built.synthesize is not None
+    assert built.synthesize.keywords["model"] == "cosyvoice-v2"
+    assert built.cloud_voice("B") == "longxiaochun_v2"

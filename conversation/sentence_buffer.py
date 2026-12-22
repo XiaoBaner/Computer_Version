@@ -18,6 +18,8 @@ _OPENERS = {
 }
 _CLOSERS = set(_OPENERS.values())
 _TERMINALS = set("。！？!?；;")
+_HARD_TERMINALS = set("。！？!?")
+_SOFT_TERMINALS = set("；;")
 _ELLIPSIS_RUN = re.compile(r"…+")
 _ASCII_ABBREV = {
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "no", "fig",
@@ -86,7 +88,7 @@ class SentenceBuffer:
             if ch == '"' and stack and stack[-1] == '"':
                 stack.pop()
                 i += 1
-                if not stack and self._ends_with_terminal(text[:i]):
+                if not stack and self._ends_with_terminal(text[:i], allow_ellipsis=self.soft_split):
                     return self._consume_tail(text, i)
                 continue
             if ch in _OPENERS:
@@ -101,15 +103,17 @@ class SentenceBuffer:
                     while stack and stack.pop() != ch:
                         pass
                 i += 1
-                if not stack and self._ends_with_terminal(text[:i]):
+                if not stack and self._ends_with_terminal(text[:i], allow_ellipsis=self.soft_split):
                     return self._consume_tail(text, i)
                 continue
 
             if ch in "…":
                 run = _ELLIPSIS_RUN.match(text, i)
                 j = run.end()
-                # An ellipsis is a pause unless whitespace or end-of-stream follows it.
-                if not stack and (final and j == n or (j < n and text[j].isspace())):
+                # Ellipsis is a pause. Only the legacy batch splitter (soft_split=True)
+                # treats whitespace/EOS ellipsis as a boundary; streaming dialogue
+                # waits for a hard sentence terminal so "……" never becomes a reply.
+                if self.soft_split and not stack and (final and j == n or (j < n and text[j].isspace())):
                     return self._consume_tail(text, j)
                 i = j
                 continue
@@ -120,7 +124,7 @@ class SentenceBuffer:
                     j = i
                     while j < n and text[j] == ".":
                         j += 1
-                    if not stack and (final and j == n or (j < n and text[j].isspace())):
+                    if self.soft_split and not stack and (final and j == n or (j < n and text[j].isspace())):
                         return self._consume_tail(text, j)
                     i = j
                     continue
@@ -134,6 +138,11 @@ class SentenceBuffer:
                 continue
 
             if ch in _TERMINALS:
+                # Semicolons are soft clause pauses in streaming dialogue
+                # (soft_split=False); only the legacy splitter cuts there.
+                if ch in _SOFT_TERMINALS and not self.soft_split:
+                    i += 1
+                    continue
                 # Keep repeated marks such as ？！ or !!! together.
                 j = i + 1
                 while j < n and text[j] in _TERMINALS:
@@ -159,15 +168,17 @@ class SentenceBuffer:
         return j
 
     @staticmethod
-    def _ends_with_terminal(prefix: str) -> bool:
+    def _ends_with_terminal(prefix: str, *, allow_ellipsis: bool = True) -> bool:
         body = prefix.rstrip()
         while body and body[-1] in _CLOSERS:
             body = body[:-1].rstrip()
         if not body:
             return False
-        if body[-1] in _TERMINALS:
+        if body[-1] in _HARD_TERMINALS:
             return True
-        if body[-1] == "…":
+        if allow_ellipsis and body[-1] in _SOFT_TERMINALS:
+            return True
+        if allow_ellipsis and body[-1] == "…":
             return len(body) >= 2 and body[-2] == "…"
         if body[-1] == ".":
             if len(body) >= 2 and body[-2] == ".":
@@ -260,24 +271,39 @@ def _spans_balanced(text: str) -> bool:
     return not stack
 
 
-_HARD_TERMINALS = set("。！？!?；;")
+_DANGLING_CONNECTIVE = re.compile(
+    r"(?:但是|可是|不过|而且|并且|然后|所以|因为|虽然|如果|或者|还有|另外|再说|但|而|和|与|跟|或)$"
+)
+_MEANINGFUL = re.compile(r"[^\W_]")
 
 
 def is_stable_sentence(text: str) -> bool:
     """A sentence safe to release to captions/TTS (hard end + closed spans).
 
-    Soft punctuation alone (``对——``, comma, colon, ellipsis, open quote) is not
-    a final sentence boundary and must never become a standalone reply. Ellipsis
-    is treated as a pause, not a hard terminal, until followed by a hard mark.
+    Soft punctuation alone (``对——``, comma, colon, semicolon, ellipsis, open
+    quote) is not a final sentence boundary and must never become a standalone
+    reply. A hard terminal must close at least two semantic characters and must
+    not dangle on a connective/conjunction.
     """
     if not isinstance(text, str):
         return False
     body = text.strip()
     if not body or not _spans_balanced(body):
         return False
-    while body and body[-1] in _CLOSERS:
-        body = body[:-1].rstrip()
-    return bool(body) and body[-1] in _HARD_TERMINALS
+    core = body
+    while core and core[-1] in _CLOSERS:
+        core = core[:-1].rstrip()
+    if not core or core[-1] not in _HARD_TERMINALS:
+        return False
+    stem = core[:-1]
+    while stem and stem[-1] in _CLOSERS:
+        stem = stem[:-1].rstrip()
+    meaningful = "".join(_MEANINGFUL.findall(stem))
+    if len(meaningful) < 2:
+        return False
+    if _DANGLING_CONNECTIVE.search(meaningful):
+        return False
+    return True
 
 
 def split_sentences(text: str, max_chars: int | None = None) -> list[str]:

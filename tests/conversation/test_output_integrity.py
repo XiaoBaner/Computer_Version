@@ -101,9 +101,9 @@ def test_quotes_brackets_and_ellipsis_never_release_unstable_fragments():
     buf = SentenceBuffer(max_chars=10, soft_split=False)
     assert buf.feed("一二三四五六七八九十，十一十二十三十四") == []
     assert buf.flush() == ["一二三四五六七八九十，十一十二十三十四"]
-    # A closed quote ending in a hard mark is a stable sentence; the dash inside
-    # the quote stays part of the same sentence.
-    assert SentenceBuffer(max_chars=10, soft_split=False).feed(text) == ["“等等，我想想……”", "她停顿了一下。"]
+    # An ellipsis/closing quote is a soft pause, not a hard sentence end:
+    # streaming waits for the hard terminal and emits one complete unit.
+    assert SentenceBuffer(max_chars=10, soft_split=False).feed(text) == ["“等等，我想想……”她停顿了一下。"]
     # Unclosed quote is not a stable final sentence.
     sentences = []
 
@@ -171,3 +171,91 @@ def test_thirty_rejected_turns_never_emit_a_single_visible_delta():
         assert "这一段必须被审核拒绝" not in "".join(reply["sentences"])
     assert deltas == []
     assert sentences == []
+
+
+def test_semicolon_and_dangling_connective_never_release_sentence():
+    buf = SentenceBuffer(max_chars=100, soft_split=False)
+    assert buf.feed("第一句；第二句。") == ["第一句；第二句。"]
+    assert buf.feed("我觉得可以，但是。") == ["我觉得可以，但是。"]
+    assert buf.flush() == []
+    # stable gate rejects punctuation-only, one-char, semicolon, ellipsis and dangling connector
+    from conversation.sentence_buffer import is_stable_sentence
+    for bad in ("。", "好。", "第一句；", "对——", "等等……", "“等等……”", "我觉得好，但是。", "因为。"):
+        assert not is_stable_sentence(bad), bad
+    for good in ("你好。", "我觉得对——但是还不够。", "“等等，我想想……”她停顿了一下。"):
+        assert is_stable_sentence(good), good
+
+
+def test_sentence_level_duplicates_are_filtered_within_and_across_turns():
+    # Punctuation- and width-insensitive duplicate inside one reply.
+    reply = {"intent": "listen", "voice_style": "gentle",
+             "sentences": ["我在听。", "我在听！", "今天辛苦了。"], "memory_draft": None}
+    service.configure(store=DictMemoryStore(), generator=lambda _c: reply,
+                      reviewer=lambda _c, _cand: True)
+    c = ctx()
+    result = service.respond(c, "今天有点累。", lambda: False)
+    assert result["sentences"] == ["我在听。", "今天辛苦了。"]
+
+    # One sentence repeated from the immediately previous reply while the rest
+    # is new must not be delivered again.
+    reply2 = {"intent": "listen", "voice_style": "gentle",
+              "sentences": ["我在听。", "要不要先喝口水？"], "memory_draft": None}
+    service.configure(store=DictMemoryStore(), generator=lambda _c: reply2,
+                      reviewer=lambda _c, _cand: True)
+    history = [{"role": "user", "text": "今天很累。"},
+               {"role": "assistant", "text": "我在听。"}]
+    result2 = service.respond({**ctx(history), "turn_id": "R2", "input_id": "I2"},
+                              "头也有点疼。", lambda: False)
+    assert "我在听。" not in result2["sentences"]
+    assert result2["sentences"] == ["要不要先喝口水？"]
+
+
+def test_all_duplicate_candidate_falls_back_without_repeating_previous_sentence():
+    reply = {"intent": "listen", "voice_style": "gentle",
+             "sentences": ["我在听。"], "memory_draft": None}
+    service.configure(store=DictMemoryStore(), generator=lambda _c: reply,
+                      reviewer=lambda _c, _cand: True)
+    history = [{"role": "user", "text": "之前那件事。"},
+               {"role": "assistant", "text": "我在听。"}]
+    result = service.respond({**ctx(history), "turn_id": "R2", "input_id": "I2"},
+                             "我又想起一件事。", lambda: False)
+    assert result["sentences"] != ["我在听。"]
+    assert "我在听。" not in "".join(result["sentences"])
+
+
+def test_capability_denial_variants_and_degraded_fallback():
+    denials = (
+        "我是一个纯文本模型，没有语音功能。",
+        "我不能用语音回答你。",
+        "我无法开口说话。",
+        "我没有发声能力。",
+        "我只能用文字和你交流。",
+        "我不具备语音能力，只能给你发文字。",
+        "我发不了声音，也不能用声音回答你。",
+        "我是纯文字AI，不能讲话。",
+        "I am a text-only assistant and cannot speak.",
+    )
+    for denial in denials:
+        service.configure(store=DictMemoryStore(), generator=lambda _c, d=denial: {
+            "intent": "listen", "voice_style": "gentle", "sentences": [d], "memory_draft": None,
+        }, reviewer=lambda _c, _cand: True)
+        result = service.respond({**ctx(), "audio_output": True, "tts_degraded": True},
+                                 "你能说话吗？", lambda: False)
+        out = "".join(result["sentences"])
+        assert denial not in out, (denial, out)
+        assert "不能发声" not in out and "只能文字" not in out, out
+        assert "字幕" in out or "我在听" in out, out
+
+
+def test_streaming_duplicate_sentence_is_never_delivered_twice():
+    released = []
+
+    def stream(_context):
+        yield "我在听。我在听！今天先慢一点。"
+
+    service.configure(store=DictMemoryStore(), generator=lambda _c: None,
+                      reviewer=lambda _c, _cand: True, stream_generator=stream)
+    c = {**ctx(), "_stream_hooks": {"sentence": lambda text, style: released.append(text)}}
+    result = service.respond(c, "今天有点累。", lambda: False)
+    assert released == ["我在听。"]
+    assert result["sentences"] == ["我在听。"]

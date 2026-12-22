@@ -101,3 +101,11 @@ def test_normal_completion_does_not_cancel(fake_dashscope):
     synth = fake_dashscope.instances[0]
     assert synth.cancelled == 0
     assert synth.closed == 1
+
+
+def test_cosyvoice_v2_omits_instruction_field(fake_dashscope):
+    fake_dashscope.mode = "ok"
+    assert list(tts.synthesize("你好。", "gentle", voice="longxiaochun_v2",
+                               model="cosyvoice-v2", first_packet_timeout_s=1.0, timeout_s=1.0))
+    synth = fake_dashscope.instances[0]
+    assert "instruction" not in synth.kwargs

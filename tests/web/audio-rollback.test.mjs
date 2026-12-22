@@ -51,15 +51,18 @@ function installAudio({ resumeError = null, moduleError = null, nodeError = null
   globalThis.window = globalThis;
   globalThis.AudioContext = FakeCtx;
   globalThis.AudioWorkletNode = FakeNode;
-  globalThis.navigator = {
-    mediaDevices: {
-      async getUserMedia() {
-        const track = makeTrack();
-        state.tracks.push(track);
-        return { getTracks: () => [track] };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        async getUserMedia() {
+          const track = makeTrack();
+          state.tracks.push(track);
+          return { getTracks: () => [track] };
+        },
       },
     },
-  };
+  });
   return state;
 }
 

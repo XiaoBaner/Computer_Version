@@ -1,0 +1,127 @@
+"""Collect raw evidence from a REAL running app: bootstrap voices + every preview.
+
+No secrets are read or printed. The server must already be configured with a
+real TTS backend (lab relay or cloud). If a voice fails, the script records the
+failure and exits nonzero instead of claiming success.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http.cookiejar
+import json
+import struct
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def wav_info(data: bytes) -> dict:
+    if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return {"valid_wav": False}
+    pos = 12
+    rate = channels = bits = 0
+    pcm_len = 0
+    while pos + 8 <= len(data):
+        chunk_id = data[pos:pos + 4]
+        size = struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        body = data[pos + 8:pos + 8 + size]
+        if chunk_id == b"fmt " and len(body) >= 16:
+            fmt, channels, rate, _byte_rate, _align, bits = struct.unpack("<HHIIHH", body[:16])
+            if fmt != 1:
+                return {"valid_wav": False}
+        elif chunk_id == b"data":
+            pcm_len = len(body)
+        pos += 8 + size + (size & 1)
+    duration = round(pcm_len / max(1, rate * channels * (bits // 8)), 3) if rate else 0
+    return {"valid_wav": True, "channels": channels, "sample_rate": rate,
+            "bits": bits, "pcm_bytes": pcm_len, "duration_s": duration}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--label", default="real-tts")
+    args = parser.parse_args()
+    parsed = urllib.parse.urlsplit(args.url)
+    if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        raise SystemExit("loopback URL required")
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    outdir = Path(args.output_dir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener.open(origin + "/", timeout=10).read()
+    page_id = "audit-tts-" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    bootstrap = json.loads(opener.open(urllib.request.Request(
+        origin + "/api/session/bootstrap", headers={"X-Page-ID": page_id}), timeout=10).read())
+    try:
+        ready = json.loads(urllib.request.urlopen(origin + "/ready", timeout=10).read())
+    except urllib.error.HTTPError as error:
+        ready = json.loads(error.read()) if error.headers.get_content_type() == "application/json" else {"error": error.code}
+    voices = bootstrap.get("voices", [])
+    results = []
+    for voice in voices:
+        vid = voice["id"]
+        started = time.monotonic()
+        request = urllib.request.Request(
+            origin + f"/api/voices/{urllib.parse.quote(vid)}/preview",
+            data=b"{}", method="POST",
+            headers={"Content-Type": "application/json", "Origin": origin},
+        )
+        record = {"voice_id": vid, "name": voice.get("name")}
+        try:
+            with opener.open(request, timeout=60) as response:
+                body = response.read()
+                record.update({
+                    "status": response.status,
+                    "content_type": response.headers.get("Content-Type"),
+                    "x_voice_id": response.headers.get("X-Voice-ID"),
+                    "bytes": len(body),
+                    "sha256": hashlib.sha256(body).hexdigest(),
+                    **wav_info(body),
+                })
+                wav_path = outdir / f"{args.label}-{vid}.wav"
+                wav_path.write_bytes(body)
+                record["wav_file"] = wav_path.name
+                ok = (response.status == 200 and record.get("valid_wav") is True
+                      and record.get("duration_s", 0) > 0
+                      and response.headers.get("X-Voice-ID") == vid)
+        except urllib.error.HTTPError as error:
+            raw = error.read()
+            record.update({"status": error.code, "error_body": raw[:1000].decode("utf-8", "replace")})
+            ok = False
+        except Exception as error:
+            record.update({"status": None, "error": f"{type(error).__name__}: {error}"})
+            ok = False
+        record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+        record["passed"] = bool(ok)
+        results.append(record)
+    output = {
+        "date": datetime.now(timezone.utc).isoformat(),
+        "url": args.url,
+        "bootstrap": {k: bootstrap.get(k) for k in ("voice", "voices", "voice_catalog", "build")},
+        "bootstrap_features": bootstrap.get("features"),
+        "readiness": {k: ready.get(k) for k in ("ready", "status", "warnings", "components", "build")} if isinstance(ready, dict) else ready,
+        "tts_component": (ready.get("components", {}).get("tts") if isinstance(ready, dict) else None),
+        "enumeration": {"available_voices": [v["id"] for v in voices],
+                        "attempted": len(results),
+                        "passed": sum(1 for r in results if r["passed"]),
+                        "failed": [r for r in results if not r["passed"]]},
+        "results": results,
+    }
+    output["passed"] = bool(results) and all(r["passed"] for r in results)
+    path = outdir / f"{args.label}.json"
+    path.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({"passed": output["passed"], "voices": output["enumeration"],
+                      "backend": (output["tts_component"] or {}).get("backend"),
+                      "output": str(path)}, ensure_ascii=False))
+    return 0 if output["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

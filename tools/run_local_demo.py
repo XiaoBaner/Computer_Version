@@ -89,12 +89,33 @@ def discover_creds(explicit: str | None) -> Path | None:
     return None
 
 
-def configure(creds: Path | None) -> bool:
-    """把凭据与对话模型配置放进当前进程环境；返回是否启用了云端能力。"""
+def _complete_provider_env(environ=None) -> bool:
+    env = os.environ if environ is None else environ
+    if env.get("LLM_BASE_URL", "").strip() and env.get("LLM_MODEL", "").strip():
+        return True
+    if (env.get("CONVERSATION_ENDPOINT", "").strip()
+            and env.get("CONVERSATION_MODEL", "").strip()):
+        return True
+    return False
+
+
+def configure(creds: Path | None, *, explicit: bool = False) -> bool:
+    """Apply a credential CSV with deterministic precedence.
+
+    Priority: explicit CLI ``--creds`` > complete provider environment config >
+    PSYCHE_CREDS/auto-discovered CSV defaults. A complete explicit provider
+    configuration is never mixed with an automatically discovered CSV. Passing
+    ``explicit=True`` (CLI flag) overwrites stale CSV-derived variables in this
+    process and clears competing LLM_* provider variables so the chosen file is
+    actually used. Returns True when CSV values were applied.
+    """
+    env = os.environ
     if creds is None:
         return False
     if not creds.is_file():
         raise SystemExit(f"凭据文件不存在：{creds}")
+    if not explicit and _complete_provider_env(env):
+        return False
 
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
@@ -102,17 +123,26 @@ def configure(creds: Path | None) -> bool:
 
     key, host = load_creds(creds)
     base = host if host.startswith(("http://", "https://")) else f"https://{host}"
-    # P1-08: explicit environment configuration wins over CSV defaults; never
-    # silently overwrite credentials/endpoint/model already set by the caller.
-    os.environ.setdefault("DASHSCOPE_API_KEY", key)
-    os.environ.setdefault("DASHSCOPE_API_HOST", host)
-    os.environ.setdefault(
-        "CONVERSATION_ENDPOINT", base.rstrip("/") + "/compatible-mode/v1/chat/completions"
-    )
-    os.environ.setdefault("CONVERSATION_MODEL", "qwen-plus")
-    os.environ.setdefault("CONVERSATION_REVIEW_MODEL", "qwen-flash")
-    os.environ.setdefault("CONVERSATION_TOKEN", key)
-    os.environ.setdefault("CONVERSATION_TIMEOUT", "25")
+    endpoint = base.rstrip("/") + "/compatible-mode/v1/chat/completions"
+    values = {
+        "DASHSCOPE_API_KEY": key,
+        "DASHSCOPE_API_HOST": host,
+        "CONVERSATION_ENDPOINT": endpoint,
+        "CONVERSATION_MODEL": "qwen-plus",
+        "CONVERSATION_REVIEW_MODEL": "qwen-flash",
+        "CONVERSATION_TOKEN": key,
+        "CONVERSATION_TIMEOUT": "25",
+    }
+    if explicit:
+        # Competing LLM_* variables take priority inside ChatProvider; clear
+        # stale process values so an explicit --creds file is the real source.
+        for name in ("LLM_BASE_URL", "LLM_MODEL", "LLM_REVIEW_MODEL", "LLM_API_KEY",
+                     "LLM_TIMEOUT", "LLM_RESPONSE_FORMAT"):
+            env.pop(name, None)
+        env.update(values)
+    else:
+        for name, value in values.items():
+            env.setdefault(name, value)
     return True
 
 
@@ -176,6 +206,7 @@ def write_preflight(path, readiness, *, host, port, url, offline):
         "ready": readiness.get("ready"),
         "status": readiness.get("status"),
         "required": readiness.get("required"),
+        "warnings": readiness.get("warnings") or [],
         "components": readiness.get("components"),
         "voices": readiness.get("voices"),
         "voice_catalog": readiness.get("voice_catalog"),
@@ -215,7 +246,7 @@ def main() -> None:
     parser.add_argument("--creds", help="控制台导出的 DashScope 凭据 CSV；不传就自动找桌面 CSV")
     parser.add_argument("--no-creds", action="store_true", help="跳过凭据 CSV，保留环境变量配置")
     parser.add_argument("--offline", action="store_true", help="仅使用内置文字，不连接生成、语音和视觉服务")
-    parser.add_argument("--port", type=int, default=None, help=f"监听端口；默认 {DEFAULT_PORT}，被占用时自动顺延")
+    parser.add_argument("--port", type=int, default=None, help=f"监听端口；默认 {DEFAULT_PORT}，被占用时报错")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--open", dest="open_browser", action="store_true", default=True, help="启动后打开浏览器（默认）")
     parser.add_argument("--no-open", dest="open_browser", action="store_false", help="不打开浏览器（测试/远程用）")
@@ -237,11 +268,20 @@ def main() -> None:
         parser.error("--offline 与 --creds 不可同时使用")
     creds = None if args.no_creds or args.offline else discover_creds(args.creds)
     try:
-        enabled = configure(creds)
+        enabled = configure(creds, explicit=bool(args.creds))
     except SystemExit as exc:
+        if args.creds:
+            # An explicitly requested credential file must never silently fall
+            # back to unrelated inherited environment variables.
+            raise SystemExit(f"凭据读取失败：{exc}") from exc
         # 桌面上可能有同名但不是 DashScope 的 CSV；不要因此让整个页面起不来。
         print(f"凭据读取失败：{exc}；将保留环境变量配置继续启动。", file=sys.stderr)
         creds, enabled = None, False
+    if creds is not None and not enabled:
+        # A complete explicit provider environment won; do not claim the CSV
+        # was used (and do not merge auto-discovered credentials into it).
+        print("环境变量已提供完整的对话模型配置，未使用自动发现的凭据 CSV。")
+        creds = None
     # ASR 预热失败只影响麦克风，文字输入和摄像头不受影响；app 会自己降级。
     if not args.offline:
         os.environ.setdefault("VOICE_ASR_BACKEND", "funasr")
@@ -276,6 +316,8 @@ def main() -> None:
     preflight = write_preflight(args.preflight, readiness, host=args.host, port=port,
                                 url=url, offline=args.offline)
     print(f"preflight：{args.preflight}")
+    for warning in (readiness.get("warnings") or []):
+        print(f"降级警告：{warning.get('component')} · {warning.get('reason')}", file=sys.stderr)
     if not preflight["ready"]:
         failed = []
         reasons = []

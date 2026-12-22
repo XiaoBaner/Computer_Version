@@ -1458,3 +1458,31 @@ def test_forged_role_voice_combinations_are_rejected_atomically(app, origin, med
                 break
             trailing.append(json.loads(raw))
         assert not [m for m in trailing if m["type"] == "session.error"]
+
+
+def test_unapproved_policy_is_degraded_warning_not_default_startup_blocker(app, media):
+    media.open_asr = lambda *a, **k: None
+    media.synthesize = lambda *a, **k: iter(())
+    media.tts_status = {}
+    media.asr_status = {}
+    service.configure(store=app.extensions["psyche_memory"],
+                      generator=lambda _c: {"intent": "listen", "voice_style": "gentle",
+                                            "sentences": ["我在听。"], "memory_draft": None},
+                      reviewer=lambda _c, _cand: True)
+    client = app.test_client()
+    client.get("/")
+    ready = client.get("/ready")
+    assert ready.status_code == 200
+    body = ready.json
+    assert body["ready"] is True
+    assert body["status"] == "degraded"
+    assert "policy" not in body["required"]
+    assert body["components"]["policy"]["ready"] is False
+    assert body["components"]["policy"]["blocking"] is False
+    assert {"component": "policy", "state": "degraded",
+            "reason": "crisis_text_unapproved"} in body["warnings"]
+    assert all(item["component"] != "policy" or item["reason"] == "crisis_text_unapproved"
+               for item in body["warnings"])
+    data = client.get("/api/session/bootstrap", headers={"X-Page-ID": "policy-warn"}).json
+    assert data["features"]["tts"] is True and data["features"]["asr"] is True
+    assert data["readiness"]["status"] == "degraded"

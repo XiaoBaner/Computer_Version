@@ -4,6 +4,7 @@ Flask-Sock==0.7.0
 Pillow==11.3.0
 pytest==8.4.2
 simple-websocket==1.1.0
+websocket-client==1.9.2
 wsproto==1.2.0
 h11==0.16.0
 

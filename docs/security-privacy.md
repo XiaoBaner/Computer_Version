@@ -7,7 +7,7 @@
 | 数据 | 位置 / 流向 | 边界说明 |
 | --- | --- | --- |
 | 摄像头原始画面 | 仅浏览器内 `vision/runtime/`（MediaPipe） | 视频帧不通过 HTTP/WebSocket 上传；浏览器仍会加载 MediaPipe 模型/wasm（默认 CDN，可本地化） |
-| 本地照片（照片生成数字人） | 仅浏览器内存 / 画布（本地 MediaPipe 模型） | 不通过 HTTP/WebSocket 上传，不写入 Cookie / localStorage / 服务端，刷新、移除或关闭页面即清除；模型文件由 `python tools/setup_photo_fit.py` 安装到被忽略的 `web/avatar-preview/forge/models/` |
+| 本地照片（照片生成数字人） | 浏览器内存/画布处理；确认保存后写入本机浏览器 IndexedDB（`psyche-avatars-v1`，小记录回退 localStorage），不通过 HTTP/WebSocket 上传、不写服务端；刷新可恢复，删除按钮/移除自定义形象会删除对应记录（删除后刷新不复活） | 保存前需用户勾选授权确认；模型文件由 `python tools/setup_photo_fit.py` 安装到被忽略的 `web/avatar-preview/forge/models/`。旧版服务器 `/api/avatars/generate` 仍在内存处理、不落盘 |
 | 关键点 / 52 维 blendshape | 浏览器内存 | 默认不外发原始 52 维；WS 只发送派生事件/过程量（`vision.event` / `affect_state`） |
 | 视觉录制 JSONL | 仅当用户主动导出到本机（浏览器下载） | 本地录制文件**包含** 52 维特征（无视频）；`vision-recording-*.jsonl` 与 `recordings/` 已被 `.gitignore` 忽略，但任意文件名不会自动忽略，必须保存在仓库外或忽略目录，不得提交或上传 |
 | 麦克风音频 PCM | 浏览器 → 本机 Flask `/ws/session` 或本地 ASR | 默认由本机服务处理；若启用外部 ASR 由部署者自行确认外部边界 |
@@ -43,7 +43,7 @@
 - **危机话术待核准**：`conversation/policy.yml` 的 `safety.approval` 仍是占位（“待团队核准（现场启用前必须替换）”），`service.health()['crisis_text_approved']` 当前为 `false`；现场启用前必须由团队完成核准并复核。
 - **规则边界有限**：中文风险解析、输出门禁、审核器均为规则/模型提示与有限正则的组合，不是临床安全认证；未完成真实用户/ASR 的误报漏报评估，不宣称“零漏检”。
 - **单进程演示**：Flask 单进程 + 内存会话 + 匿名 Cookie 适合本机/局域网受控演示，不是生产级认证、多租户隔离或高并发架构。
-- **跨设备访问**：`start-psyche.py --host` 不做 TLS 强制，仅适用于本机/受控演示；跨设备监听请使用 `python -m app --host ... --cert ... --key ...`（TLS ≥ 1.2）或 HTTPS 反向代理，不要在公开网络暴露本地联调端口。
+- **跨设备访问**：`start-psyche.py --host` 仅接受回环地址，拒绝局域网明文 HTTP；跨设备监听请使用 `python -m app --host ... --cert ... --key ...`（TLS ≥ 1.2）或 HTTPS 反向代理，不要在公开网络暴露本地联调端口。
 - **共享实验室服务**：IndexTTS relay/8440 为团队共享 GPU 实例，不抢占、不自行重启或改 token；维护由语音线安排窗口。
 
 ## 5. 报告问题

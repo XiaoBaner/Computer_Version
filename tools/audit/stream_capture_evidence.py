@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
 
 from simple_websocket import Client
 from tools.replay_contract import CONTRACTS, validate_message
+from tools.audit.identity import build_matches, local_identity
 
 
 class LocalWebSocket(Client):
@@ -162,11 +163,17 @@ def main() -> int:
         wav_path = outdir / f"{args.label}.wav"
         if audio_rate and all_pcm:
             write_wav(wav_path, bytes(all_pcm), audio_rate)
+        identity = local_identity()
+        server_build = bootstrap.get("build")
+        identity_ok, identity_error = build_matches(identity, server_build)
         output = {
             "date": datetime.now(timezone.utc).isoformat(),
             "url": args.url,
             "prompt": args.prompt,
             "session_id": sid,
+            "identity": identity,
+            "buildBinding": {"matched": identity_ok, "error": identity_error,
+                             "server_build": server_build},
             "bootstrap": {k: bootstrap.get(k) for k in ("voice", "voices", "voice_catalog", "build", "features")},
             "turn_id": target_turn,
             "deltas": deltas,
@@ -176,6 +183,7 @@ def main() -> int:
             "audio": audio_results,
             "audio_wav": wav_path.name if wav_path.exists() else None,
             "checks": {
+                "build_identity_matched": identity_ok,
                 "delta_matches_caption_snapshot": delta_text == caption_text,
                 "all_text_has_unique_ids": len(text_ids) == len(texts),
                 "every_caption_has_audio": set(sentence_texts) <= got_audio_last
@@ -183,9 +191,13 @@ def main() -> int:
                 "all_audio_has_caption": set(audio_order) <= text_ids,
                 "nonempty_audio": bool(all_pcm),
             },
+            "scope": ("Server WebSocket protocol/approved-delta/PCM mapping captured by a Python client; "
+                      "does not prove real browser decode/queue playback, speaker output or audio-vs-caption "
+                      "subjective alignment."),
             "raw_frames": frames,
         }
-        output["passed"] = (output["checks"]["delta_matches_caption_snapshot"]
+        output["passed"] = (identity_ok
+                            and output["checks"]["delta_matches_caption_snapshot"]
                             and output["checks"]["all_text_has_unique_ids"]
                             and output["checks"]["every_caption_has_audio"]
                             and output["checks"]["all_audio_has_caption"]

@@ -442,3 +442,12 @@ def test_bearer_token_refuses_remote_plain_http(monkeypatch):
     monkeypatch.delenv("PSYCHE_TTS_TOKEN")
     monkeypatch.setenv("PSYCHE_TTS_URL", "http://10.0.0.2:5041")
     assert lab.url() == "http://10.0.0.2:5041"
+
+
+def test_worker_alive_must_be_explicit_true():
+    voices = {k: {"name": v, "backend": "base"} for k, v in lab.VOICES.items()}
+    for queue in ({}, {"worker_alive": None}, {"worker_alive": False}):
+        health = {"ok": True, "loaded": True, "models": ["base"], "voices": voices, "queue": queue}
+        catalog, _ = lab.voice_catalog(health)
+        assert not any(e["available"] for e in catalog)
+        assert all(e["reason"] == "worker_not_alive" for e in catalog)

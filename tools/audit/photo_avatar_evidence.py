@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.verify_camera_chrome import Browser, close_scenery, wait_online
+from tools.audit.identity import build_matches, local_identity
 DEFAULT_PHOTO = ROOT / "assets" / "avatar" / "psyche-v1" / "references" / "neutral.png"
 NEGATIVE_PHOTO = ROOT / "web" / "avatar-preview" / "photos" / "lake.jpg"
 
@@ -157,7 +158,11 @@ def main() -> int:
     negative = Path(args.negative_photo)
     outdir = Path(args.output_dir)
     outdir.mkdir(parents=True, exist_ok=True)
-    evidence = {"date": datetime.now(timezone.utc).isoformat(), "url": args.url}
+    evidence = {
+        "date": datetime.now(timezone.utc).isoformat(), "url": args.url,
+        "scope": ("Real Chrome upload/detection/alpha gate/IndexedDB save/reload restore/delete "
+                  "and no-face negative using repo fictional portrait asset."),
+    }
     browser = Browser(fake_media=False)
     try:
         browser.call("DOM.enable")
@@ -182,6 +187,9 @@ def main() -> int:
           return 1;
         })()""")
         evidence["server_build"] = browser.eval("window.__psycheBuild || null")
+        evidence["identity"] = local_identity()
+        identity_ok, identity_error = build_matches(evidence["identity"], evidence["server_build"])
+        evidence["buildBinding"] = {"matched": identity_ok, "error": identity_error}
         evidence["readiness"] = browser.eval("window.__psycheReadiness ? {ready: window.__psycheReadiness.ready, status: window.__psycheReadiness.status, components: window.__psycheReadiness.components} : null")
         evidence["detect"] = upload_and_detect(browser, photo)
         evidence["detect_passed"] = (not evidence["detect"]["apply_hidden"]
@@ -273,7 +281,8 @@ def main() -> int:
     finally:
         browser.close()
     evidence["passed"] = bool(
-        evidence.get("detect_passed") and evidence.get("saved_passed")
+        (evidence.get("buildBinding") or {}).get("matched") is True
+        and evidence.get("detect_passed") and evidence.get("saved_passed")
         and evidence.get("restore_passed") and evidence.get("negative_passed")
         and evidence.get("delete_passed")
         and not evidence.get("fatal_error") and not evidence.get("exceptions")

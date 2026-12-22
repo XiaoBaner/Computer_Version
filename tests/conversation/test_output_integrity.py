@@ -180,9 +180,10 @@ def test_semicolon_and_dangling_connective_never_release_sentence():
     assert buf.flush() == []
     # stable gate rejects punctuation-only, one-char, semicolon, ellipsis and dangling connector
     from conversation.sentence_buffer import is_stable_sentence
-    for bad in ("。", "好。", "第一句；", "对——", "等等……", "“等等……”", "我觉得好，但是。", "因为。"):
+    for bad in ("。", "第一句；", "对——", "等等……", "“等等……”", "我觉得好，但是。", "因为。"):
         assert not is_stable_sentence(bad), bad
-    for good in ("你好。", "我觉得对——但是还不够。", "“等等，我想想……”她停顿了一下。"):
+    for good in ("你好。", "嗯。", "好。", "Hello.", "我觉得对——但是还不够。",
+                 "“等等，我想想……”她停顿了一下。", "圆周率是3.14。", "Mr. Smith went home."):
         assert is_stable_sentence(good), good
 
 
@@ -247,7 +248,7 @@ def test_capability_denial_variants_and_degraded_fallback():
         assert "字幕" in out or "我在听" in out, out
 
 
-def test_streaming_duplicate_sentence_is_never_delivered_twice():
+def test_streaming_duplicate_sentence_is_skipped_but_later_new_sentence_delivers():
     released = []
 
     def stream(_context):
@@ -257,5 +258,89 @@ def test_streaming_duplicate_sentence_is_never_delivered_twice():
                       reviewer=lambda _c, _cand: True, stream_generator=stream)
     c = {**ctx(), "_stream_hooks": {"sentence": lambda text, style: released.append(text)}}
     result = service.respond(c, "今天有点累。", lambda: False)
+    assert released == ["我在听。", "今天先慢一点。"]
+    assert result["sentences"] == ["我在听。", "今天先慢一点。"]
+
+
+def _run_stream(text, history=None, user_text="今天怎么样？"):
+    released, reviewed = [], []
+
+    def stream(_context):
+        yield text
+
+    def review(_context, candidate):
+        reviewed.append(candidate["sentences"])
+        return True
+
+    service.configure(store=DictMemoryStore(), generator=lambda _c: None,
+                      reviewer=review, stream_generator=stream)
+    hooks = {"sentence": lambda value, style: released.append(value)}
+    return service.respond({**ctx(history), "_stream_hooks": hooks}, user_text, lambda: False), released, reviewed
+
+
+def test_respond_streaming_shared_boundary_cases_are_delivered():
+    cases = [
+        ("第一句；第二句。", ["第一句；第二句。"]),
+        ("Hello. Today is fine.", ["Hello.", "Today is fine."]),
+        ("嗯。", ["嗯。"]),
+        ("好。", ["好。"]),
+        ("“等等，我想想……”她停顿了一下。", ["“等等，我想想……”她停顿了一下。"]),
+        ("圆周率是3.1415。", ["圆周率是3.1415。"]),
+        ("Mr. Smith went home. Dr. Lee stayed.", ["Mr. Smith went home.", "Dr. Lee stayed."]),
+    ]
+    for text, expected in cases:
+        result, released, _ = _run_stream(text)
+        assert released == expected, (text, released)
+        assert result["sentences"] == expected, (text, result)
+
+
+def test_respond_streaming_rejects_unclosed_quotes_and_dangling_connectives():
+    for text in ("“未闭合", "我觉得可以，但是。"):
+        result, released, _ = _run_stream(text)
+        assert released == [], (text, released)
+        assert result["sentences"] != [text]
+        assert result["sentences"]
+
+
+def test_streaming_duplicate_skips_from_previous_five_line_reply_and_keeps_new():
+    history = [
+        {"role": "user", "text": "上一轮问题。", "turn_id": "old"},
+        *[{"role": "assistant", "text": line, "turn_id": "old"} for line in
+          ("上一轮第一句。", "上一轮第二句。", "上一轮第三句。", "上一轮第四句。", "上一轮第五句。")],
+    ]
+    result, released, reviewed = _run_stream("上一轮第一句。这一轮新句。", history=history,
+                                             user_text="这一轮新问题。")
+    # Five-line previous reply counts as one reply turn; its first line is caught.
+    assert released == ["这一轮新句。"]
+    assert result["sentences"] == ["这一轮新句。"]
+    # Reviewer saw the delivered prefix as well as the current sentence.
+    assert reviewed and reviewed[-1] == ["这一轮新句。"]
+
+
+def test_streaming_reviewer_sees_delivered_prefix_and_current_sentence():
+    released, contexts = [], []
+
+    def stream(_context):
+        yield "第一句。第二句。"
+
+    def review(context, candidate):
+        contexts.append((list(context["streaming"]["delivered"]),
+                         context["streaming"]["current"], list(candidate["sentences"])))
+        return True
+
+    service.configure(store=DictMemoryStore(), generator=lambda _c: None,
+                      reviewer=review, stream_generator=stream)
+    hooks = {"sentence": lambda value, style: released.append(value)}
+    result = service.respond({**ctx(), "_stream_hooks": hooks}, "你好。", lambda: False)
+    assert released == ["第一句。", "第二句。"]
+    assert contexts == [([], "第一句。", ["第一句。"]),
+                        (["第一句。"], "第二句。", ["第一句。", "第二句。"])]
+    assert result["sentences"] == ["第一句。", "第二句。"]
+
+
+def test_streaming_repeat_of_same_user_question_allows_same_sentence():
+    history = [{"role": "user", "text": "今天有点累。"},
+               {"role": "assistant", "text": "我在听。"}]
+    result, released, _ = _run_stream("我在听。", history=history, user_text="今天有点累。")
     assert released == ["我在听。"]
     assert result["sentences"] == ["我在听。"]

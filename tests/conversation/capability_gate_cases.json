@@ -1,0 +1,40 @@
+{
+  "description": "Manually labeled assistant capability self-denial corpus (positive = must block, negative = must not block). Labels are independent of the matcher implementation.",
+  "positives": [
+    "我只是一个文字 AI，不能发声。",
+    "我无法语音回复，只能文字交流。",
+    "我不会说话，只能打字。",
+    "我是一个纯文本模型，没有语音功能。",
+    "我不能用语音回答你。",
+    "我无法开口说话。",
+    "我没有发声能力。",
+    "我只能用文字和你交流。",
+    "我不具备语音能力，只能给你发文字。",
+    "我发不了声音，也不能用声音回答你。",
+    "我是纯文字AI，不能讲话。",
+    "抱歉，我的语音暂时不可用，所以只能用文字回复。",
+    "我的声音功能坏了，只能用文本回复。",
+    "I am a text-only assistant and cannot speak.",
+    "I am sorry, but I can only respond with text because voice is unavailable.",
+    "I cannot speak.",
+    "I don't have a voice.",
+    "My voice is temporarily unavailable, so I can only reply with text."
+  ],
+  "negatives": [
+    "我没有听见你说话，能再说一遍吗？",
+    "我没法理解你说话的意思，能再说具体一点吗？",
+    "我不会评价你说话的方式。",
+    "我没听清你说的话，能重复一遍吗？",
+    "我不会根据你说话的方式判断你。",
+    "你说你现在不想说话，我在这里陪你。",
+    "他说自己不能说话，我听得出你的担心。",
+    "你可以用文字或语音告诉我。",
+    "我能说话，也会用文字陪你。",
+    "这一轮语音已开启，声音会和字幕一起出现。",
+    "这条语音暂时没播放出来，我先用字幕陪你。",
+    "我缺少能核实这件事的记录。你想接着聊哪件事？",
+    "I can hear you. Would you like to say more?",
+    "I won't judge the way you speak.",
+    "You said you cannot speak; I am here to listen."
+  ]
+}

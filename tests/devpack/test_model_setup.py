@@ -88,3 +88,13 @@ def test_photo_model_check_reports_matching_hashes(tmp_path, monkeypatch, capsys
         path.write_bytes(data)
     assert setup_photo_fit.check_installed() == 0
     capsys.readouterr()
+
+
+def test_shared_manifest_covers_all_seven_photo_and_eight_vision_files():
+    from tools.model_hashes import PHOTO_MODEL_HASHES, VISION_MODEL_HASHES
+    assert len(PHOTO_MODEL_HASHES) == 7
+    assert len(VISION_MODEL_HASHES) == 8
+    assert len(set(PHOTO_MODEL_HASHES.values())) >= 5
+    assert set(setup_vision_runtime.REQUIRED_FILES) == set(VISION_MODEL_HASHES)
+    assert set(setup_photo_fit.INSTALLED_HASHES) == set(PHOTO_MODEL_HASHES)
+    assert all(len(value) == 64 for value in (*PHOTO_MODEL_HASHES.values(), *VISION_MODEL_HASHES.values()))

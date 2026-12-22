@@ -132,8 +132,8 @@ flowchart LR
 ## 6. 运行模式与配置
 
 - **统一入口**：`start-psyche.py` 先读取可选的被忽略文件 `devpack/lab-tts.env`（只接受 `PSYCHE_TTS_*`，不覆盖已有环境、不打印值），再交给 `tools/run_local_demo.py`。
-- **启动参数**：`--check`、`--no-open`、`--port`、`--host`、`--no-creds`、`--creds PATH`、`--offline`；默认端口 8421，被占用时报错退出（不会自动顺延；可用 `--port` 或 `PSYCHE_PORT` 指定其他空闲端口）。`start-psyche.py --host` 仅接受回环地址（拒绝局域网明文 HTTP）；跨设备请使用 `python -m app --host ... --cert ... --key ...`（TLS ≥ 1.2）或 HTTPS 反向代理。
-- **实验室 TTS 外部依赖**：relay `http://10.156.0.14:5041` 或 SSH 隧道 `127.0.0.1:18440 / 8430`；token 只从环境变量/忽略文件读取，不能写入文档或日志。完整步骤见 [lab-tts-final-guide.md](lab-tts-final-guide.md)。
+- **启动档位与参数**：`--profile full`（默认，完整语音答辩，必要项/TTS/ASR/provider/模型哈希未就绪即非零退出）或 `--profile local-ui`（本地 UI 降级演示，允许缺失外部能力）；`--check`、`--no-open`、`--port`、`--host`、`--no-creds`、`--creds PATH`、`--offline`、`--preflight PATH`（默认 `~/.psyche/preflight.json`）。默认端口 8421，被占用时报错退出（不会自动顺延）。`--host` 仅接受回环地址（含 `::1` 时端口检查使用 AF_INET6 且 URL 自动加方括号），拒绝 `0.0.0.0` 明文 HTTP；跨设备请使用 `python -m app --host ... --cert ... --key ...`（TLS ≥ 1.2）或 HTTPS 反向代理。
+- **实验室 TTS 外部依赖**：relay 主机 `10.156.0.14:5041` 需使用 HTTPS relay，或本机 SSH 隧道 `127.0.0.1:18440 / 8430`（loopback HTTP 允许带 token）；带 token 的非回环明文 HTTP 被 `voice/lab.py` 拒绝。token 只从环境变量/忽略文件读取，不能写入文档或日志。完整步骤见 [lab-tts-final-guide.md](lab-tts-final-guide.md)。
 - **本地数据**：SQLite 默认 `instance/conversation.sqlite`；会话密钥 `PSYCHE_SECRET_KEY` 或 `instance/session.key`；`PSYCHE_MEMORY_DB`、`PSYCHE_AVATAR_ROOT` 可覆盖。`.gitignore` 已覆盖 `instance/`、`.venv`、`devpack/lab-tts.env`、`recordings/`、`models/`、`vision-recording-*.jsonl` 与常见视频格式（`.mp4/.mov/.webm`）；任意命名的个人音视频/截图不会自动忽略，请保存在仓库外并在提交前检查 `git status`。
 
 ## 7. 测试与 CI 地图
@@ -145,7 +145,7 @@ flowchart LR
 | 长对话回放 | `python tools/replay_long_dialogue.py` | T5/T6/T7 固定夹具 |
 | Worker 一致性 | `node vision/tools/build_worker.mjs --check` | `worker.classic.js` 与共享源同步 |
 | Node 全量 | `node --test vision/tests/*.test.mjs tests/*.test.mjs tests/web/*.test.mjs`（bash/Git Bash 展开通配符；PowerShell 请用 bash/WSL 或显式文件列表） | 视觉运行时/聚合/评估、浏览器模块、文档卫生 |
-| 开发包自检 | `python devpack/check_env.py [--probe-tts]` | Python/依赖/关键文件/实验室语音健康（不打印令牌） |
+| 开发包自检 | `python devpack/check_env.py --profile local-ui\|full [--probe-tts]` | 档位与启动器对齐；full 校验依赖/ASR/provider/TTS/模型哈希，local-ui 只要求页面基础（不打印令牌） |
 | 离线启动冒烟 | `python start-psyche.py --offline --no-open --port <port>` | `/health` 与页面/bootstrap 可用 |
 
 > `devpack` 默认只安装 `requirements-live.txt`；要运行完整 pytest，请另装 `requirements.txt`。

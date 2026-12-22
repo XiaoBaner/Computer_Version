@@ -112,9 +112,10 @@ python start-psyche.py
 | `--check` | 只检查 Python 依赖，不启动服务 |
 | `--no-open` | 启动但不打开浏览器 |
 | `--port 8424` | 指定端口；被占用时直接报错 |
-| `--no-creds` | 不读取凭据，使用内置短句 |
-| `--creds PATH` | 指定凭据 CSV |
-| `--host 0.0.0.0` | 允许局域网访问（需要自行处理防火墙/HTTPS） |
+| `--profile full` / `--profile local-ui` | 完整语音答辩（默认，必要项未就绪非零退出）/ 本地 UI 降级演示 |
+| `--no-creds` | 不读取凭据，使用内置短句（本地看页面配 `--profile local-ui`） |
+| `--creds PATH` | 指定凭据 CSV（显式指定优先于环境变量） |
+| `--host` | 仅接受回环地址 `127.0.0.1` / `localhost` / `::1`；拒绝 `0.0.0.0` 局域网明文 HTTP |
 
 也可以用环境变量 `PSYCHE_PYTHON` 指定解释器，例如已有的 `.venv/bin/python`；不设置时启动脚本会依次查找项目 `.venv`、`.venv-asr` 和系统 `python3`。
 
@@ -168,10 +169,10 @@ netstat -ano | findstr :8421
 
 ### 小组其他人只想看数字人页面
 
-不需要凭据，直接运行：
+不需要凭据，直接运行本地 UI 降级演示档：
 
 ```bash
-python start-psyche.py --no-creds
+python start-psyche.py --profile local-ui --no-creds
 ```
 
 ## 7. 相关文件

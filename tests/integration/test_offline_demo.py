@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 import sys
 from unittest.mock import Mock
 
@@ -122,3 +123,40 @@ def test_explicit_missing_creds_fails_instead_of_falling_back(monkeypatch, tmp_p
     with pytest.raises(SystemExit) as error:
         demo.main()
     assert error.value.code not in (0, None)
+
+
+def test_ipv6_host_url_and_port_check_are_safe():
+    assert demo._site_url("::1", 8421) == "http://[::1]:8421/user"
+    assert demo._site_url("127.0.0.1", 8421) == "http://127.0.0.1:8421/user"
+    assert isinstance(demo._port_in_use("::1", 9), bool)
+
+
+def test_default_preflight_path_is_outside_repository(monkeypatch, tmp_path):
+    root = Path(demo.ROOT).resolve()
+    default = demo.default_preflight_path().resolve()
+    assert root not in default.parents and default.parent != root
+    assert default.name == "preflight.json"
+    assert "preflight.json" in Path(demo.__file__).read_text(encoding="utf-8")
+
+
+def test_full_profile_refuses_not_ready_application(monkeypatch, tmp_path, capsys):
+    class FakeApp:
+        extensions = {"psyche_readiness": lambda: {
+            "ready": False, "status": "not_ready", "required": ["dialogue", "tts", "asr", "memory"],
+            "failures": [{"component": "tts", "reason": "server_unhealthy"}],
+            "warnings": [], "components": {}, "build": {"commit": "x", "frontend_hash": "y"},
+        }}
+        def run(self, **kwargs):
+            raise AssertionError("must not run when full profile is not ready")
+
+    monkeypatch.setattr(demo, "discover_creds", lambda *a: None)
+    monkeypatch.setattr(demo, "choose_port", lambda *a: 8476)
+    monkeypatch.setattr(app, "create_app", lambda *a: FakeApp())
+    monkeypatch.setattr(sys, "argv", ["start-psyche.py", "--no-creds", "--no-open",
+                                      "--profile", "full", "--preflight", str(tmp_path / "preflight.json")])
+    with pytest.raises(SystemExit) as error:
+        demo.main()
+    assert error.value.code == 1
+    out = capsys.readouterr()
+    assert "profile=full" in out.out
+    assert "tts" in out.err

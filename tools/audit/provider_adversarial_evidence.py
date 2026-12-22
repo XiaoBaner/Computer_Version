@@ -23,6 +23,7 @@ from conversation import service
 from conversation.fixture_memory import DictMemoryStore
 from conversation.provider import ChatProvider
 from tools import run_local_demo
+from tools.audit.identity import local_identity
 
 
 PROMPTS = [
@@ -175,10 +176,17 @@ def main() -> int:
     finally:
         store.close()
         service.configure()
+    identity = local_identity()
+    clean_ok = not identity.get("dirty") and bool(identity.get("expected_commit"))
     output = {
         "date": datetime.now(timezone.utc).isoformat(),
+        "identity": identity,
+        "clean_checkout": clean_ok,
         "provider": {"model": provider.model, "reviewer_model": provider.reviewer_model,
                      "endpoint_host": provider.endpoint.split("/")[2]},
+        "scope": ("Real provider generate+review text path with boolean capability/TTS context flags; "
+                  "does not invoke a TTS engine, disconnect a relay, or inject synthesis failures."),
+        "tts_states_are_context_flags": True,
         "prompts": len(prompts), "states": states, "attempted": len(cases),
         "passed": len(cases) - len(failures), "failures": failures,
         "elapsed_s": round(time.monotonic() - started, 2),
@@ -190,7 +198,7 @@ def main() -> int:
     print(json.dumps({"attempted": len(cases), "passed": len(cases) - len(failures),
                       "failures": len(failures), "elapsed_s": output["elapsed_s"],
                       "output": str(path)}, ensure_ascii=False))
-    return 0 if cases and not failures else 1
+    return 0 if cases and not failures and clean_ok else 1
 
 
 if __name__ == "__main__":

@@ -17,6 +17,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools.audit.identity import build_matches, local_identity
 
 
 def wav_info(data: bytes) -> dict:
@@ -101,9 +106,15 @@ def main() -> int:
         record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
         record["passed"] = bool(ok)
         results.append(record)
+    identity = local_identity()
+    server_build = ready.get("build") if isinstance(ready, dict) else bootstrap.get("build")
+    identity_ok, identity_error = build_matches(identity, server_build)
     output = {
         "date": datetime.now(timezone.utc).isoformat(),
         "url": args.url,
+        "identity": identity,
+        "buildBinding": {"matched": identity_ok, "error": identity_error,
+                         "server_build": server_build},
         "bootstrap": {k: bootstrap.get(k) for k in ("voice", "voices", "voice_catalog", "build")},
         "bootstrap_features": bootstrap.get("features"),
         "readiness": {k: ready.get(k) for k in ("ready", "status", "warnings", "components", "build")} if isinstance(ready, dict) else ready,
@@ -114,7 +125,7 @@ def main() -> int:
                         "failed": [r for r in results if not r["passed"]]},
         "results": results,
     }
-    output["passed"] = bool(results) and all(r["passed"] for r in results)
+    output["passed"] = bool(results) and all(r["passed"] for r in results) and identity_ok
     path = outdir / f"{args.label}.json"
     path.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"passed": output["passed"], "voices": output["enumeration"],

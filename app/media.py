@@ -7,6 +7,7 @@ from functools import partial
 from importlib.util import find_spec
 from os import environ
 from queue import Full
+import threading
 from time import monotonic
 
 from voice import asr, lab, tts
@@ -98,19 +99,38 @@ class Media:
     voice_catalog: tuple = ()
     tts_status: dict = field(default_factory=dict)
     asr_status: dict = field(default_factory=dict)
+    tts_config: dict = field(default_factory=dict, repr=False)
+    _tts_lock: object = field(default_factory=threading.RLock, repr=False)
+    _tts_probe: dict = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_environment(cls, logger):
         backend = environ.get("VOICE_ASR_BACKEND")
+        backend_name = (backend or "").strip()
         open_asr = None
-        asr_status = {"backend": backend or None, "status": "unavailable", "reason": "not_configured"}
-        if backend:
+        if not backend_name:
+            asr_status = {"backend": None, "status": "unavailable", "configured": False,
+                          "verified": False, "ready": False, "reason": "not_configured"}
+        elif backend_name.lower() == "fixture":
+            # The fixture is a documented test double, never production readiness.
             try:
-                asr.warmup(backend)
-                open_asr = partial(asr.open_stream, backend=backend)
-                asr_status = {"backend": backend, "status": "ready", "reason": None}
+                asr.warmup(backend_name)
+                open_asr = partial(asr.open_stream, backend=backend_name)
+            except Exception:
+                open_asr = None
+            asr_status = {"backend": backend_name, "status": "test_only", "test_only": True,
+                          "configured": True, "verified": False, "ready": False,
+                          "reason": "test_only_backend"}
+        else:
+            try:
+                asr.warmup(backend_name)
+                open_asr = partial(asr.open_stream, backend=backend_name)
+                asr_status = {"backend": backend_name, "status": "ready",
+                              "configured": True, "verified": True, "ready": True,
+                              "reason": None}
             except Exception as exc:
-                asr_status = {"backend": backend, "status": "unavailable",
+                asr_status = {"backend": backend_name, "status": "unavailable",
+                              "configured": True, "verified": False, "ready": False,
                               "reason": type(exc).__name__}
                 logger.warning("ASR 预热失败，当前仅可用键盘输入。")
         synthesize = None
@@ -119,54 +139,67 @@ class Media:
         default_cloud = environ.get("PSYCHE_TTS_VOICE")
         cloud_voices = {}
         voice_catalog = ()
-        tts_status = {"backend": None, "status": "unavailable", "reason": "not_configured"}
-        # 语音后端：lab=实验室 IndexTTS-2.5，cloud=百炼 CosyVoice，auto=先探活再决定。
-        # auto 让同一份代码在“能连实验室”和“只带云端凭据”的机器上都能跑；
-        # HTTP 200 但 loaded=false / worker 死亡不算可用，继续回退或诚实报不可用。
-        tts_backend = (environ.get("PSYCHE_TTS_BACKEND") or "auto").strip().lower()
+        backend_pref = (environ.get("PSYCHE_TTS_BACKEND") or "auto").strip().lower()
+        if backend_pref not in {"lab", "cloud", "auto"}:
+            backend_pref = "auto"
+        cloud_model = environ.get("PSYCHE_TTS_CLOUD_MODEL", "").strip()
+        cloud_configured = bool(environ.get("DASHSCOPE_API_KEY")
+                                and environ.get("DASHSCOPE_API_HOST")
+                                and find_spec("dashscope"))
+        tts_config = {
+            "backend_pref": backend_pref,
+            "lab_recovery": backend_pref in {"lab", "auto"},
+            "cloud_configured": cloud_configured,
+            "cloud_model": cloud_model or None,
+        }
+        tts_status = {"backend": None, "status": "unavailable", "configured": False,
+                      "verified": False, "ready": False, "reason": "not_configured",
+                      "available_voices": []}
+
         lab_info = None
         lab_catalog = []
-        if tts_backend in {"auto", "lab"}:
+        if backend_pref in {"auto", "lab"}:
             try:
-                lab_info = lab.health(timeout_s=1.5 if tts_backend == "auto" else 2.0)
+                lab_info = lab.health(timeout_s=1.5 if backend_pref == "auto" else 2.0)
             except Exception as exc:
                 lab_info = {"ok": False, "loaded": False, "error": type(exc).__name__}
             lab_catalog, lab_info = lab.voice_catalog(lab_info)
             lab_available = [entry for entry in lab_catalog if entry["available"]]
-            if tts_backend == "auto":
-                tts_backend = "lab" if lab_available else "cloud"
-            elif not lab_available:
-                tts_backend = "lab"
-        if tts_backend == "lab":
-            # 实验室 IndexTTS-2.5：模型常驻 2×5090，本机只收发 PCM。
-            # 首包实测 1–2 s；外层 17 s 交付期限只做卡死兜底。
+            chosen = "lab" if backend_pref == "lab" or lab_available else "cloud"
+        else:
+            chosen = "cloud"
+        if chosen == "lab":
             voice_catalog = tuple(lab_catalog)
             available = [entry for entry in voice_catalog if entry["available"]]
-            if available:
+            queue = lab_info.get("queue") if isinstance(lab_info, dict) else None
+            worker_alive = queue.get("worker_alive") if isinstance(queue, dict) else None
+            if available and worker_alive is True:
                 synthesize = partial(lab.synthesize)
                 voices = tuple({"id": e["id"], "name": e["name"]} for e in available)
                 default_voice = voices[0]["id"] if voices else None
-                queue = lab_info.get("queue") if isinstance(lab_info, dict) else None
                 tts_status = {
                     "backend": "lab", "status": "ready", "reason": None,
+                    "configured": True, "verified": True, "ready": True,
                     "loaded": lab_info.get("loaded") is True,
-                    "worker_alive": queue.get("worker_alive") if isinstance(queue, dict) else None,
+                    "worker_alive": True,
                     "available_voices": [e["id"] for e in available],
                 }
             else:
+                healthy = (isinstance(lab_info, dict) and lab_info.get("ok") is True
+                           and lab_info.get("loaded") is True and worker_alive is True)
                 tts_status = {
-                    "backend": "lab", "status": "unavailable",
-                    "reason": ("server_unhealthy" if not (isinstance(lab_info, dict)
-                               and lab_info.get("ok") is True and lab_info.get("loaded") is True)
-                               else "no_deployed_voices"),
+                    "backend": "lab", "status": "unavailable", "configured": True,
+                    "verified": False, "ready": False,
+                    "reason": ("worker_not_alive" if (isinstance(lab_info, dict)
+                               and lab_info.get("ok") is True
+                               and lab_info.get("loaded") is True)
+                               else ("server_unhealthy" if not healthy else "no_deployed_voices")),
                     "detail": lab_info.get("error") if isinstance(lab_info, dict) else None,
+                    "loaded": bool(lab_info.get("loaded")) if isinstance(lab_info, dict) else False,
+                    "worker_alive": worker_alive,
                     "available_voices": [],
                 }
-        elif (environ.get("DASHSCOPE_API_KEY") and environ.get("DASHSCOPE_API_HOST")
-                and find_spec("dashscope")):
-            # 首包按 8 s 兜底，由 provider 先报自己的超时；外层的 17 s
-            # 交付期限再兜底一次。旧的 3 s 会把正常长句误判成不可用。
-            cloud_model = environ.get("PSYCHE_TTS_CLOUD_MODEL", "").strip()
+        elif cloud_configured:
             cloud_kwargs = {"timeout_s": 20, "first_packet_timeout_s": 8}
             if cloud_model:
                 cloud_kwargs["model"] = cloud_model
@@ -183,22 +216,128 @@ class Media:
                 "model": v["voice"], "backend": "cloud", "ref": None,
                 "deployed": True, "available": True,
                 "role_group": VOICE_ROLE_GROUP.get(v["id"], "all"),
-                "health": "ready", "reason": None,
+                "health": "configured", "reason": None,
             } for v in catalog)
             tts_status = {
-                "backend": "cloud", "status": "ready" if voices else "unavailable",
+                "backend": "cloud", "status": "configured" if voices else "unavailable",
+                "configured": True, "verified": False, "ready": False,
                 "reason": None if voices else "no_voices",
                 "available_voices": [v["id"] for v in voices],
             }
-        elif tts_backend == "cloud":
-            tts_status = {"backend": "cloud", "status": "unavailable",
+        else:
+            tts_status = {"backend": "cloud", "status": "unavailable", "configured": False,
+                          "verified": False, "ready": False,
                           "reason": "credentials_or_sdk_missing", "available_voices": []}
-        trim_silence = (tts_status.get("status") == "ready"
+        trim_silence = (tts_status.get("ready") is True
                         and tts_status.get("backend") == "lab"
                         and environ.get("PSYCHE_TTS_TRIM_SILENCE", "").strip() == "1")
         return cls(open_asr, synthesize, voices, default_voice, default_cloud, cloud_voices,
                    trim_silence=trim_silence, voice_catalog=voice_catalog,
-                   tts_status=tts_status, asr_status=asr_status)
+                   tts_status=tts_status, asr_status=asr_status, tts_config=tts_config)
+
+    def refresh_tts_readiness(self):
+        """Re-probe the configured backend and recover/disable synth dynamically.
+
+        Lab relay recovery reattaches labs.synthesize; cloud verification runs a
+        tiny real synthesis (cached 300 s) so configured != verified != ready.
+        Manual test Media objects with no tts_config are left untouched.
+        """
+        with self._tts_lock:
+            status = dict(self.tts_status or {})
+            config = self.tts_config or {}
+            if not config:
+                if not status and self.synthesize is not None:
+                    status = {"status": "ready", "configured": True, "verified": True,
+                              "ready": True, "reason": None,
+                              "available_voices": [v["id"] for v in self.voices]}
+                elif status and "ready" not in status:
+                    ready = bool(self.synthesize is not None
+                                 and status.get("status") == "ready")
+                    status.update({"configured": True, "verified": ready, "ready": ready})
+                self.tts_status = status
+                return status
+            lab_candidate = bool(config.get("lab_recovery"))
+            if lab_candidate and (status.get("backend") == "lab"
+                                  or (self.synthesize is None and status.get("backend") != "cloud")):
+                try:
+                    info = lab.health(timeout_s=1.0)
+                except Exception as exc:
+                    info = {"ok": False, "loaded": False, "error": type(exc).__name__}
+                catalog, info = lab.voice_catalog(info)
+                available = [entry for entry in catalog if entry["available"]]
+                queue = info.get("queue") if isinstance(info, dict) else None
+                worker_alive = queue.get("worker_alive") if isinstance(queue, dict) else None
+                if available and worker_alive is True and info.get("loaded") is True:
+                    self.voice_catalog = tuple(catalog)
+                    self.voices = tuple({"id": e["id"], "name": e["name"]} for e in available)
+                    self.default_voice = self.voices[0]["id"] if self.voices else None
+                    self.cloud_voices = {}
+                    self.synthesize = partial(lab.synthesize)
+                    self.trim_silence = environ.get("PSYCHE_TTS_TRIM_SILENCE", "").strip() == "1"
+                    status = {"backend": "lab", "status": "ready", "reason": None,
+                              "configured": True, "verified": True, "ready": True,
+                              "loaded": True, "worker_alive": True,
+                              "available_voices": [e["id"] for e in available],
+                              "probed_at": round(monotonic(), 3)}
+                else:
+                    if status.get("backend") == "lab":
+                        self.synthesize = None
+                        self.voices = ()
+                        self.default_voice = None
+                        self.trim_silence = False
+                        self.cloud_voices = {}
+                    self.voice_catalog = tuple(catalog)
+                    healthy_loaded = (isinstance(info, dict) and info.get("ok") is True
+                                      and info.get("loaded") is True and worker_alive is True)
+                    reason = ("worker_not_alive" if (isinstance(info, dict)
+                              and info.get("ok") is True and info.get("loaded") is True)
+                              else ("server_unhealthy" if not healthy_loaded
+                                    else "no_deployed_voices"))
+                    status = {"backend": "lab", "status": "unavailable",
+                              "configured": True, "verified": False, "ready": False,
+                              "reason": reason, "loaded": bool(info.get("loaded"))
+                              if isinstance(info, dict) else False,
+                              "worker_alive": worker_alive, "available_voices": [],
+                              "probed_at": round(monotonic(), 3)}
+            elif status.get("backend") == "cloud":
+                if self.synthesize is not None and self.voices:
+                    now = monotonic()
+                    cache = self._tts_probe
+                    if not cache.get("verified") or now - cache.get("at", 0) > 300:
+                        ok, error = False, None
+                        gen = None
+                        try:
+                            voice = self.cloud_voice(self.default_voice)
+                            gen = self.synthesize("你好。", "neutral", lambda: False,
+                                                  speech_rate=1.0, voice=voice)
+                            pcm, hz = next(iter(gen))
+                            ok = (isinstance(pcm, (bytes, bytearray)) and len(pcm) > 0
+                                  and hz in (16000, 22050, 24000))
+                        except Exception as exc:
+                            error = type(exc).__name__
+                        finally:
+                            close = getattr(gen, "close", None)
+                            if callable(close):
+                                try:
+                                    close()
+                                except Exception:
+                                    pass
+                        self._tts_probe = {"verified": ok, "at": now, "error": error}
+                    verified = bool(self._tts_probe.get("verified"))
+                    status = {**status, "configured": True, "verified": verified,
+                              "ready": verified,
+                              "status": "ready" if verified else "unavailable",
+                              "reason": None if verified else "cloud_probe_failed",
+                              "error": self._tts_probe.get("error"),
+                              "available_voices": [v["id"] for v in self.voices] if verified else [],
+                              "probed_at": round(self._tts_probe.get("at", now), 3)}
+                else:
+                    status = {**status, "configured": bool(config.get("cloud_configured")),
+                              "verified": False, "ready": False,
+                              "status": "unavailable",
+                              "reason": status.get("reason") or "cloud_not_configured"}
+            self.tts_status = status
+            return status
 
     def cloud_voice(self, voice_id=None):
         """会话里选的音色 id → 后端实际音色。

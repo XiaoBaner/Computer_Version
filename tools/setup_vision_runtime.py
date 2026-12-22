@@ -17,11 +17,14 @@ import argparse
 import hashlib
 import io
 import json
+import sys
 import tarfile
 from pathlib import Path
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 DEST = ROOT / "vision" / "runtime" / "models"
 
 PACKAGE_NAME = "mediapipe-tasks-vision-0.10.22-rc.20250304.tgz"
@@ -48,13 +51,10 @@ PACKAGE_FILES = {
 }
 # Classic worker importScripts needs a global `Vision`; the package ships only
 # ESM/CJS. This deterministic wrapper exposes `self.Vision` from the pinned CJS.
+from tools.model_hashes import VISION_MODEL_HASHES
 WRAPPER_FILE = "vendor/vision_bundle.js"
-WRAPPER_SHA256 = "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a"
-REQUIRED_FILES = {
-    **{name: digest for name, (_, digest) in PACKAGE_FILES.items()},
-    WRAPPER_FILE: WRAPPER_SHA256,
-    MODEL_NAME: MODEL_SHA256,
-}
+WRAPPER_SHA256 = VISION_MODEL_HASHES[WRAPPER_FILE]
+REQUIRED_FILES = dict(VISION_MODEL_HASHES)
 
 
 def sha256_bytes(data: bytes) -> str:

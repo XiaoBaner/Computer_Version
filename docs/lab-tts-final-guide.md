@@ -116,21 +116,20 @@ python3 -m venv .venv
 
 `PSYCHE_TTS_URL` 默认 `http://127.0.0.1:8430`（SSH 隧道默认端口）。如果设置了 `PSYCHE_TTS_TOKEN`，客户端会在 `/tts` 和取消请求中发送 `Authorization: Bearer <token>`；**令牌只从环境变量或本机忽略文件读取，绝不写入仓库文档/代码**。
 
-### 3.2 方式 A：直接连接实验室 relay（推荐，需在实验室网络内）
+### 3.2 方式 A：安全连接实验室 relay（HTTPS 或本机 SSH 隧道）
 
-语音线提供的实验室 relay 地址：
+语音线 relay 主机为 `10.156.0.14:5041`。**`voice/lab.py` 的安全门禁要求：设置 `PSYCHE_TTS_TOKEN` 时，非回环地址必须使用 HTTPS；明文 HTTP 只允许 `127.0.0.1/localhost/::1`。** 因此不要按旧文档把 `http://10.156.0.14:5041` 直接配合令牌使用，二选一：
 
-```text
-http://10.156.0.14:5041
-```
+- relay 提供 TLS 时：`https://10.156.0.14:5041`（证书需受本机信任）；
+- 更常用的本机 SSH 隧道：`http://127.0.0.1:18440`（见 3.3；带令牌的 loopback HTTP 允许）。
 
 令牌请向语音线负责人（王皓）单独获取，不要转发到群文件或提交到 git。
 
-**Windows PowerShell（仅当前终端生效）：**
+**Windows PowerShell（仅当前终端生效，按实际 HTTPS 地址或隧道端口替换）：**
 
 ```powershell
 $env:PSYCHE_TTS_BACKEND = "lab"
-$env:PSYCHE_TTS_URL = "http://10.156.0.14:5041"
+$env:PSYCHE_TTS_URL = "http://127.0.0.1:18440"
 $env:PSYCHE_TTS_TOKEN = "<向语音线获取，不要提交>"
 ```
 
@@ -138,7 +137,7 @@ $env:PSYCHE_TTS_TOKEN = "<向语音线获取，不要提交>"
 
 ```bash
 export PSYCHE_TTS_BACKEND=lab
-export PSYCHE_TTS_URL="http://10.156.0.14:5041"
+export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 export PSYCHE_TTS_TOKEN="<向语音线获取，不要提交>"
 ```
 
@@ -210,21 +209,24 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 
 注意：云端回退使用 DashScope 复刻音色，**不等同于**实验室 IndexTTS-2.5 的三个音色和下述情绪/叠字/笑声调校。要测试王皓的语音调整，请使用方式 A 或 B。
 
-### 3.5 方式 D：完全不联网的本地体验
+### 3.5 方式 D：本地 UI 降级演示档（`--profile local-ui`）
 
-不设置任何语音/云端凭据即可启动：
+启动器有两个明确档位，自检也使用同名 `--profile`：
+
+- `--profile full`（启动器默认）：完整语音答辩，要求 dialogue/TTS/真实 ASR（fixture 永远不算）就绪，否则非零退出；
+- `--profile local-ui`：本地 UI 降级演示，不设置语音/云端凭据也能启动页面、文字输入、摄像头视觉（本地模型已安装时）/照片数字人与记忆 UI；缺失的外部能力在 `/ready` 中标为不可用，TTS 不可用时仍显示字幕。
 
 ```powershell
 # Windows
-.\start-psyche.cmd --no-creds
+.\start-psyche.cmd --profile local-ui --no-creds
 ```
 
 ```bash
 # macOS / Linux
-./start-psyche.command --no-creds
+./start-psyche.command --profile local-ui --no-creds
 ```
 
-此时页面、摄像头视觉、内置安全短句和记忆 UI 可用；TTS 不可用时仍显示字幕。还可以使用 `python start-psyche.py --offline`（PR #51 已合入；不会读取凭据、不会加载外部生成/语音/视觉）。
+还可以使用 `python start-psyche.py --profile local-ui --offline`（不读取凭据、不加载外部生成/语音/视觉）。
 
 ---
 
@@ -240,7 +242,7 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 终端会打印实际地址，例如：
 
 ```text
-数字人页：http://127.0.0.1:8421/web/avatar-preview/index.html?live=1
+数字人页：http://127.0.0.1:8421/user
 ```
 
 浏览器打开该地址；首次使用在浏览器弹窗中允许摄像头/麦克风。端口 8421 被占用时会直接报错退出，不会自动顺延；先停掉旧服务，或用 `--port` / `PSYCHE_PORT` 显式指定另一个空闲端口。
@@ -252,10 +254,12 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 | `--check` | 只检查 Python 依赖，不启动服务 |
 | `--no-open` | 启动但不自动打开浏览器 |
 | `--port 8424` | 指定端口（被占用报错） |
-| `--no-creds` | 跳过凭据 CSV，保留当前环境变量 |
-| `--creds PATH` | 指定 DashScope 凭据 CSV |
-| `--host 0.0.0.0` | 允许局域网访问（需自行处理防火墙/HTTPS） |
-| `--offline` | 仅本地文字，禁用外部生成、语音和视觉（PR #51 已合入） |
+| `--profile full` / `--profile local-ui` | 完整语音答辩 / 本地 UI 降级演示（`--allow-degraded` 等价 local-ui） |
+| `--no-creds` | 跳过凭据 CSV，保留当前环境变量（本地看页面请配 `--profile local-ui`） |
+| `--creds PATH` | 指定 DashScope 凭据 CSV（显式指定优先于环境变量） |
+| `--host` | 仅接受回环地址 `127.0.0.1` / `localhost` / `::1`，拒绝局域网明文 HTTP，IPv6 会自动加方括号 |
+| `--preflight PATH` | preflight.json 输出路径；默认写入用户目录 `~/.psyche/`，不污染工作树 |
+| `--offline` | 仅本地文字/页面，禁用外部生成、语音和视觉（等同本地 UI 降级档） |
 
 ### 4.2 启动后的三项检查
 
@@ -268,9 +272,12 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 
 2. 语音健康（实验室方式 A/B；若使用 `--probe-tts` 已检查可重复）：
 
-   ```bash
-   curl -s http://10.156.0.14:5041/health
+   ```powershell
+   # 方式 A：HTTPS relay 或本机隧道（按配置的 PSYCHE_TTS_URL 替换；不要把令牌放进 URL）
+   curl -s http://127.0.0.1:18440/health
    ```
+
+   同时查看应用就绪：`curl -s http://127.0.0.1:8421/ready`（503 表示必要项或模型完整性未通过）。
 
    期望包含 `"ok":true,"loaded":true,"sample_rate":22050`，且 `voices` 含 `B`、`01`、`13`，`models` 含 `base`、`lora01`，`worker_alive:true`。
 
@@ -381,13 +388,13 @@ PowerShell：
 ```powershell
 $headers = @{ Authorization = "Bearer $env:PSYCHE_TTS_TOKEN"; "Content-Type" = "application/json" }
 $body = '{"text":"慢慢来，好好休息。","voice":"B","emo":"calm","alpha":0.4,"duration_factor":0.952}'
-Invoke-WebRequest -Method Post -Uri "http://10.156.0.14:5041/tts" -Headers $headers -Body $body -OutFile reply.pcm
+Invoke-WebRequest -Method Post -Uri "$env:PSYCHE_TTS_URL/tts" -Headers $headers -Body $body -OutFile reply.pcm
 ```
 
 macOS / Linux：
 
 ```bash
-curl -s -X POST "http://10.156.0.14:5041/tts" \
+curl -s -X POST "$PSYCHE_TTS_URL/tts" \
   -H "Authorization: Bearer $PSYCHE_TTS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text":"慢慢来，好好休息。","voice":"B","emo":"calm","alpha":0.4,"duration_factor":0.952}' \
@@ -400,7 +407,7 @@ curl -s -X POST "http://10.156.0.14:5041/tts" \
 
 ## 6. 数字人与视觉联调要点
 
-- 页面地址：`http://127.0.0.1:<端口>/web/avatar-preview/index.html?live=1`；
+- 正式入口：用户界面 `http://127.0.0.1:<端口>/user`，答辩技术面板 `http://127.0.0.1:<端口>/demo`（旧 `/web/avatar-preview/index.html?live=1` 仅作回滚，不再推荐）；
 - 摄像头推理在浏览器内完成，原始视频不上传；拒绝摄像头权限时页面仍可文字/语音使用；
 - 视觉状态通过 `affect_state` / `model_result` 事件进入回合层，仅作为弱线索调整语气/停顿，**不单独给用户下结论**；
 - 视觉质量不可用或用户撤回摄像头时，进行中的表情事件会显式收尾并发送 `unavailable`，不会留下悬挂的 `start`（PR #52 集成交付的行为）；
@@ -452,7 +459,7 @@ ASR 是可选增强；不装时使用文字输入即可。FunASR/torch 包较大
 ## 9. 部署复验清单（组员每人一份）
 
 - [ ] 干净 `git clone` 到新目录（不是 ZIP）
-- [ ] 运行 `devpack/setup.ps1` 或 `devpack/setup.sh`，`check_env.py` 退出码 0
+- [ ] 运行 `devpack/setup.ps1` 或 `devpack/setup.sh`，`check_env.py --profile local-ui` 退出码 0
 - [ ] 按第 3 节配置实验室语音（或明确记录使用云端/离线模式）
 - [ ] `check_env.py --probe-tts` 通过，`/health` 显示 `loaded=true`、三音色、队列空闲
 - [ ] 启动 `start-psyche.cmd` / `start-psyche.command` / `start-psyche.py`

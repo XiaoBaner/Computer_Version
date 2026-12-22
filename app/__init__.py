@@ -23,6 +23,7 @@ from .media import Media
 from .transport import SessionRegistry, serve
 from voice import lab
 from voice.catalog import ROLE_IDS, ROLE_VOICE_GROUP, allowed_voice_ids
+from tools.model_hashes import PHOTO_MODEL_HASHES, VISION_MODEL_HASHES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,17 +57,24 @@ def _commit_sha(configured=None):
 
 
 def build_info(configured_commit=None):
+    # Normalize line endings before hashing so Git LF blobs and Windows CRLF
+    # checkouts produce the same build identity; bind the expected commit too.
     digest = hashlib.sha256()
+    sources = {}
     for name in _FRONTEND_BUILD_FILES:
         path = ROOT / name
         digest.update(name.encode("utf-8"))
         try:
-            digest.update(path.read_bytes())
+            content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         except OSError:
-            digest.update(b"<missing>")
+            content = b"<missing>"
+        digest.update(content)
+        sources[name] = hashlib.sha256(content).hexdigest()[:16]
     return {
         "commit": _commit_sha(configured_commit),
         "frontend_hash": digest.hexdigest()[:16],
+        "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+        "source_manifest": sources,
         "started_at": round(time.time(), 3),
     }
 
@@ -92,9 +100,9 @@ def _hash_file(path):
     return _HASH_CACHE[key]
 
 
-def _model_group(root, names):
-    missing, files = [], {}
-    for name in names:
+def _model_group(root, expected_hashes):
+    missing, mismatched, files = [], [], {}
+    for name, expected in expected_hashes.items():
         path = Path(root) / name
         try:
             size = path.stat().st_size
@@ -103,8 +111,13 @@ def _model_group(root, names):
         if size <= 0 or not path.is_file():
             missing.append(name)
             continue
-        files[name] = {"size": size, "sha256": _hash_file(path)}
-    return {"ready": not missing, "missing": missing, "files": files}
+        actual = _hash_file(path)
+        files[name] = {"size": size, "sha256": actual, "expected_sha256": expected}
+        if expected is not None and actual != expected:
+            mismatched.append(name)
+    return {"ready": not missing and not mismatched,
+            "missing": missing, "mismatched": mismatched, "files": files,
+            "expected_hashes": {k: v for k, v in expected_hashes.items() if v}}
 
 
 def create_app(config=None):
@@ -256,140 +269,139 @@ def create_app(config=None):
         return send_from_directory(ROOT / "vision", name, mimetype=mimetype)
 
     def readiness():
-        """Live dependency readiness; files/health are re-checked on each call."""
+        """Live dependency readiness; files/health/cloud probes re-checked per call."""
         policy = service.health()
+        provider = service.provider_readiness()
         photo_models = _model_group(
-            ROOT / "web" / "avatar-preview" / "forge" / "models",
-            ("vision_bundle.mjs", "face_landmarker.task", "selfie_segmenter.tflite",
-             "wasm/vision_wasm_internal.js", "wasm/vision_wasm_internal.wasm",
-             "wasm/vision_wasm_nosimd_internal.js", "wasm/vision_wasm_nosimd_internal.wasm"),
-        )
+            Path(app.config.get("PHOTO_MODEL_ROOT")
+                 or (ROOT / "web" / "avatar-preview" / "forge" / "models")),
+            PHOTO_MODEL_HASHES)
         vision_models = _model_group(
-            ROOT / "vision" / "runtime" / "models",
-            ("vendor/vision_bundle.mjs", "vendor/vision_bundle.cjs",
-             "vendor/vision_bundle.js", "face_landmarker.task",
-             "wasm/vision_wasm_internal.js", "wasm/vision_wasm_internal.wasm",
-             "wasm/vision_wasm_nosimd_internal.js", "wasm/vision_wasm_nosimd_internal.wasm"),
-        )
+            Path(app.config.get("VISION_MODEL_ROOT")
+                 or (ROOT / "vision" / "runtime" / "models")),
+            VISION_MODEL_HASHES)
         scene_model = _model_group(
-            ROOT / "web" / "avatar-preview" / "places365",
-            ("ort.wasm.min.mjs", "ort-wasm-simd-threaded.wasm", "places365.onnx", "labels.json"),
+            Path(app.config.get("SCENE_MODEL_ROOT")
+                 or (ROOT / "web" / "avatar-preview" / "places365")),
+            {"ort.wasm.min.mjs": None, "ort-wasm-simd-threaded.wasm": None,
+             "places365.onnx": None, "labels.json": None},
         )
-        tts_status = dict(media.tts_status or {})
-        live_voice_catalog = list(media.voice_catalog)
-        if tts_status.get("backend") == "lab":
-            # Re-probe the relay so loaded:false / dead worker / stopped relay
-            # is reflected without restarting the web process.
-            try:
-                info = lab.health(timeout_s=1.0)
-            except Exception as exc:
-                info = {"ok": False, "loaded": False, "error": type(exc).__name__}
-            refreshed, info = lab.voice_catalog(info)
-            available = [entry for entry in refreshed if entry["available"]]
-            live_voice_catalog = refreshed
-            if available and info.get("loaded") is True and info.get("ok") is True:
-                queue = info.get("queue") if isinstance(info.get("queue"), dict) else {}
-                tts_status = {**tts_status, "status": "ready", "reason": None,
-                              "loaded": True,
-                              "worker_alive": queue.get("worker_alive"),
-                              "available_voices": [e["id"] for e in available]}
-            else:
-                tts_status = {**tts_status, "status": "unavailable",
-                              "reason": "server_unhealthy" if not available else "not_ready",
-                              "loaded": bool(info.get("loaded")),
-                              "worker_alive": (info.get("queue") or {}).get("worker_alive")
-                              if isinstance(info.get("queue"), dict) else None,
-                              "available_voices": []}
-        tts_ready = bool(media.synthesize is not None and (
-            not tts_status or tts_status.get("status") == "ready"))
-        if not tts_status:
-            tts_status = {"status": "ready" if tts_ready else "unavailable",
-                          "reason": None if tts_ready else "not_configured"}
-        available_voice_ids = list(tts_status.get("available_voices")
-                                   or ([] if not tts_ready else [v["id"] for v in media.voices]))
+        tts_status = (media.refresh_tts_readiness()
+                      if hasattr(media, "refresh_tts_readiness")
+                      else dict(media.tts_status or {}))
+        if not isinstance(tts_status, dict):
+            tts_status = dict(media.tts_status or {})
+        tts_ready = bool(tts_status.get("ready") is True and media.synthesize is not None)
+        available_voice_ids = list(tts_status.get("available_voices") or [])
+        if not available_voice_ids and tts_ready:
+            available_voice_ids = [v["id"] for v in media.voices]
         available_voice_set = set(available_voice_ids)
-        live_voices = [v for v in media.voices if v["id"] in available_voice_set] if tts_ready else []
+        live_voices = ([v for v in media.voices if v["id"] in available_voice_set]
+                       if tts_ready else [])
+        live_voice_catalog = list(media.voice_catalog)
         asr_status = dict(media.asr_status or {})
-        asr_ready = media.open_asr is not None
         if not asr_status:
-            asr_status = {"status": "ready" if asr_ready else "unavailable",
+            asr_ready = media.open_asr is not None
+            asr_status = {"backend": None, "status": "ready" if asr_ready else "unavailable",
+                          "configured": asr_ready, "verified": asr_ready, "ready": asr_ready,
+                          "test_only": False,
                           "reason": None if asr_ready else "not_configured"}
-        dialogue_ready = bool(policy.get("generator_configured")
-                              and policy.get("reviewer_configured"))
-        def _group_state(group):
-            return "ready" if group["ready"] else "unavailable"
-
+        else:
+            asr_ready = bool(media.open_asr is not None
+                             and asr_status.get("ready") is not False
+                             and asr_status.get("status") not in ("test_only", "unavailable"))
+            asr_status = {**asr_status, "configured": bool(asr_status.get("configured", True)),
+                          "verified": bool(asr_status.get("verified", asr_ready)),
+                          "ready": asr_ready}
+        dialogue_ready = bool(provider.get("ready"))
+        dialogue = {**provider, "ready": dialogue_ready,
+                    "state": "ready" if dialogue_ready else (
+                        "degraded" if provider.get("configured") else "unavailable"),
+                    "reason": provider.get("reason") if not dialogue_ready else None}
+        photo_reason = (None if photo_models["ready"] else
+                        ("model_hash_mismatch" if photo_models["mismatched"]
+                         else "missing_local_models"))
+        vision_reason = (None if vision_models["ready"] else
+                         ("model_hash_mismatch" if vision_models["mismatched"]
+                          else "missing_local_models"))
+        scene_reason = None if scene_model["ready"] else "missing_local_models"
         components = {
             "app": {
-                "ready": True, "state": "ready", "commit": build["commit"],
-                "frontend_hash": build["frontend_hash"], "started_at": build["started_at"],
+                "ready": True, "state": "ready", "configured": True, "verified": True,
+                "commit": build["commit"], "frontend_hash": build["frontend_hash"],
+                "started_at": build["started_at"],
             },
             "photo_avatar": {
                 "ready": photo_models["ready"],
                 "state": "ready" if photo_models["ready"] else "unavailable",
-                "reason": None if photo_models["ready"] else "missing_local_models",
-                "missing": photo_models["missing"], "files": photo_models["files"],
+                "configured": True, "verified": photo_models["ready"],
+                "reason": photo_reason, "missing": photo_models["missing"],
+                "mismatched": photo_models["mismatched"], "files": photo_models["files"],
+                "expected_hashes": photo_models["expected_hashes"],
                 "mode": "local-mediapipe" if photo_models["ready"] else "unavailable",
-                "probed_at": build["started_at"],
+                "probed_at": round(time.time(), 3),
             },
             "vision_models": {
                 "ready": vision_models["ready"],
                 "state": "ready" if vision_models["ready"] else "unavailable",
-                "reason": None if vision_models["ready"] else "missing_local_models",
-                "missing": vision_models["missing"], "files": vision_models["files"],
+                "configured": True, "verified": vision_models["ready"],
+                "reason": vision_reason, "missing": vision_models["missing"],
+                "mismatched": vision_models["mismatched"], "files": vision_models["files"],
+                "expected_hashes": vision_models["expected_hashes"],
                 "mode": "local-mediapipe" if vision_models["ready"] else "unavailable",
-                "probed_at": build["started_at"],
+                "probed_at": round(time.time(), 3),
             },
             "scene_model": {
                 "ready": scene_model["ready"],
                 "state": "ready" if scene_model["ready"] else "unavailable",
-                "reason": None if scene_model["ready"] else "missing_local_models",
-                "missing": scene_model["missing"], "files": scene_model["files"],
+                "configured": True, "verified": scene_model["ready"],
+                "reason": scene_reason, "missing": scene_model["missing"],
+                "mismatched": scene_model["mismatched"], "files": scene_model["files"],
                 "mode": "places365-local" if scene_model["ready"] else "manual_only",
-                "probed_at": build["started_at"],
+                "probed_at": round(time.time(), 3),
             },
-            "dialogue": {
-                "ready": dialogue_ready,
-                "state": "ready" if dialogue_ready else "unavailable",
-                "reason": None if dialogue_ready else "provider_or_reviewer_missing",
-                "mode": "provider" if dialogue_ready else "fallback",
-                "generator_configured": bool(policy.get("generator_configured")),
-                "reviewer_configured": bool(policy.get("reviewer_configured")),
-                "stream_generator_configured": bool(policy.get("stream_generator_configured")),
-                "probed_at": build["started_at"],
-            },
+            "dialogue": dialogue,
             "tts": {
                 "ready": tts_ready,
                 "state": "ready" if tts_ready else "unavailable",
+                "configured": bool(tts_status.get("configured")),
+                "verified": bool(tts_status.get("verified")),
                 "backend": tts_status.get("backend"),
                 "status": tts_status.get("status", "ready" if tts_ready else "unavailable"),
                 "reason": tts_status.get("reason"),
                 "loaded": tts_status.get("loaded"),
                 "worker_alive": tts_status.get("worker_alive"),
                 "available_voices": available_voice_ids,
-                "probed_at": round(time.time(), 3),
+                "probed_at": tts_status.get("probed_at", round(time.time(), 3)),
             },
             "asr": {
                 "ready": asr_ready,
-                "state": "ready" if asr_ready else "unavailable",
+                "state": "ready" if asr_ready else (
+                    "test_only" if asr_status.get("test_only") else "unavailable"),
+                "configured": bool(asr_status.get("configured")),
+                "verified": bool(asr_status.get("verified")),
+                "test_only": bool(asr_status.get("test_only")),
                 "backend": asr_status.get("backend"),
                 "status": asr_status.get("status", "ready" if asr_ready else "unavailable"),
                 "reason": asr_status.get("reason"),
-                "probed_at": build["started_at"],
+                "probed_at": round(time.time(), 3),
             },
             "vision": {
                 "ready": bool(vision_enabled and vision_models["ready"]),
                 "state": "ready" if (vision_enabled and vision_models["ready"])
                 else ("degraded" if vision_enabled else "unavailable"),
+                "configured": True, "verified": bool(vision_enabled and vision_models["ready"]),
                 "enabled": vision_enabled,
-                "reason": None if (vision_enabled and vision_models["ready"])
-                else ("local_models_missing" if vision_enabled else "disabled"),
-                "probed_at": build["started_at"],
+                "reason": (vision_reason if vision_enabled
+                           else ("disabled" if not vision_enabled else None)),
+                "probed_at": round(time.time(), 3),
             },
             "memory": {"ready": bool(policy.get("memory_ready")),
                        "state": "ready" if policy.get("memory_ready") else "unavailable",
+                       "configured": bool(policy.get("memory_ready")),
+                       "verified": bool(policy.get("memory_ready")),
                        "reason": None if policy.get("memory_ready") else "store_missing",
-                       "probed_at": build["started_at"]},
+                       "probed_at": round(time.time(), 3)},
             "policy": {
                 "ready": bool(policy.get("crisis_text_approved")),
                 "state": "ready" if policy.get("crisis_text_approved") else "degraded",
@@ -398,22 +410,36 @@ def create_app(config=None):
                 "early_safety_notice_enabled": bool(policy.get("crisis_text_approved")),
                 "version": policy.get("policy_version"),
                 "crisis_text_approved": bool(policy.get("crisis_text_approved")),
-                "probed_at": build["started_at"],
+                "probed_at": round(time.time(), 3),
             },
         }
-        # Crisis text approval is a deployment warning, not a core startup
-        # blocker: unapproved text keeps the early notice disabled (`degraded`)
-        # but must not make the whole app impossible to start by default.
+        integrity_mismatches = {
+            "photo_avatar": photo_models["mismatched"],
+            "vision_models": vision_models["mismatched"],
+        }
+        integrity_ok = not any(integrity_mismatches.values())
         required = ("dialogue", "tts", "asr", "memory")
-        ready = all(components[name]["ready"] for name in required)
+        failures = []
+        for name in required:
+            if not components[name]["ready"]:
+                failures.append({"component": name, "reason": components[name].get("reason")
+                                 or components[name].get("status")})
+        if not integrity_ok:
+            for name, items in integrity_mismatches.items():
+                if items:
+                    failures.append({"component": name, "reason": "model_hash_mismatch",
+                                     "files": items})
+        ready = all(components[name]["ready"] for name in required) and integrity_ok
         warnings = [
             {"component": name, "state": item.get("state"), "reason": item.get("reason")}
             for name, item in components.items()
             if not item.get("ready") and name not in required
+            and name not in integrity_mismatches
         ]
         if has_request_context():
             scheme = request.scheme
-            host = request.host.rsplit(":", 1)[0] if not request.host.startswith("[") else request.host.split("]")[0] + "]"
+            host = (request.host.rsplit(":", 1)[0] if not request.host.startswith("[")
+                    else request.host.split("]")[0] + "]")
         else:
             scheme, host = "http", "127.0.0.1"
         loopback = host in {"127.0.0.1", "localhost", "::1", "[::1]"}
@@ -437,7 +463,12 @@ def create_app(config=None):
         status_label = "not_ready" if not ready else ("degraded" if warnings else "ready")
         return {
             "v": 1, "ready": ready, "status": status_label,
-            "required": list(required), "warnings": warnings, "components": components,
+            "reason": ("model_hash_mismatch" if not integrity_ok
+                       else (None if ready else "required_components_not_ready")),
+            "required": list(required), "failures": failures, "warnings": warnings,
+            "components": components,
+            "integrity": {"ready": integrity_ok, "mismatched": {
+                k: v for k, v in integrity_mismatches.items() if v}},
             "voices": live_voices, "voice_catalog": voice_entries,
             "transport": {
                 "scheme": scheme, "host": host, "loopback": loopback,

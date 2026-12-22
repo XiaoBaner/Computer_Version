@@ -81,3 +81,55 @@ def test_devpack_and_guide_match_voice_source():
     assert (ROOT / "devpack" / "setup.ps1").is_file()
     assert (ROOT / "devpack" / "setup.sh").is_file()
     assert (ROOT / "devpack" / "check_env.py").is_file()
+
+
+def test_env_example_token_config_passes_lab_security_gate(monkeypatch):
+    from voice import lab
+    example = (ROOT / "devpack" / "lab-tts.env.example").read_text(encoding="utf-8")
+    url = next(line.split("=", 1)[1].strip() for line in example.splitlines()
+               if line.startswith("PSYCHE_TTS_URL="))
+    monkeypatch.setenv("PSYCHE_TTS_URL", url)
+    monkeypatch.setenv("PSYCHE_TTS_TOKEN", "test-token")
+    assert lab.url() == url.rstrip("/")
+
+
+def test_check_env_profiles_fail_closed_for_full_and_pass_local_ui(tmp_path):
+    base = dict(os.environ)
+    base["PYTHONUTF8"] = "1"
+    base["PYTHONIOENCODING"] = "utf-8"
+    for key in ("PSYCHE_TTS_BACKEND", "PSYCHE_TTS_URL", "PSYCHE_TTS_TOKEN",
+                "VOICE_ASR_BACKEND", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY",
+                "CONVERSATION_ENDPOINT", "CONVERSATION_MODEL", "CONVERSATION_TOKEN",
+                "PSYCHE_CREDS"):
+        base.pop(key, None)
+    common = [sys.executable, "-B", "devpack/check_env.py", "--env-file", str(tmp_path / "missing.env")]
+    local = subprocess.run(common + ["--profile", "local-ui"], cwd=ROOT, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", env=base, timeout=30)
+    assert local.returncode == 0, local.stdout + local.stderr
+    assert "local-ui" in local.stdout
+    full = subprocess.run(common + ["--profile", "full"], cwd=ROOT, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", env=base, timeout=30)
+    assert full.returncode == 1
+    assert "检查未通过" in full.stdout
+
+
+def test_check_env_full_rejects_plain_http_non_loopback_with_token(tmp_path):
+    env = dict(os.environ)
+    env.update({
+        "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+        "PSYCHE_TTS_BACKEND": "lab",
+        "PSYCHE_TTS_URL": "http://10.156.0.14:5041",
+        "PSYCHE_TTS_TOKEN": "token",
+        "VOICE_ASR_BACKEND": "fixture",
+    })
+    for key in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY", "CONVERSATION_ENDPOINT",
+                "CONVERSATION_MODEL", "CONVERSATION_TOKEN", "PSYCHE_CREDS"):
+        env.pop(key, None)
+    result = subprocess.run(
+        [sys.executable, "-B", "devpack/check_env.py", "--profile", "full",
+         "--env-file", str(tmp_path / "missing.env")],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=env, timeout=30,
+    )
+    assert result.returncode == 1
+    assert "HTTPS" in result.stdout and "test-only" in result.stdout

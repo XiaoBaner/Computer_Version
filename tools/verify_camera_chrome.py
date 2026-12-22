@@ -29,6 +29,30 @@ from pathlib import Path
 
 import websocket
 
+ROOT = Path(__file__).resolve().parents[1]
+ALLOWED_CONSOLE_ERROR_PREFIXES = (
+    "INFO: Created TensorFlow Lite XNNPACK delegate",
+)
+
+
+def expected_identity(commit_override=None, hash_override=None):
+    head = (commit_override or "").strip()
+    if not head:
+        try:
+            result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=3, check=False)
+            head = result.stdout.strip() if result.returncode == 0 else ""
+        except Exception:
+            head = ""
+    frontend_hash = (hash_override or "").strip()
+    if not frontend_hash:
+        try:
+            from app import build_info
+            frontend_hash = build_info(head).get("frontend_hash", "")
+        except Exception:
+            frontend_hash = ""
+    return head, frontend_hash
+
 CHROME_CANDIDATES = [
     os.environ.get("PSYCHE_BROWSER", ""),
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -405,6 +429,7 @@ def denial_runs(target_url: str, runs: int) -> list[dict]:
                 "snapshot": denied,
                 "passed": denied["state"] == "denied" and not denied["checked"] and not denied["settingsCamera"],
                 "exceptions": list(browser.exceptions)[:5],
+                "consoleErrors": [item for item in browser.console if item.get("type") == "error"][:10],
             })
         except Exception as error:
             results.append({"run": index + 1, "passed": False, "error": str(error)})
@@ -432,6 +457,8 @@ def recovery_run(target_url: str) -> dict:
             "denied": denied,
             "granted": on,
             "snapshot": on,
+            "exceptions": list(browser.exceptions)[:10],
+            "consoleErrors": [item for item in browser.console if item.get("type") == "error"][:10],
             "passed": denied["state"] == "denied" and not denied["checked"] and not denied["settingsCamera"]
                 and on["state"] == "on" and on["trackReadyState"] == "live"
                 and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"],
@@ -523,6 +550,12 @@ def main() -> int:
     parser.add_argument("--real-cycles", type=int, default=20)
     parser.add_argument("--skip-fake", action="store_true")
     parser.add_argument("--skip-real", action="store_true")
+    parser.add_argument("--expect-commit", default=None,
+                        help="Expected server commit SHA (default: local git HEAD)")
+    parser.add_argument("--expect-frontend-hash", default=None,
+                        help="Expected normalized frontend hash (default: app.build_info)")
+    parser.add_argument("--allow-dirty", action="store_true",
+                        help="Allow evidence from a dirty checkout (not for authoritative evidence)")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     if args.cycles <= 0 or args.real_cycles <= 0 or args.denied_runs <= 0:
@@ -536,14 +569,30 @@ def main() -> int:
         raise SystemExit("Do not embed credentials in the URL")
     server_ready = fetch_server_ready(args.url)
     server_build = server_ready.get("build") if isinstance(server_ready, dict) else None
+    expected_commit, expected_hash = expected_identity(args.expect_commit, args.expect_frontend_hash)
     build_ok = bool(isinstance(server_build, dict) and server_build.get("commit")
                     and server_build.get("frontend_hash"))
+    identity_ok = bool(build_ok and expected_commit and expected_hash
+                       and server_build.get("commit") == expected_commit
+                       and server_build.get("frontend_hash") == expected_hash)
     components = (server_ready.get("components") if isinstance(server_ready, dict) else {}) or {}
     vision_ready = bool((components.get("vision") or {}).get("ready") is True)
+    try:
+        dirty_result = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT,
+                                      capture_output=True, text=True, timeout=3, check=False)
+        dirty_files = [line for line in dirty_result.stdout.splitlines() if line.strip()]
+    except Exception:
+        dirty_files = ["<git status unavailable>"]
+    clean_checkout = not dirty_files
     output = {"date": datetime.now(timezone.utc).isoformat(), "os": platform.platform(),
               "python": sys.version.split()[0], "url": args.url,
               "serverReady": server_ready,
               "serverBuild": server_build,
+              "expected_commit": expected_commit,
+              "expected_frontend_hash": expected_hash,
+              "identityMatched": identity_ok,
+              "clean_checkout": clean_checkout,
+              "dirty_files": dirty_files,
               "cyclesFakeDevice": args.cycles, "cyclesRealDevice": args.real_cycles,
               "deniedRunsRequested": args.denied_runs,
               "sameSessionReauthorization": {
@@ -554,10 +603,18 @@ def main() -> int:
               "errors": []}
     if not build_ok:
         output["failures"].append("server /ready build.commit/frontend_hash missing or invalid")
+    if not identity_ok:
+        output["failures"].append(
+            "server build identity mismatch: expected %s/%s, got %s/%s" % (
+                expected_commit or "?", expected_hash or "?",
+                (server_build or {}).get("commit"), (server_build or {}).get("frontend_hash")))
     if not vision_ready:
         output["failures"].append("server /ready vision component is not ready (local models missing?)")
-    passed_parts: list[bool] = []
-    if build_ok and vision_ready:
+    if dirty_files and not args.allow_dirty:
+        output["failures"].append("local checkout is dirty; collect authoritative evidence from a clean clone")
+    passed_parts: list[bool] = [bool(build_ok and identity_ok
+                                     and (clean_checkout or args.allow_dirty))]
+    if build_ok and identity_ok and vision_ready:
         if not args.skip_fake:
             try:
                 browser = Browser(fake_media=True)
@@ -570,8 +627,9 @@ def main() -> int:
                     wait_online(browser)
                     output["initial"] = snapshot(browser)
                     output["successFakeDevice"] = success_cycles(browser, args.cycles)
-                    output["consoleErrors"] = [item for item in browser.console if item.get("type") == "error"][:20]
-                    output["exceptions"] = list(browser.exceptions)[:20]
+                    output["successFakeDevice"]["consoleErrors"] = [
+                        item for item in browser.console if item.get("type") == "error"][:20]
+                    output["successFakeDevice"]["exceptions"] = list(browser.exceptions)[:20]
                 finally:
                     browser.close()
             except Exception as error:
@@ -627,6 +685,33 @@ def main() -> int:
         else:
             output["successRealDevice"] = {"skipped": True}
             output["failures"].append("physical camera scenario was explicitly skipped")
+    # Fail closed on every unexpected browser exception or console error.
+    runtime_exceptions = []
+    raw_console_errors = []
+    if not args.skip_fake:
+        fake = output.get("successFakeDevice") or {}
+        runtime_exceptions.extend(fake.get("exceptions") or [])
+        raw_console_errors.extend(fake.get("consoleErrors") or [])
+    for run in output.get("deniedRuns") or []:
+        runtime_exceptions.extend(run.get("exceptions") or [])
+        raw_console_errors.extend(run.get("consoleErrors") or [])
+    runtime_exceptions.extend((output.get("recovery") or {}).get("exceptions") or [])
+    raw_console_errors.extend((output.get("recovery") or {}).get("consoleErrors") or [])
+    real = output.get("successRealDevice") or {}
+    runtime_exceptions.extend(real.get("exceptions") or [])
+    raw_console_errors.extend(real.get("consoleErrors") or [])
+    allowed_console = [item for item in raw_console_errors
+                       if str(item.get("text", "")).startswith(ALLOWED_CONSOLE_ERROR_PREFIXES)]
+    unallowed_console = [item for item in raw_console_errors if item not in allowed_console]
+    output["runtimeExceptions"] = runtime_exceptions
+    output["consoleErrors"] = raw_console_errors
+    output["allowedConsoleErrors"] = allowed_console
+    output["unallowedConsoleErrors"] = unallowed_console
+    if runtime_exceptions:
+        output["failures"].append(f"unexpected browser exceptions: {len(runtime_exceptions)}")
+    if unallowed_console:
+        output["failures"].append(f"unexpected console errors: {len(unallowed_console)}")
+    passed_parts.append(not runtime_exceptions and not unallowed_console)
     output["noDevice"] = output.get("noDevice", {
         "status": "BLOCKED-ON-THIS-HOST",
         "reason": "A real host camera is available; NotFoundError path is covered by automated unit tests.",

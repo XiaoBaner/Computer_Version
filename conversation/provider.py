@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 from threading import Lock
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -113,12 +114,53 @@ class ChatProvider:
         self.token, self.timeout = token, timeout
         self.extended_timeout = extended_timeout
         self._connect_lock = Lock()
+        self._verify_lock = Lock()
+        self._verify_cache = None
         self._retry_at = None
         self._probing = False
         self.transport = transport or build_opener(NoRedirect(), WatchedHTTPHandler(), WatchedHTTPSHandler()).open
         self.generate_prompt = (PROMPTS / "generate.txt").read_text(encoding="utf-8")
         self.generate_stream_prompt = (PROMPTS / "generate_stream.txt").read_text(encoding="utf-8")
         self.review_prompt = (PROMPTS / "review.txt").read_text(encoding="utf-8")
+
+    def verify(self, *, max_age_s: float = 300.0):
+        """One real generation + review call to prove network/auth/quota/endpoint.
+
+        Results are cached briefly so /ready does not call the provider on every
+        poll; failures are cached for the same window and remain unverified.
+        """
+        with self._verify_lock:
+            now = time.monotonic()
+            cached = self._verify_cache
+            if cached and (now - cached.get("probed_monotonic", 0.0)) < max_age_s:
+                return {k: v for k, v in cached.items() if k != "probed_monotonic"}
+            result = {"configured": True, "verified": False, "ready": False,
+                      "mode": "provider", "model": self.model,
+                      "reviewer_model": self.reviewer_model, "probed_at": round(time.time(), 3),
+                      "error": None}
+            try:
+                context = {
+                    "text": "你好。", "route": "listen", "history": [],
+                    "reply_mode": "brief", "background": {"speech_rate": 1.0},
+                    "reply_style": {"max_sentences": 1, "max_questions": 0},
+                    "capabilities": {
+                        "voice_output_supported": True, "text_output_supported": True,
+                        "current_turn_voice_enabled": True,
+                        "current_turn_voice_degraded": False,
+                    },
+                }
+                candidate = self.generate(context)
+                if not isinstance(candidate, dict) or not isinstance(candidate.get("sentences"), list):
+                    raise ValueError("provider probe returned invalid candidate")
+                decision = self.review(context, candidate)
+                if not isinstance(decision, bool):
+                    raise ValueError("reviewer probe returned non-boolean decision")
+                result.update({"verified": True, "ready": True, "allowed": decision})
+            except Exception as exc:
+                result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+            result["probed_monotonic"] = now
+            self._verify_cache = result
+            return {k: v for k, v in result.items() if k != "probed_monotonic"}
 
     @classmethod
     def from_environment(cls):

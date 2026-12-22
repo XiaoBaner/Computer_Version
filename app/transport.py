@@ -121,6 +121,7 @@ class LogicalSession:
         self.seen_segments = deque(maxlen=64)
         self.voice = None
         self.role = "psyche"
+        self.tts_degraded = False
         # 一条消息对应一句助手文本；extended 一轮就有 6–12 句。240 条能覆盖
         # 两次摘要刷新之间的 10 个长回合，避免中途把用户刚说的目标挤掉。
         self.history = deque(maxlen=240)
@@ -614,6 +615,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if turn.audio_failed:
             return
         turn.audio_failed = True
+        turn.ctx["tts_degraded"] = True
+        logical.tts_degraded = True
         if turn.timing:
             turn.timing["errorCode"] = "TTS_UNAVAILABLE"
             if reason:
@@ -659,6 +662,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             if sentence in turn.pending:
                 send(kind, turn_id=turn.id, **fields)
                 if kind == "reply.audio":
+                    logical.tts_degraded = False
                     timing_mark(turn, "firstAudioAt")
                     timing_sentence(turn, sentence, "firstAudioAt")
             if fields.get("is_last"):
@@ -705,7 +709,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         turn.ctx["object_id"] = logical.object_id or None
         turn.ctx["environment"] = logical.environment or None
         turn.ctx["audio_output"] = audio_output
-        turn.ctx["tts_degraded"] = False
+        turn.ctx["tts_degraded"] = bool(logical.tts_degraded)
         init_timing(turn, "greeting")
         state(turn.id, "preparing", "greeting")
         reply = service.opening(turn.ctx)
@@ -741,11 +745,9 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         turn.ctx["object_id"] = logical.object_id or None
         turn.ctx["environment"] = logical.environment or None
         turn.ctx["audio_output"] = audio_output
-        turn.ctx["tts_degraded"] = False
+        turn.ctx["tts_degraded"] = bool(logical.tts_degraded)
         turn.text = text
         init_timing(turn, reason)
-        turn.ctx["audio_output"] = audio_output
-        turn.ctx["tts_degraded"] = False
         if turn.streaming:
             observed_model_token = {"seen": False}
             def push_model_delta(fragment, target=turn, seen=observed_model_token):

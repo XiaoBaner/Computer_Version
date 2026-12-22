@@ -414,3 +414,83 @@ def test_cloud_backend_model_can_be_configured(monkeypatch):
     assert built.synthesize is not None
     assert built.synthesize.keywords["model"] == "cosyvoice-v2"
     assert built.cloud_voice("B") == "longxiaochun_v2"
+
+
+def test_fixture_asr_is_test_only_and_never_ready(monkeypatch):
+    monkeypatch.setenv("VOICE_ASR_BACKEND", "fixture")
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "cloud")
+    for name in ("DASHSCOPE_API_KEY", "DASHSCOPE_API_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    built = media.Media.from_environment(types.SimpleNamespace(warning=lambda *a, **k: None))
+    assert built.open_asr is not None
+    assert built.asr_status["status"] == "test_only"
+    assert built.asr_status["test_only"] is True
+    assert built.asr_status["ready"] is False
+
+
+def test_lab_worker_alive_none_is_unhealthy(monkeypatch):
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "lab")
+    logger = types.SimpleNamespace(warning=lambda *a, **k: None)
+    health = {"ok": True, "loaded": True, "models": ["base"],
+              "queue": {}, "voices": {"B": {"name": "小红", "backend": "base"}}}
+    monkeypatch.setattr(media.lab, "health", lambda timeout_s=2.0: health)
+    built = media.Media.from_environment(logger)
+    assert built.synthesize is None
+    assert built.tts_status["ready"] is False
+    assert built.tts_status["reason"] == "worker_not_alive"
+    assert [e["id"] for e in built.voice_catalog if e["available"]] == []
+
+
+def test_relay_recovery_reattaches_synthesize(monkeypatch):
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "lab")
+    logger = types.SimpleNamespace(warning=lambda *a, **k: None)
+    healthy = {"ok": True, "loaded": True, "models": ["base"],
+               "queue": {"worker_alive": True},
+               "voices": {"B": {"name": "小红", "backend": "base"}}}
+    state = {"up": False}
+
+    def health(timeout_s=2.0):
+        if not state["up"]:
+            raise OSError("down")
+        return healthy
+
+    def fake_synth(text, style, cancelled, **kwargs):
+        yield b"\x01\x00\x02\x00", 22050
+
+    monkeypatch.setattr(media.lab, "health", health)
+    monkeypatch.setattr(media.lab, "synthesize", fake_synth)
+    built = media.Media.from_environment(logger)
+    assert built.synthesize is None
+    assert built.refresh_tts_readiness()["ready"] is False
+    state["up"] = True
+    refreshed = built.refresh_tts_readiness()
+    assert refreshed["ready"] is True and refreshed["verified"] is True
+    assert callable(built.synthesize)
+    assert [v["id"] for v in built.voices] == ["B"]
+    assert next(iter(built.synthesize("你好。", "neutral", lambda: False)))[0] == b"\x01\x00\x02\x00"
+
+
+def test_cloud_tts_requires_real_probe_before_ready(monkeypatch):
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "cloud")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "x")
+    monkeypatch.setenv("DASHSCOPE_API_HOST", "x")
+    monkeypatch.setattr(media, "find_spec", lambda name: object())
+    monkeypatch.setattr(media.tts, "voices", lambda: [{"id": "B", "name": "小红", "voice": "v"}])
+    calls = {"n": 0}
+
+    def synth(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("auth failed")
+        yield b"\x01\x00", 24000
+
+    monkeypatch.setattr(media.tts, "synthesize", synth)
+    built = media.Media.from_environment(types.SimpleNamespace(warning=lambda *a, **k: None))
+    assert built.tts_status["configured"] is True
+    assert built.tts_status["verified"] is False
+    assert built.tts_status["ready"] is False
+    first = built.refresh_tts_readiness()
+    assert first["ready"] is False and first["reason"] == "cloud_probe_failed"
+    built._tts_probe = {}  # force a fresh probe after the simulated outage recovers
+    second = built.refresh_tts_readiness()
+    assert second["ready"] is True and second["verified"] is True

@@ -354,11 +354,11 @@ def voice_catalog(info: dict | None = None, timeout_s: float = 2.0):
             info = {"ok": False, "loaded": False, "error": type(exc).__name__}
     if not isinstance(info, dict):
         info = {"ok": False, "loaded": False, "error": "invalid_health"}
-    ok = info.get("ok") is True and info.get("loaded") is True
+    loaded_ok = info.get("ok") is True and info.get("loaded") is True
     queue = info.get("queue")
     worker_alive = queue.get("worker_alive") if isinstance(queue, dict) else None
-    if worker_alive is False:
-        ok = False
+    worker_ok = worker_alive is True
+    ok = loaded_ok and worker_ok
     advertised = info.get("voices") if isinstance(info.get("voices"), dict) else {}
     models = info.get("models") if isinstance(info.get("models"), list) else None
     entries = []
@@ -371,6 +371,8 @@ def voice_catalog(info: dict | None = None, timeout_s: float = 2.0):
         available = bool(ok and deployed)
         if available:
             reason = None
+        elif loaded_ok and not worker_ok:
+            reason = "worker_not_alive"
         elif not ok:
             reason = "server_unhealthy"
         elif not deployed:

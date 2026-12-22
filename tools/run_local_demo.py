@@ -25,6 +25,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -147,9 +148,18 @@ def configure(creds: Path | None, *, explicit: bool = False) -> bool:
 
 
 def _port_in_use(host: str, port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.2)
         return sock.connect_ex((host, port)) == 0
+
+
+def _url_host(host: str) -> str:
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def _site_url(host: str, port: int) -> str:
+    return f"http://{_url_host(host)}:{port}/user"
 
 
 def choose_port(host: str, requested: int | None) -> int:
@@ -164,7 +174,12 @@ def choose_port(host: str, requested: int | None) -> int:
 
 
 def is_loopback_host(host: str) -> bool:
-    return host in {"127.0.0.1", "localhost", "::1"}
+    return host.lower() in {"127.0.0.1", "localhost", "::1"}
+
+
+def default_preflight_path() -> Path:
+    """Default preflight file outside the repository so startup never dirties git."""
+    return Path.home() / ".psyche" / "preflight.json"
 
 
 def _git(args):
@@ -176,7 +191,7 @@ def _git(args):
         return ""
 
 
-def write_preflight(path, readiness, *, host, port, url, offline):
+def write_preflight(path, readiness, *, host, port, url, offline, profile="full"):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     def plain(value):
@@ -187,16 +202,23 @@ def write_preflight(path, readiness, *, host, port, url, offline):
         if value is None or isinstance(value, (str, int, float, bool)):
             return value
         return None
+    head = _git(["rev-parse", "HEAD"])
+    dirty_output = _git(["status", "--porcelain"])
+    dirty_files = [line for line in dirty_output.splitlines() if line.strip()]
+    build = readiness.get("build") or {}
     payload = plain({
         "workdir": str(Path.cwd().resolve()),
         "root": str(ROOT),
-        "head": _git(["rev-parse", "HEAD"]),
-        "dirty": bool(_git(["status", "--porcelain"])),
+        "head": head,
+        "expected_commit": head,
+        "dirty": bool(dirty_files),
+        "dirty_files": dirty_files,
         "pid": os.getpid(),
         "host": host,
         "port": port,
         "url": url,
         "offline": bool(offline),
+        "profile": profile,
         "browser": {
             "version": os.environ.get("PSYCHE_BROWSER_VERSION") or None,
             "device_labels": [],
@@ -251,10 +273,12 @@ def main() -> None:
     parser.add_argument("--open", dest="open_browser", action="store_true", default=True, help="启动后打开浏览器（默认）")
     parser.add_argument("--no-open", dest="open_browser", action="store_false", help="不打开浏览器（测试/远程用）")
     parser.add_argument("--check", action="store_true", help="只检查依赖，不启动服务")
-    parser.add_argument("--preflight", default=str(ROOT / "preflight.json"),
-                        help="preflight.json 输出路径")
+    parser.add_argument("--profile", choices=["full", "local-ui"], default="full",
+                        help="full=完整语音答辩（必要项未就绪即失败）；local-ui=本地 UI 降级演示（无外部语音/模型也可看页面、文字、摄像头/照片）")
+    parser.add_argument("--preflight", default=str(default_preflight_path()),
+                        help="preflight.json 输出路径（默认在用户目录 ~/.psyche/，不污染工作树）")
     parser.add_argument("--allow-degraded", action="store_true",
-                        help="诊断未全部就绪时仍启动（仅限本地调试，答辩不可用）")
+                        help="向后兼容别名：等同 --profile local-ui")
     args = parser.parse_args()
 
     if not is_loopback_host(args.host):
@@ -264,6 +288,8 @@ def main() -> None:
     if args.check:
         raise SystemExit(0 if check_dependencies() else 1)
 
+    if (args.allow_degraded or args.offline) and args.profile == "full":
+        args.profile = "local-ui"
     if args.offline and args.creds:
         parser.error("--offline 与 --creds 不可同时使用")
     creds = None if args.no_creds or args.offline else discover_creds(args.creds)
@@ -306,7 +332,7 @@ def main() -> None:
     else:
         print("正在加载应用与语音模型，首次启动可能需要十几秒……", flush=True)
         application = create_app()
-    url = f"http://{args.host}:{port}/user"
+    url = _site_url(args.host, port)
     extensions = getattr(application, "extensions", {})
     readiness_fn = extensions.get("psyche_readiness") if isinstance(extensions, dict) else None
     readiness = readiness_fn() if callable(readiness_fn) else {"ready": False, "status": "unknown",
@@ -314,24 +340,23 @@ def main() -> None:
     if not isinstance(readiness, dict):
         readiness = {"ready": False, "status": "unknown", "components": {}}
     preflight = write_preflight(args.preflight, readiness, host=args.host, port=port,
-                                url=url, offline=args.offline)
-    print(f"preflight：{args.preflight}")
+                                url=url, offline=args.offline, profile=args.profile)
+    print(f"preflight：{args.preflight}（profile={args.profile}）")
     for warning in (readiness.get("warnings") or []):
         print(f"降级警告：{warning.get('component')} · {warning.get('reason')}", file=sys.stderr)
     if not preflight["ready"]:
-        failed = []
-        reasons = []
-        for name, item in (readiness.get("components") or {}).items():
-            if name in (readiness.get("required") or []) and not item.get("ready"):
-                failed.append(name)
-                reasons.append(f"{name}: {item.get('reason') or item.get('state')}")
-        print("未就绪项：" + (", ".join(failed) or "unknown"), file=sys.stderr)
-        for line in reasons:
-            print("  - " + line, file=sys.stderr)
-        if not args.offline and not args.allow_degraded:
-            print("必要依赖未就绪，已拒绝启动（不会假装启动成功）。"
-                  "修复依赖后重试；本地调试可显式加 --allow-degraded。", file=sys.stderr)
+        failures = list(readiness.get("failures") or [])
+        print("未就绪项：" + (", ".join(item.get("component", "unknown") for item in failures)
+                              or "unknown"), file=sys.stderr)
+        for item in failures:
+            print(f"  - {item.get('component')}: {item.get('reason')}", file=sys.stderr)
+        if args.profile == "full":
+            print("完整语音答辩档案（--profile full）必要依赖未就绪，已拒绝启动。"
+                  "修复依赖后重试；仅本地看页面/文字/摄像头可用 --profile local-ui。",
+                  file=sys.stderr)
             raise SystemExit(1)
+        print("本地 UI 降级演示（--profile local-ui）：允许未就绪项，缺失的语音/对话能力会按 /ready 禁用。",
+              file=sys.stderr)
     print(f"数字人页：{url}")
     if args.offline:
         print("离线文字模式，未启用外部生成、语音与视觉。")

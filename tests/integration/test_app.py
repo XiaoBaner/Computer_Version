@@ -1486,3 +1486,41 @@ def test_unapproved_policy_is_degraded_warning_not_default_startup_blocker(app, 
     data = client.get("/api/session/bootstrap", headers={"X-Page-ID": "policy-warn"}).json
     assert data["features"]["tts"] is True and data["features"]["asr"] is True
     assert data["readiness"]["status"] == "degraded"
+
+
+def test_corrupted_model_file_returns_503_model_hash_mismatch(app, media, tmp_path, monkeypatch):
+    import app as app_module
+    import hashlib
+    model_root = tmp_path / "photo"
+    model_root.mkdir()
+    (model_root / "face_landmarker.task").write_bytes(b"not-a-real-model")
+    monkeypatch.setitem(app_module.PHOTO_MODEL_HASHES, "face_landmarker.task",
+                        hashlib.sha256(b"expected-model").hexdigest())
+    app.config["PHOTO_MODEL_ROOT"] = model_root
+    client = app.test_client()
+    client.get("/")
+    response = client.get("/ready")
+    assert response.status_code == 503
+    body = response.json
+    assert body["ready"] is False
+    assert body["reason"] == "model_hash_mismatch"
+    assert body["integrity"]["ready"] is False
+    assert body["components"]["photo_avatar"]["ready"] is False
+    assert body["components"]["photo_avatar"]["reason"] == "model_hash_mismatch"
+    assert body["components"]["photo_avatar"]["mismatched"] == ["face_landmarker.task"]
+    assert any(item.get("reason") == "model_hash_mismatch" for item in body["failures"])
+
+
+def test_ready_marks_fixture_asr_test_only_not_ready(app, media):
+    media.open_asr = lambda *a, **k: None
+    media.asr_status = {"backend": "fixture", "status": "test_only", "test_only": True,
+                        "configured": True, "verified": False, "ready": False,
+                        "reason": "test_only_backend"}
+    client = app.test_client()
+    client.get("/")
+    body = client.get("/ready").json
+    assert body["ready"] is False
+    assert body["components"]["asr"]["ready"] is False
+    assert body["components"]["asr"]["state"] == "test_only"
+    assert body["components"]["asr"]["test_only"] is True
+    assert "asr" in [item["component"] for item in body["failures"]]

@@ -209,7 +209,9 @@ class SentenceBuffer:
         prev = text[i - 1] if i > 0 else ""
         if nxt and nxt.isdigit() and prev.isdigit():
             return False
-        if nxt and (nxt.isalnum() or nxt == "_"):
+        # ASCII token continuations (URLs/identifiers/abbreviations like
+        # foo.bar) do not split; CJK after a period is a sentence boundary.
+        if nxt and nxt.isascii() and (nxt.isalnum() or nxt == "_"):
             return False
         if not nxt and not final:
             return None
@@ -272,34 +274,60 @@ def _spans_balanced(text: str) -> bool:
 
 
 _DANGLING_CONNECTIVE = re.compile(
-    r"(?:但是|可是|不过|而且|并且|然后|所以|因为|虽然|如果|或者|还有|另外|再说|但|而|和|与|跟|或)$"
+    r"(?:但是|可是|不过|而且|并且|然后|所以|因为|虽然|如果|或者|还有|另外|再说|但|而)$"
 )
 _MEANINGFUL = re.compile(r"[^\W_]")
 
 
-def is_stable_sentence(text: str) -> bool:
-    """A sentence safe to release to captions/TTS (hard end + closed spans).
+def sentence_units(text: str) -> list[str]:
+    """Split with the streaming rules (soft_split=False): one shared boundary
+    definition for the splitter, stability gate and candidate validator.
+    """
+    buf = SentenceBuffer(soft_split=False)
+    return [*buf.feed(text), *buf.flush()]
 
-    Soft punctuation alone (``对——``, comma, colon, semicolon, ellipsis, open
-    quote) is not a final sentence boundary and must never become a standalone
-    reply. A hard terminal must close at least two semantic characters and must
-    not dangle on a connective/conjunction.
+
+def is_stable_sentence(text: str) -> bool:
+    """A sentence safe to release to captions/TTS.
+
+    Uses the exact same streaming splitter (``soft_split=False``) as delivery:
+    soft punctuation alone (``对——``, comma, colon, semicolon, ellipsis, open
+    quote), unclosed spans and dangling connectives never become a standalone
+    reply. A valid one-character answer such as ``嗯。``/``好。`` is allowed.
     """
     if not isinstance(text, str):
         return False
     body = text.strip()
-    if not body or not _spans_balanced(body):
+    if not body:
+        return False
+    buf = SentenceBuffer(soft_split=False)
+    released = buf.feed(body)
+    rest = buf.flush()
+    if [*released, *rest] != [body]:
+        return False
+    # Flush also returns an unterminated remainder; require the shared scanner
+    # to find a hard top-level terminal exactly at the end of the body.
+    if buf._boundary(body, final=True) != len(body):
+        return False
+    if not _spans_balanced(body):
         return False
     core = body
     while core and core[-1] in _CLOSERS:
         core = core[:-1].rstrip()
-    if not core or core[-1] not in _HARD_TERMINALS:
+    if not core:
         return False
-    stem = core[:-1]
+    # The splitter only emits a completed sentence on a top-level hard
+    # terminal; double-check via the shared terminal definition.
+    stem = core
     while stem and stem[-1] in _CLOSERS:
         stem = stem[:-1].rstrip()
+    if not stem:
+        return False
+    # Strip the hard terminal (Chinese mark or ASCII period) for semantics.
+    if stem[-1] in _HARD_TERMINALS or stem[-1] == ".":
+        stem = stem[:-1]
     meaningful = "".join(_MEANINGFUL.findall(stem))
-    if len(meaningful) < 2:
+    if not meaningful:
         return False
     if _DANGLING_CONNECTIVE.search(meaningful):
         return False

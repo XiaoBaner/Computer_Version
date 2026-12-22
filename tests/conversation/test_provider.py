@@ -390,3 +390,62 @@ def test_injected_transport_reads_observe_cancellation_on_the_calling_thread():
             provider.review({}, {})
     finally:
         deadline.provider_cancelled.reset(token)
+
+
+def test_provider_verify_probes_generation_and_review_and_caches():
+    requests = []
+    reply = {"intent": "listen", "sentences": ["我在听。"], "voice_style": "gentle", "memory_draft": None}
+
+    def fake(req, *, timeout):
+        requests.append(json.loads(req.data))
+        return envelope(reply if len(requests) == 1 else {"allow": True})
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=fake)
+    first = p.verify()
+    assert first["configured"] is True and first["verified"] is True and first["ready"] is True
+    assert first["allowed"] is True
+    assert [r["model"] for r in requests] == ["generator", "reviewer"]
+    # Cached: no additional provider request on immediate /ready re-poll.
+    assert p.verify()["ready"] is True
+    assert len(requests) == 2
+
+
+def test_provider_verify_failure_is_not_ready():
+    def broken(req, *, timeout):
+        raise URLError("offline")
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=broken)
+    result = p.verify()
+    assert result["configured"] is True
+    assert result["verified"] is False and result["ready"] is False
+    assert "URLError" in result["error"]
+
+
+def test_service_provider_readiness_distinguishes_adapter_and_injected():
+    class Adapter:
+        def __init__(self, ok): self.ok = ok; self.calls = 0
+        def verify(self):
+            self.calls += 1
+            return {"configured": True, "verified": self.ok, "ready": self.ok,
+                    "mode": "provider", "error": None if self.ok else "offline",
+                    "probed_at": 1.0}
+        def generate(self, ctx): return {}
+        def review(self, ctx, cand): return True
+
+    store = DictMemoryStore()
+    ok_adapter = Adapter(True)
+    service.configure(store=store, generator=ok_adapter.generate, reviewer=ok_adapter.review)
+    status = service.provider_readiness()
+    assert status["verified"] is True and status["ready"] is True and status["mode"] == "provider"
+    assert ok_adapter.calls == 1
+    bad_adapter = Adapter(False)
+    service.configure(store=store, generator=bad_adapter.generate, reviewer=bad_adapter.review)
+    status = service.provider_readiness()
+    assert status["configured"] is True and status["verified"] is False and status["ready"] is False
+    assert status["reason"] == "provider_probe_failed"
+    service.configure(store=store, generator=lambda _c: {}, reviewer=lambda _c, _cand: True)
+    status = service.provider_readiness()
+    assert status["mode"] == "injected" and status["test_double"] is True and status["ready"] is True
+    store.close()

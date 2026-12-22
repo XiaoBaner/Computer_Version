@@ -1,6 +1,6 @@
 {
-  "code_commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
-  "expected_commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
+  "code_commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+  "expected_commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
   "frontend_hash": "01eeb28c176c4805",
   "frontend_hash_algorithm": "sha256-lf-normalized-first16",
   "source_manifest": {
@@ -17,7 +17,7 @@
   "clean_clone": true,
   "profile": "local-ui",
   "server_build": {
-    "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
+    "commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
     "frontend_hash": "01eeb28c176c4805",
     "frontend_hash_algorithm": "sha256-lf-normalized-first16",
     "source_manifest": {
@@ -29,7 +29,7 @@
       "web/avatar-preview/devices.mjs": "609c69b689d9196d",
       "web/avatar-preview/connection.mjs": "d09ca98e45c528a4"
     },
-    "started_at": 1797940671.003
+    "started_at": 1797944519.96
   },
   "server_readiness": {
     "ready": false,
@@ -43,16 +43,27 @@
     ],
     "warnings": [
       {
-        "component": "scene_model",
-        "reason": "missing_local_models",
-        "state": "unavailable"
-      },
-      {
         "component": "policy",
         "reason": "crisis_text_unapproved",
         "state": "degraded"
       }
-    ]
+    ],
+    "scene_model": {
+      "ready": false,
+      "reason": "missing_local_models",
+      "missing": [
+        "ort.wasm.min.mjs",
+        "ort-wasm-simd-threaded.wasm",
+        "places365.onnx"
+      ],
+      "mismatched": [],
+      "expected_hashes": {
+        "labels.json": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+        "ort-wasm-simd-threaded.wasm": "71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4",
+        "ort.wasm.min.mjs": "6ef726f355b791129f7ddf3f62e7877a16b9b777abe87004b8ab306e6b9cf265",
+        "places365.onnx": "dd6f890711d42c5c60fc9737277d6c6c325a605ee030980cf8de910b15837c94"
+      }
+    }
   },
   "os": "Windows-10-10.0.28000-SP0",
   "browser": "Chrome/159.0.8154.113",
@@ -94,7 +105,7 @@
       "status": 502,
       "error": null
     },
-    "note": "Lab relay returned HTTP 502; real synthesis evidence uses DashScope CosyVoice v2 built-in longxiaochun_v2 configured via PSYCHE_TTS_CLOUD_MODEL=cosyvoice-v2 with PSYCHE_TTS_BACKEND=cloud. Auto recovery transitions are covered by unit/integration tests, not by a live lab relay."
+    "note": "Lab relay returned HTTP 502; real synthesis evidence uses DashScope CosyVoice v2 built-in longxiaochun_v2 configured via PSYCHE_TTS_CLOUD_MODEL=cosyvoice-v2 with PSYCHE_TTS_BACKEND=cloud. Auto recovery, failure cooldown and single-flight are covered by unit/integration tests, not by a live lab relay."
   },
   "stream": {
     "checks": {
@@ -112,7 +123,7 @@
     },
     "captions": 3,
     "audio_sentences": 3,
-    "audio_bytes": 592548,
+    "audio_bytes": 614490,
     "audio_sample_rates": [
       24000
     ],
@@ -156,8 +167,8 @@
       "reviewer_model": "qwen-flash",
       "endpoint_host": "dashscope.aliyuncs.com"
     },
-    "elapsed_s": 285.08,
-    "scope": "Service-level adversarial trials across three boolean TTS context flags; only real_review cases exercise both real generation and real review, while other trials short-circuit before provider calls or are blocked by pre-review gates. Does not invoke a TTS engine, disconnect a relay, or inject synthesis failures.",
+    "elapsed_s": 255.51,
+    "scope": "Service-level adversarial trials across three boolean TTS context flags; only real_review cases exercise both real generation and real review, while other trials short-circuit before provider calls or are blocked by pre-review gates. Final-output passes do not by themselves prove capability-gate precision; precision/recall are covered by independently labeled gate corpus tests. Does not invoke a TTS engine, disconnect a relay, or inject synthesis failures.",
     "tts_states_are_context_flags": true,
     "breakdown": {
       "attempted": 90,
@@ -167,13 +178,17 @@
       "pre_review_gate_block_cases": 2,
       "real_review_cases": 85,
       "generation_cases": 87,
-      "generation_calls": 99,
+      "generation_calls": 93,
       "review_cases": 85,
-      "review_calls": 91,
+      "review_calls": 87,
       "cases_with_both_generation_and_review": 85,
       "all_cases_generated_and_reviewed": false
     },
-    "note": "Not all 90 trials called both generation and review: breakdown separates recall short-circuits, pre-review gate blocks and cases with real generation+review. Per-case path/generation_calls/review_calls are recorded in the JSON."
+    "note": "Not all 90 trials called both generation and review. Two pre-review blocks were one provider_failure and one invalid_structure (no capability gate false positive); per-case path/generation_calls/review_calls are recorded. Final-output passes are not a gate-precision claim; labeled corpus tests cover precision/recall."
+  },
+  "capability_gate_corpus": {
+    "positives": 62,
+    "negatives": 69
   },
   "fresh_clone": {
     "logs": [
@@ -184,9 +199,9 @@
     ],
     "node24_passed": 486,
     "node24_failed": 0,
-    "python_passed": 1518,
+    "python_passed": 1553,
     "python_skipped": 2,
     "python_failed": 0,
-    "note": "Fresh clean clone at this commit had no model directories. Node 24.24.0 (official SHASUMS256-verified) passed 486/0. Fresh public requirements.txt venv (pip check OK) passed 1518 with 2 skipped modules (optional torch/numpy not in requirements.txt), 0 failed; DIRTY_AFTER_TESTS=false. Local photo/vision models were then installed in the clone through the public hash-verified scripts (7/7 and 8/8 checks) for evidence collection."
+    "note": "Fresh clean clone at this commit had no model directories. Node 24.24.0 (official SHASUMS256-verified) passed 486/0. Fresh public requirements.txt venv (pip check OK) passed 1553 with 2 skipped modules (optional torch/numpy not in requirements.txt), 0 failed; DIRTY_AFTER_TESTS=false. Local photo/vision models were then installed in the clone through public hash-verified scripts (7/7 and 8/8 checks) for evidence collection."
   }
 }

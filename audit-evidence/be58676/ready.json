@@ -1,6 +1,6 @@
 {
   "build": {
-    "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
+    "commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
     "frontend_hash": "01eeb28c176c4805",
     "frontend_hash_algorithm": "sha256-lf-normalized-first16",
     "source_manifest": {
@@ -12,22 +12,22 @@
       "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
       "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
     },
-    "started_at": 1797940671.003
+    "started_at": 1797944519.96
   },
   "components": {
     "app": {
-      "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
+      "commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
       "configured": true,
       "frontend_hash": "01eeb28c176c4805",
       "ready": true,
-      "started_at": 1797940671.003,
+      "started_at": 1797944519.96,
       "state": "ready",
       "verified": true
     },
     "asr": {
       "backend": null,
       "configured": false,
-      "probed_at": 1797940689.056,
+      "probed_at": 1797944524.457,
       "ready": false,
       "reason": "not_configured",
       "state": "unavailable",
@@ -42,7 +42,7 @@
       "generator_configured": true,
       "mode": "provider",
       "model": "qwen-plus",
-      "probed_at": 1797940671.008,
+      "probed_at": 1797944519.963,
       "ready": true,
       "reason": null,
       "reviewer_configured": true,
@@ -53,7 +53,7 @@
     },
     "memory": {
       "configured": true,
-      "probed_at": 1797940689.056,
+      "probed_at": 1797944524.457,
       "ready": true,
       "reason": null,
       "state": "ready",
@@ -110,7 +110,7 @@
       "mismatched": [],
       "missing": [],
       "mode": "local-mediapipe",
-      "probed_at": 1797940689.056,
+      "probed_at": 1797944524.457,
       "ready": true,
       "reason": null,
       "state": "ready",
@@ -120,7 +120,7 @@
       "blocking": false,
       "crisis_text_approved": false,
       "early_safety_notice_enabled": false,
-      "probed_at": 1797940689.056,
+      "probed_at": 1797944524.457,
       "ready": false,
       "reason": "crisis_text_unapproved",
       "state": "degraded",
@@ -128,9 +128,15 @@
     },
     "scene_model": {
       "configured": true,
+      "expected_hashes": {
+        "labels.json": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+        "ort-wasm-simd-threaded.wasm": "71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4",
+        "ort.wasm.min.mjs": "6ef726f355b791129f7ddf3f62e7877a16b9b777abe87004b8ab306e6b9cf265",
+        "places365.onnx": "dd6f890711d42c5c60fc9737277d6c6c325a605ee030980cf8de910b15837c94"
+      },
       "files": {
         "labels.json": {
-          "expected_sha256": null,
+          "expected_sha256": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
           "sha256": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
           "size": 8608
         }
@@ -142,7 +148,7 @@
         "places365.onnx"
       ],
       "mode": "manual_only",
-      "probed_at": 1797940689.056,
+      "probed_at": 1797944524.457,
       "ready": false,
       "reason": "missing_local_models",
       "state": "unavailable",
@@ -155,7 +161,7 @@
       "backend": "cloud",
       "configured": true,
       "loaded": null,
-      "probed_at": 1797940673.059,
+      "probed_at": 1797944523.993,
       "ready": true,
       "reason": null,
       "state": "ready",
@@ -166,7 +172,7 @@
     "vision": {
       "configured": true,
       "enabled": true,
-      "probed_at": 1797940689.056,
+      "probed_at": 1797944524.457,
       "ready": true,
       "reason": null,
       "state": "ready",
@@ -229,7 +235,7 @@
       "mismatched": [],
       "missing": [],
       "mode": "local-mediapipe",
-      "probed_at": 1797940689.056,
+      "probed_at": 1797944524.457,
       "ready": true,
       "reason": null,
       "state": "ready",
@@ -273,7 +279,7 @@
       "id": "B",
       "model": "longxiaochun_v2",
       "name": "小红",
-      "probed_at": 1797940689.056,
+      "probed_at": 1797944524.458,
       "reason": null,
       "ref": null,
       "role_group": "female",
@@ -288,11 +294,6 @@
     }
   ],
   "warnings": [
-    {
-      "component": "scene_model",
-      "reason": "missing_local_models",
-      "state": "unavailable"
-    },
     {
       "component": "policy",
       "reason": "crisis_text_unapproved",

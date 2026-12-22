@@ -10,6 +10,7 @@ from queue import Full
 from time import monotonic
 
 from voice import asr, lab, tts
+from voice.catalog import VOICE_ROLE_GROUP
 
 # 实验室 IndexTTS 返回的静音样点实测 |x| ≤ 2；阈值 16 只裁数字静音，
 # 保留换气、轻辅音和词内停顿。边距 30 ms 是裁切后留给起止音的缓冲。
@@ -93,37 +94,74 @@ class Media:
     cloud_voices: dict = field(default_factory=dict, repr=False)  # 音色 id → 云端音色
     # 首尾静音裁剪目前只在实验室 IndexTTS 上验证过；云端回退不继承这个开关。
     trim_silence: bool = False
+    # 单一事实源音色目录与服务就绪状态（报告给 /ready、bootstrap 与诊断面板）。
+    voice_catalog: tuple = ()
+    tts_status: dict = field(default_factory=dict)
+    asr_status: dict = field(default_factory=dict)
 
     @classmethod
     def from_environment(cls, logger):
         backend = environ.get("VOICE_ASR_BACKEND")
         open_asr = None
+        asr_status = {"backend": backend or None, "status": "unavailable", "reason": "not_configured"}
         if backend:
             try:
                 asr.warmup(backend)
                 open_asr = partial(asr.open_stream, backend=backend)
-            except Exception:
-                logger.warning("ASR 预热失败，当前可用文字输入。")
+                asr_status = {"backend": backend, "status": "ready", "reason": None}
+            except Exception as exc:
+                asr_status = {"backend": backend, "status": "unavailable",
+                              "reason": type(exc).__name__}
+                logger.warning("ASR 预热失败，当前仅可用键盘输入。")
         synthesize = None
         voices = ()
         default_voice = None
         default_cloud = environ.get("PSYCHE_TTS_VOICE")
         cloud_voices = {}
+        voice_catalog = ()
+        tts_status = {"backend": None, "status": "unavailable", "reason": "not_configured"}
         # 语音后端：lab=实验室 IndexTTS-2.5，cloud=百炼 CosyVoice，auto=先探活再决定。
-        # auto 让同一份代码在“能连实验室”和“只带云端凭据”的机器上都能跑。
+        # auto 让同一份代码在“能连实验室”和“只带云端凭据”的机器上都能跑；
+        # HTTP 200 但 loaded=false / worker 死亡不算可用，继续回退或诚实报不可用。
         tts_backend = (environ.get("PSYCHE_TTS_BACKEND") or "auto").strip().lower()
-        if tts_backend == "auto":
+        lab_info = None
+        lab_catalog = []
+        if tts_backend in {"auto", "lab"}:
             try:
-                lab.health(timeout_s=1.5)
+                lab_info = lab.health(timeout_s=1.5 if tts_backend == "auto" else 2.0)
+            except Exception as exc:
+                lab_info = {"ok": False, "loaded": False, "error": type(exc).__name__}
+            lab_catalog, lab_info = lab.voice_catalog(lab_info)
+            lab_available = [entry for entry in lab_catalog if entry["available"]]
+            if tts_backend == "auto":
+                tts_backend = "lab" if lab_available else "cloud"
+            elif not lab_available:
                 tts_backend = "lab"
-            except Exception:
-                tts_backend = "cloud"
         if tts_backend == "lab":
             # 实验室 IndexTTS-2.5：模型常驻 2×5090，本机只收发 PCM。
             # 首包实测 1–2 s；外层 17 s 交付期限只做卡死兜底。
-            synthesize = partial(lab.synthesize)
-            voices = tuple({"id": v["id"], "name": v["name"]} for v in lab.voices())
-            default_voice = voices[0]["id"] if voices else None
+            voice_catalog = tuple(lab_catalog)
+            available = [entry for entry in voice_catalog if entry["available"]]
+            if available:
+                synthesize = partial(lab.synthesize)
+                voices = tuple({"id": e["id"], "name": e["name"]} for e in available)
+                default_voice = voices[0]["id"] if voices else None
+                queue = lab_info.get("queue") if isinstance(lab_info, dict) else None
+                tts_status = {
+                    "backend": "lab", "status": "ready", "reason": None,
+                    "loaded": lab_info.get("loaded") is True,
+                    "worker_alive": queue.get("worker_alive") if isinstance(queue, dict) else None,
+                    "available_voices": [e["id"] for e in available],
+                }
+            else:
+                tts_status = {
+                    "backend": "lab", "status": "unavailable",
+                    "reason": ("server_unhealthy" if not (isinstance(lab_info, dict)
+                               and lab_info.get("ok") is True and lab_info.get("loaded") is True)
+                               else "no_deployed_voices"),
+                    "detail": lab_info.get("error") if isinstance(lab_info, dict) else None,
+                    "available_voices": [],
+                }
         elif (environ.get("DASHSCOPE_API_KEY") and environ.get("DASHSCOPE_API_HOST")
                 and find_spec("dashscope")):
             # 首包按 8 s 兜底，由 provider 先报自己的超时；外层的 17 s
@@ -136,10 +174,27 @@ class Media:
                 (v["id"] for v in catalog if v["voice"] == default_cloud),
                 voices[0]["id"] if voices else None,
             )
-        trim_silence = (tts_backend == "lab"
+            voice_catalog = tuple({
+                "id": v["id"], "name": v["name"], "voice": v["id"],
+                "model": v["voice"], "backend": "cloud", "ref": None,
+                "deployed": True, "available": True,
+                "role_group": VOICE_ROLE_GROUP.get(v["id"], "all"),
+                "health": "ready", "reason": None,
+            } for v in catalog)
+            tts_status = {
+                "backend": "cloud", "status": "ready" if voices else "unavailable",
+                "reason": None if voices else "no_voices",
+                "available_voices": [v["id"] for v in voices],
+            }
+        elif tts_backend == "cloud":
+            tts_status = {"backend": "cloud", "status": "unavailable",
+                          "reason": "credentials_or_sdk_missing", "available_voices": []}
+        trim_silence = (tts_status.get("status") == "ready"
+                        and tts_status.get("backend") == "lab"
                         and environ.get("PSYCHE_TTS_TRIM_SILENCE", "").strip() == "1")
         return cls(open_asr, synthesize, voices, default_voice, default_cloud, cloud_voices,
-                   trim_silence=trim_silence)
+                   trim_silence=trim_silence, voice_catalog=voice_catalog,
+                   tts_status=tts_status, asr_status=asr_status)
 
     def cloud_voice(self, voice_id=None):
         """会话里选的音色 id → 后端实际音色。
@@ -153,11 +208,16 @@ class Media:
 
 
 def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None,
-                     trim_silence=None, voice_id=None):
+                     trim_silence=None, voice_id=None, plan_context=None,
+                     position=0, total_hint=None):
     # 一轮内的句子位置决定开口和收尾的说法，以及句间换气。语速整轮只有
     # conversation.speech_rate_factor 一个来源，这里不再乘系数。
+    # 流式句子逐个到达时由调用方传入整轮位置与 total_hint，避免每句都按
+    # total==1 当成孤立首句；plan_context 记录角色、场景、意图与语速。
     items = tuple(items)
-    plan = tts.delivery_plan([text for _, text in items])
+    total = max(len(items), total_hint or len(items))
+    plan = tuple(tts.delivery_at(position + offset, total)
+                 for offset in range(len(items)))
     # 独立开关：默认关闭保持稳定版行为。实验室服务每句自带 0.5–1.2 s 首尾
     # 静音，裁掉后再补 delivery.pause_ms，句间目标约 180 ms。生产路径由
     # Media.trim_silence 显式传入，云端回退不会擅自套用实验室参数。
@@ -170,7 +230,9 @@ def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None,
             stream_sentence(provider, sentence_id, text, style, rate,
                             cancelled, emit, voice,
                             extra=delivery.extra, pause_ms=delivery.pause_ms,
-                            trim_silence=trim, voice_id=voice_id)
+                            trim_silence=trim, voice_id=voice_id,
+                            plan_context=plan_context, plan_index=position + index,
+                            plan_total=total)
         except (Exception, SystemExit) as exc:
             if cancelled():
                 return
@@ -190,7 +252,17 @@ def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None,
 
 
 def stream_sentence(provider, sentence_id, text, style, rate, cancelled, emit, voice=None,
-                    extra="", pause_ms=0, trim_silence=False, voice_id=None):
+                    extra="", pause_ms=0, trim_silence=False, voice_id=None,
+                    plan_context=None, plan_index=0, plan_total=1):
+    # 延迟导入避免 app 模块与日志配置耦合；整轮计划仅在需要时用于诊断。
+    if plan_context and voice_id:
+        import logging
+        logging.getLogger(__name__).info(
+            "tts_plan sentence_id=%s index=%s/%s role=%s scene=%s intent=%s "
+            "voice_style=%s speech_rate=%s voice_id=%s streaming=%s",
+            sentence_id, plan_index, plan_total, plan_context.get("role"),
+            plan_context.get("scene_id"), plan_context.get("intent"), style, rate,
+            voice_id, plan_context.get("streaming"))
     tail = b""
     sample_rate = None
     seq = 0

@@ -32,10 +32,40 @@ def read_asset(name, cache):
     return data
 
 
+def check_installed():
+    """Verify required files exist, are non-empty, and pinned models match hashes."""
+    names = ["vision_bundle.mjs"] + [
+        f"wasm/vision_wasm{suffix}_internal.{ext}"
+        for suffix in ("", "_nosimd") for ext in ("js", "wasm")
+    ] + [MODEL, MASK]
+    missing, bad, ok = [], [], []
+    for name in names:
+        path = DEST / name
+        if not path.is_file() or path.stat().st_size <= 0:
+            missing.append(name)
+            continue
+        if name in ASSETS:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if digest != ASSETS[name][1]:
+                bad.append(name)
+                continue
+        ok.append(name)
+    print(f"installed={len(ok)}/{len(names)} missing={len(missing)} hash_mismatch={len(bad)}")
+    for name in missing:
+        print(f"  missing: {name}")
+    for name in bad:
+        print(f"  hash_mismatch: {name}")
+    return 0 if not missing and not bad else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, help="Use already downloaded files")
+    parser.add_argument("--check", action="store_true",
+                        help="Verify the local model package without downloading anything")
     args = parser.parse_args()
+    if args.check:
+        raise SystemExit(check_installed())
     data = read_asset(PACKAGE, args.cache)
     files = {name: read_asset(name, args.cache) for name in (MODEL, MASK)}
     names = ["vision_bundle.mjs"] + [

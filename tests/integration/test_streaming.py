@@ -537,3 +537,44 @@ def test_websocket_input_forwards_object_and_environment_context(origin_app):
         send(ws, sid, "reply.playback", turn_id=reply["turn_id"],
              sentence_id=reply["sentence_id"], state="shown", t_ms=2)
         wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+
+
+def test_unreviewed_delta_never_reaches_websocket_client(origin_app):
+    app, media, origin = origin_app
+    media.synthesize = None
+
+    def stream(_context):
+        yield "第一句。"
+        time.sleep(0.05)
+        yield "绝对不应的第二句。"
+
+    def review(_context, candidate):
+        return len(candidate["sentences"]) == 1
+
+    service.configure(store=app.extensions["psyche_memory"], generator=lambda _c: None,
+                      reviewer=review, stream_generator=stream)
+    client = app.test_client()
+    client.get("/")
+    sid = bootstrap(client)
+    with connect(client, origin) as ws:
+        send(ws, sid, "session.ready", audio_output=False, streaming=True)
+        wait_for(ws, sid, "turn.state", lambda m: m["reason"] == "greeting")
+        for _ in range(2):
+            reply = wait_for(ws, sid, "reply.text")
+            send(ws, sid, "reply.playback", turn_id=reply["turn_id"],
+                 sentence_id=reply["sentence_id"], state="shown", t_ms=1)
+        wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+
+        collected = []
+        send(ws, sid, "input.text", input_id="p0-03", text="我想聊聊今天。")
+        first = wait_for(ws, sid, "reply.text", collected=collected)
+        send(ws, sid, "reply.playback", turn_id=first["turn_id"],
+             sentence_id=first["sentence_id"], state="shown", t_ms=2)
+        wait_for(ws, sid, "turn.state",
+                 lambda m: m["turn_id"] == first["turn_id"] and m["state"] == "ready",
+                 collected=collected)
+        visible = [m for m in collected if m["type"] in ("reply.delta", "reply.text", "reply.audio")]
+        assert all("绝对不应" not in json.dumps(m, ensure_ascii=False) for m in visible)
+        deltas = "".join(m["text"] for m in collected
+                         if m["type"] == "reply.delta" and not m["is_final"])
+        assert deltas == "第一句。"

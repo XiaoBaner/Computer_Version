@@ -97,3 +97,142 @@ test("five mouth shapes and three eyelids are represented in rig poses", () => {
   assert.equal(expressionTargets({ eyelid: "half" }).blink, .52);
   assert.equal(expressionTargets({ eyelid: "open" }).blink, 0);
 });
+
+import { photoModelStatus, PHOTO_MODEL_FILES } from "../../web/avatar-preview/v4/photo-models.mjs";
+import { photoRigSaveGate } from "../../web/avatar-preview/v4/photo-upload.mjs";
+import { buildAvatarContract, photoRestoreGate } from "../../web/avatar-preview/v4/avatar-contract.mjs";
+import { matte } from "../../web/avatar-preview/photo-fit.mjs";
+
+test("photo model preflight reports ready only when every local file exists", async () => {
+  const seen = [];
+  const ready = await photoModelStatus(async (url, opts) => {
+    seen.push([url.pathname, opts.method]);
+    return { ok: true };
+  }, "https://example.test/models/");
+  assert.equal(ready.ready, true);
+  assert.deepEqual(ready.missing, []);
+  assert.equal(seen.length, PHOTO_MODEL_FILES.length);
+  assert.ok(seen.every(([path, method]) => method === "HEAD" && path.startsWith("/models/")));
+
+  const missing = await photoModelStatus(async (url) => ({
+    ok: !url.pathname.endsWith("selfie_segmenter.tflite"),
+  }), "https://example.test/models/");
+  assert.equal(missing.ready, false);
+  assert.deepEqual(missing.missing, ["selfie_segmenter.tflite"]);
+  const offline = await photoModelStatus(async () => { throw new Error("offline"); });
+  assert.equal(offline.ready, false);
+  assert.equal(offline.missing.length, PHOTO_MODEL_FILES.length);
+});
+
+test("manual four-point photo rigs cannot pass the formal save gate", () => {
+  const manual = {
+    rigManifest: { type: "manual-4pt" },
+    detection: { manual: true, checks: { matteEdge: false, mouthRig: true } },
+    quality: { matteScore: 0 },
+  };
+  const blocked = photoRigSaveGate(manual);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.reason, "manual_fallback");
+  assert.match(blocked.message, /不能保存/);
+
+  const noMatte = {
+    rigManifest: { type: "pr65-webgl2" },
+    detection: { manual: false, checks: { matteEdge: false, mouthRig: true } },
+    quality: { matteScore: 0.8 },
+  };
+  assert.equal(photoRigSaveGate(noMatte).reason, "missing_checks");
+  const zeroMatte = {
+    rigManifest: { type: "pr65-webgl2" },
+    detection: { manual: false, checks: { matteEdge: true, mouthRig: true } },
+    quality: { matteScore: 0 },
+  };
+  assert.equal(photoRigSaveGate(zeroMatte).reason, "matte_not_verified");
+  const auto = {
+    rigManifest: { type: "pr65-webgl2" },
+    detection: { manual: false, checks: { matteEdge: true, mouthRig: true } },
+    quality: { matteScore: 0.81 },
+  };
+  assert.equal(photoRigSaveGate(auto).ok, true);
+});
+
+test("avatar contract persists detection and restore refuses manual or evidence-free records", () => {
+  const points = faceLandmarks().map((p) => [p.x, p.y, 0]);
+  const detection = { manual: false, checks: { matteEdge: true, mouthRig: true }, issues: [] };
+  const record = buildAvatarContract({
+    avatarId: "a1", source: "photo", transparentAsset: "data:image/png;base64,AA==",
+    landmarks: { points, width: 800, height: 900 }, rigManifest: { type: "pr65-webgl2", version: 2 },
+    quality: { matteScore: 0.8 }, detection,
+  });
+  assert.deepEqual(record.detection, detection);
+  assert.equal(photoRestoreGate(record).ok, true);
+
+  const legacyManual = { ...record, rigManifest: { type: "manual-4pt", version: 2 },
+    detection: { manual: true, checks: { matteEdge: false, mouthRig: true } }, quality: { matteScore: 0 } };
+  assert.equal(photoRestoreGate(legacyManual).ok, false);
+  assert.equal(photoRestoreGate(legacyManual).reason, "manual_fallback");
+  const legacyNoEvidence = { ...record };
+  delete legacyNoEvidence.detection;
+  assert.equal(photoRestoreGate(legacyNoEvidence).ok, false);
+  assert.equal(photoRestoreGate(legacyNoEvidence).reason, "missing_detection_checks");
+  const fakeChecks = { ...record, detection: { manual: false, checks: {} } };
+  assert.equal(photoRestoreGate(fakeChecks).ok, false);
+});
+
+function fakeMatteCanvas(W, H) {
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i += 1) {
+    data[i * 4] = 120; data[i * 4 + 1] = 110; data[i * 4 + 2] = 90; data[i * 4 + 3] = 255;
+  }
+  const canvas = {
+    width: W, height: H,
+    getContext() {
+      return {
+        getImageData() { return { data: data.slice(), width: W, height: H }; },
+        putImageData(frame) { data.set(frame.data); },
+      };
+    },
+  };
+  const maskWith = (fn) => ({
+    width: W, height: H,
+    getAsFloat32Array() {
+      const out = new Float32Array(W * H);
+      for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) out[y * W + x] = fn(x, y);
+      return out;
+    },
+  });
+  return { canvas, maskWith };
+}
+
+test("matte enforces transparent corners and rejects a rectangle of opaque background", () => {
+  const { canvas, maskWith } = fakeMatteCanvas(20, 20);
+  // Corners stay opaque while coverage remains in range.
+  const cornerOpaque = maskWith((x, y) => {
+    const corner = (x < 3 || x >= 17) && (y < 3 || y >= 17);
+    const center = x >= 6 && x < 14 && y >= 6 && y < 14;
+    return corner || center ? 1 : 0;
+  });
+  assert.throws(() => matte(canvas, cornerOpaque), /四角仍不透明/);
+  // The whole frame as foreground is also rejected (no background separated).
+  assert.throws(() => matte(canvas, maskWith(() => 1)), /背景没有被分离/);
+  // Center-only foreground yields transparent corners and passes.
+  const center = maskWith((x, y) => (x >= 5 && x < 15 && y >= 5 && y < 15 ? 1 : 0));
+  const result = matte(canvas, center);
+  assert.ok(result.cornerAlpha.every((alpha) => alpha <= 16));
+  assert.ok(result.coverage >= 0.04 && result.coverage <= 0.94);
+  assert.ok(result.score > 0);
+});
+
+import { placesModelStatus, PLACES_MODEL_FILES } from "../../web/avatar-preview/places365.mjs";
+
+test("Places365 preflight reports missing local model package instead of assuming ready", async () => {
+  const ok = await placesModelStatus(async () => ({ ok: true }), "https://example.test/places365/");
+  assert.equal(ok.ready, true);
+  assert.equal(ok.checked, PLACES_MODEL_FILES.length);
+  const missing = await placesModelStatus(async (url) => ({ ok: !url.pathname.endsWith("places365.onnx") }),
+    "https://example.test/places365/");
+  assert.equal(missing.ready, false);
+  assert.deepEqual(missing.missing, ["places365.onnx"]);
+  const offline = await placesModelStatus(async () => { throw new Error("offline"); });
+  assert.equal(offline.ready, false);
+  assert.equal(offline.missing.length, PLACES_MODEL_FILES.length);
+});

@@ -96,6 +96,21 @@ class Delivery(NamedTuple):
     pause_ms: int
 
 
+def delivery_at(index: int, total: int) -> Delivery:
+    """整轮第 index/total 句的发音参数；流式与批量共用同一位置规则。"""
+    if total <= 1:
+        extra = ""
+    elif index == 0:
+        # 位置提示也要短：官方 instruction 只有 100 计数字符，
+        # 长句会把整条提示挤掉（_instruction 会退回不带提示的版本）。
+        extra = "开口自然，别起太急"
+    elif index >= total - 1:
+        extra = "收尾稳，不拖长音"
+    else:
+        extra = ""
+    return Delivery(extra, 0 if index == 0 else 120)
+
+
 def delivery_plan(texts: Sequence[str]) -> tuple[Delivery, ...]:
     """按句子位置给出逐句参数。
 
@@ -109,20 +124,7 @@ def delivery_plan(texts: Sequence[str]) -> tuple[Delivery, ...]:
     停顿靠补静音实现，见 app/media.py 的 stream_sentence。
     """
     total = len(texts)
-    plan = []
-    for index in range(total):
-        if total == 1:
-            extra = ""
-        elif index == 0:
-            # 位置提示也要短：官方 instruction 只有 100 计数字符，
-            # 长句会把整条提示挤掉（_instruction 会退回不带提示的版本）。
-            extra = "开口自然，别起太急"
-        elif index == total - 1:
-            extra = "收尾稳，不拖长音"
-        else:
-            extra = ""
-        plan.append(Delivery(extra, 0 if index == 0 else 120))
-    return tuple(plan)
+    return tuple(delivery_at(index, total) for index in range(total))
 
 
 def load_creds(csv_path: str | Path | None = None) -> tuple[str, str]:
@@ -286,6 +288,7 @@ def synthesize(
     writer.start()
 
     got_first = False
+    completed = False
     deadline = monotonic() + first_packet_timeout_s
     try:
         while not (cancelled and cancelled()):
@@ -297,6 +300,7 @@ def synthesize(
             except queue.Empty:
                 continue
             if data is None:
+                completed = True
                 return
             if isinstance(data, Exception):
                 raise data
@@ -307,12 +311,17 @@ def synthesize(
             yield data, SAMPLE_RATE
     finally:
         try:
-            if cancelled and cancelled():
+            # P1-03: any non-success exit (first-packet timeout, mid-stream
+            # error, generator close, user interrupt) cancels remote work once.
+            if not completed:
                 synth.streaming_cancel(150)
         except Exception:
             pass
         finally:
-            synth.close()
+            try:
+                synth.close()
+            except Exception:
+                pass
 
 
 def synthesize_text(text: str, voice_style: str = "neutral", **kw) -> bytes:

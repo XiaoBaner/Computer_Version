@@ -102,7 +102,7 @@ test("camera button opens getUserMedia -> startVision and announces on/off", asy
   assert.equal(typeof endedHandler, "function");
   endedHandler();
   assert.equal(els["#camera"].checked, false);
-  assert.equal(states.at(-1)[0], "unavailable");
+  assert.equal(states.at(-1)[0], "disconnected");
   assert.match(states.at(-1)[1], /断开/);
   devices.dispose();
 });

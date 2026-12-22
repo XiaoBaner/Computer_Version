@@ -132,13 +132,13 @@ test("enableCamera runs getUserMedia -> video.play -> startVision without relyin
   devices.dispose();
 });
 
-test("camera failures map to denied / unavailable / error and roll back state", async () => {
+test("camera failures map to denied / no-device / unsupported / error and roll back state", async () => {
   const cases = [
     ["NotAllowedError", "denied", /权限/],
     ["SecurityError", "denied", /权限/],
-    ["NotFoundError", "unavailable", /没有找到/],
-    ["NotReadableError", "unavailable", /占用/],
-    ["NotSupportedError", "unavailable", /不支持|没有找到|设备/],
+    ["NotFoundError", "no-device", /没有找到/],
+    ["NotReadableError", "error", /占用/],
+    ["NotSupportedError", "unsupported", /不支持|没有找到|设备/],
   ];
   for (const [name, expectedState, messagePattern] of cases) {
     const error = Object.assign(new Error(name), { name });
@@ -205,7 +205,7 @@ test("disableCamera during pending getUserMedia cancels the late stream without 
   devices.dispose();
 });
 
-test("external track end maps to unavailable and leaves camera released", async () => {
+test("external track end maps to disconnected and leaves camera released", async () => {
   const track = makeTrack();
   const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
   let visionStops = 0;
@@ -223,8 +223,8 @@ test("external track end maps to unavailable and leaves camera released", async 
   assert.equal(els["#camera"].checked, false);
   assert.equal(visionStops, 1);
   assert.equal(els["#observation-video"].srcObject, null);
-  assert.equal(devices.cameraState(), "unavailable");
-  assert.deepEqual(states.map((s) => s[0]), ["requesting", "on", "unavailable"]);
+  assert.equal(devices.cameraState(), "disconnected");
+  assert.deepEqual(states.map((s) => s[0]), ["requesting", "on", "disconnected"]);
   assert.match(states.at(-1)[1], /断开/);
   devices.dispose();
 });
@@ -253,4 +253,150 @@ test("dispose releases hardware without firing settings-off (saved camera=true s
   assert.deepEqual(states, ["requesting", "on"]);
   assert.equal(els["#observation-video"].detail.at(-1).state, "off");
   assert.equal(devices.cameraState(), "off");
+});
+
+
+test("video.play never resolving times out, releases tracks, and does not block a retry", async () => {
+  const track1 = makeTrack();
+  const stream1 = { getTracks: () => [track1], getVideoTracks: () => [track1] };
+  const track2 = makeTrack();
+  const stream2 = { getTracks: () => [track2], getVideoTracks: () => [track2] };
+  let calls = 0;
+  const els = installDom({ getUserMedia: async () => (++calls === 1 ? stream1 : stream2) });
+  els["#observation-video"].play = () => {
+    if (calls === 1) return new Promise(() => {});
+    els["#observation-video"].readyState = 2;
+    return Promise.resolve();
+  };
+  const states = [];
+  const t0 = Date.now();
+  const devices = bindDevices(BOOTSTRAP, makeSession(), {
+    startCapture: async () => () => {},
+    startVision: async () => () => {},
+    nowMs: () => 0, videoTimeoutMs: 30,
+    onCameraState: (state) => states.push(state),
+  });
+  const ok = await devices.enableCamera();
+  assert.equal(ok, false);
+  assert.ok(Date.now() - t0 >= 20);
+  assert.equal(track1.stops, 1);
+  assert.equal(els["#camera"].checked, false);
+  assert.equal(els["#observation-video"].srcObject, null);
+  assert.deepEqual(states, ["requesting", "error"]);
+  assert.equal(devices.cameraState(), "error");
+  // A second attempt is not stuck behind the timed-out promise.
+  assert.equal(await devices.enableCamera(), true);
+  assert.equal(track2.readyState, "live");
+  assert.equal(devices.cameraState(), "on");
+  devices.dispose();
+});
+
+test("disableCamera cancels a hanging video.play immediately and late resolution cannot mark on", async () => {
+  let resolvePlay;
+  const playPromise = new Promise((resolve) => { resolvePlay = resolve; });
+  const track = makeTrack();
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+  const els = installDom({ getUserMedia: async () => stream });
+  els["#observation-video"].play = () => playPromise;
+  const states = [];
+  let visionStarts = 0;
+  const devices = bindDevices(BOOTSTRAP, makeSession(), {
+    startCapture: async () => () => {},
+    startVision: async () => { visionStarts += 1; return () => {}; },
+    nowMs: () => 0, videoTimeoutMs: 5000,
+    onCameraState: (state) => states.push(state),
+  });
+  const pending = devices.enableCamera();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(await devices.disableCamera(), true);
+  assert.equal(track.stops, 1);
+  assert.equal(devices.cameraState(), "off");
+  resolvePlay();
+  assert.equal(await pending, false);
+  assert.equal(visionStarts, 0);
+  assert.equal(devices.cameraState(), "off");
+  assert.deepEqual(states, ["requesting", "stopping", "off"]);
+  devices.dispose();
+});
+
+test("track ending while startVision is loading never reaches on", async () => {
+  let resolveVision;
+  const visionPromise = new Promise((resolve) => { resolveVision = resolve; });
+  const track = makeTrack();
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+  const els = installDom({ getUserMedia: async () => stream });
+  let visionStops = 0;
+  const states = [];
+  const devices = bindDevices(BOOTSTRAP, makeSession(), {
+    startCapture: async () => () => {},
+    startVision: async () => visionPromise,
+    nowMs: () => 0,
+    onCameraState: (state) => states.push(state),
+  });
+  const pending = devices.enableCamera();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  track.readyState = "ended";
+  track.ended();
+  assert.equal(devices.cameraState(), "disconnected");
+  resolveVision(() => { visionStops += 1; });
+  assert.equal(await pending, false);
+  assert.equal(visionStops, 1);
+  assert.deepEqual(states, ["requesting", "disconnected"]);
+  assert.equal(els["#camera"].checked, false);
+  devices.dispose();
+});
+
+test("insecure context hides camera and reports insecure-context without getUserMedia", async () => {
+  const els = installDom({ getUserMedia: async () => { throw new Error("must not call"); } });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "isSecureContext");
+  Object.defineProperty(globalThis, "isSecureContext", { value: false, configurable: true });
+  try {
+    const states = [];
+    const devices = bindDevices(BOOTSTRAP, makeSession(), {
+      startCapture: async () => () => {},
+      startVision: async () => () => {},
+      onCameraState: (state, message) => states.push([state, message || ""]),
+    });
+    assert.equal(els["#camera-option"].hidden, true);
+    assert.equal(els["#microphone-option"].hidden, true);
+    assert.deepEqual(states.map((s) => s[0]), ["insecure-context"]);
+    assert.match(states[0][1], /HTTPS|localhost/);
+    assert.equal(devices.cameraState(), "insecure-context");
+    assert.equal(await devices.enableCamera(), false);
+    devices.dispose();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "isSecureContext", previous);
+    else delete globalThis.isSecureContext;
+  }
+});
+
+test("disconnect releases camera and microphone tracks and notifies settings-off", async () => {
+  const camTrack = makeTrack();
+  const camStream = { getTracks: () => [camTrack], getVideoTracks: () => [camTrack] };
+  const micStream = { getTracks: () => [{ stop() { this.stopped = true; }, stopped: false }] };
+  const els = installDom({
+    getUserMedia: async (constraints) => constraints.video ? camStream : micStream,
+  });
+  let visionStops = 0, capStops = 0, micState = null;
+  const devices = bindDevices(BOOTSTRAP, makeSession(), {
+    startCapture: async () => () => { capStops += 1; },
+    startVision: async () => () => { visionStops += 1; },
+    nowMs: () => 0,
+    onCameraState: () => {},
+    onMicrophoneState: (ok) => { micState = ok; },
+  });
+  assert.equal(await devices.enableCamera(), true);
+  els["#microphone"].checked = true;
+  els["#microphone"].dispatchEvent({ type: "change" });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const result = devices.disconnect();
+  assert.deepEqual(result, { camera: true, microphone: true });
+  assert.equal(camTrack.readyState, "ended");
+  assert.equal(visionStops, 1);
+  assert.equal(capStops, 1);
+  assert.equal(els["#camera"].checked, false);
+  assert.equal(els["#microphone"].checked, false);
+  assert.equal(devices.cameraState(), "disconnected");
+  assert.equal(micState, false);
+  devices.dispose();
 });

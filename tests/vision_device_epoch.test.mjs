@@ -16,8 +16,10 @@ async function verifyCameraEpoch(visionRevision) {
       return elements.get(id);
     },
   };
-  const track = { stop() {}, addEventListener() {} };
-  const getUserMedia = async () => ({ getTracks: () => [track], getVideoTracks: () => [track] });
+  const getUserMedia = async () => {
+    const track = { readyState: "live", stop() { this.readyState = "ended"; }, addEventListener() {} };
+    return { getTracks: () => [track], getVideoTracks: () => [track] };
+  };
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices: { getUserMedia } } });
   let now = 10;
   const emitted = [], shown = [], callbacks = [];

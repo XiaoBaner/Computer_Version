@@ -113,6 +113,7 @@ export function mount(bootstrap, send, {
     const context = sceneContext?.() || {};
     return {
       audio_output: audioOutput,
+      ...(typeof context.role === "string" && context.role ? { role: context.role } : {}),
       ...(voiceId ? { voice: voiceId } : {}),
       ...(streaming ? { streaming: true } : {}),
       ...(typeof context.scene_id === "string" ? { scene_id: context.scene_id } : {}),
@@ -594,6 +595,9 @@ export function mount(bootstrap, send, {
     setVoiceId(value) {
       if (!bootstrap.features.tts) return;
       voiceId = value || null;
+      emit("session.ready", readyFields());
+    },
+    setRole() {
       emit("session.ready", readyFields());
     },
     setSceneLock(value) { sceneLocked = value; },

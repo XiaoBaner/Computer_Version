@@ -1,4 +1,23 @@
 const base = new URL("./places365/", import.meta.url);
+export const PLACES_MODEL_FILES = Object.freeze([
+  "ort.wasm.min.mjs", "ort-wasm-simd-threaded.wasm", "places365.onnx", "labels.json",
+]);
+
+/** P0-09: auto scene recognition is disabled unless the local model package exists. */
+export async function placesModelStatus(fetchImpl = globalThis.fetch, baseUrl = base) {
+  const missing = [];
+  for (const name of PLACES_MODEL_FILES) {
+    let ok = false;
+    try {
+      const response = await fetchImpl(new URL(name, baseUrl), { method: "HEAD", cache: "no-store" });
+      ok = !!response?.ok;
+    } catch (error) {
+      ok = false;
+    }
+    if (!ok) missing.push(name);
+  }
+  return { ready: missing.length === 0, missing, checked: PLACES_MODEL_FILES.length };
+}
 let loading;
 async function load() {
   const ort = await import("./places365/ort.wasm.min.mjs");

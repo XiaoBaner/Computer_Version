@@ -5,8 +5,11 @@ Examples:
 
 It records every camera-state transition, video/track readiness, persisted
 settings.camera and the vision runtime snapshot. It never prints cookies or tokens.
-Physical camera success, busy-device and unsupported-device cases on this machine
-are recorded honestly as blocked when the environment cannot exercise them.
+Requires websocket-client (see requirements-verify.txt). Tracks are captured before
+each close and asserted readyState === "ended" afterwards. /ready build metadata is
+bound into the evidence. Physical camera success, busy-device, unsupported-device
+and same-session reauthorization are recorded honestly as blocked when this
+headless environment cannot exercise them.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -219,6 +223,7 @@ SNAPSHOT_JS = """(() => {
     checked: Boolean(document.querySelector('#camera')?.checked),
     trackReadyState: track ? track.readyState : null,
     trackLabel: track ? (track.label || '') : null,
+    trackKind: track ? (/fake/i.test(track.label || '') ? 'fake-device' : 'non-fake-label') : null,
     videoReadyState: video ? video.readyState : null,
     videoWidth: video ? video.videoWidth : 0,
     srcActive: Boolean(video && video.srcObject),
@@ -276,44 +281,93 @@ def prepare_camera_true(browser: Browser, origin: str, target_url: str) -> None:
     wait_online(browser)
 
 
+def capture_track(browser: Browser) -> None:
+    browser.eval("""(() => {
+        window.__oldTrack = document.querySelector('#observation-video')?.srcObject?.getVideoTracks?.()[0] || null;
+        return window.__oldTrack ? window.__oldTrack.readyState : null;
+    })()""")
+
+
+def old_track_ended(browser: Browser):
+    return browser.eval("window.__oldTrack ? window.__oldTrack.readyState : null")
+
+
+def fetch_server_ready(url: str) -> dict:
+    parsed = urllib.parse.urlsplit(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    try:
+        with urllib.request.urlopen(origin + "/ready", timeout=5) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        try:
+            return json.loads(error.read().decode("utf-8"))
+        except Exception:
+            return {"error": f"HTTP {error.code}"}
+    except Exception as error:
+        return {"error": type(error).__name__}
+
+
 def success_cycles(base: Browser, cycles: int) -> dict:
     target = base.eval("location.href")
     origin = base.eval("location.origin")
     prepare_camera_true(base, origin, target)
-    first_mount = wait_state(base, {"on", "denied", "unavailable", "error"}, timeout=25)
+    # P1-04: persisted camera=true must NOT silently re-open camera on reload.
+    first_mount = wait_state(base, {"off", "on", "denied", "no-device", "unsupported",
+                                    "insecure-context", "disconnected", "error"}, timeout=25)
     result = {
-        "scenario": "P0-1 saved settings.camera=true first mount",
+        "scenario": "P1-04 saved camera=true must not silently restore on fresh load",
         "firstMount": first_mount,
-        "firstMountPassed": first_mount["state"] == "on" and first_mount["trackReadyState"] == "live"
-            and first_mount["videoReadyState"] >= 2 and first_mount["srcActive"] and first_mount["settingsCamera"],
+        "firstMountPassed": first_mount["state"] == "off" and not first_mount["checked"]
+            and not first_mount["settingsCamera"],
         "cycles": [],
     }
-    # Refresh restore check (settings.camera=true should survive reload).
-    base.call("Page.reload")
-    base.pump(3.0)
-    close_scenery(base)
-    wait_online(base)
-    reload_state = wait_state(base, {"on", "denied", "unavailable", "error"}, timeout=25)
-    result["reloadRestore"] = reload_state
-    result["reloadRestorePassed"] = reload_state["state"] == "on" and reload_state["settingsCamera"]
+    # Explicit visible click opens the fake device.
+    opened_at = time.monotonic()
+    base.click("#v4-cam")
+    opened = wait_state(base, {"on", "denied", "no-device", "unsupported", "error"}, timeout=25)
+    result["explicitOpenMs"] = round((time.monotonic() - opened_at) * 1000)
+    result["explicitOpen"] = opened
+    result["explicitOpenPassed"] = opened["state"] == "on" and opened["trackReadyState"] == "live" \
+        and opened["videoReadyState"] >= 2 and opened["srcActive"] and opened["settingsCamera"]
+    if opened["state"] == "on":
+        capture_track(base)
+        base.click("#v4-cam")
+        off = wait_state(base, {"off"}, timeout=12)
+        result["explicitClose"] = off
+        result["explicitCloseTrackEnded"] = old_track_ended(base)
+        result["explicitClosePassed"] = off["state"] == "off" and not off["settingsCamera"] \
+            and result["explicitCloseTrackEnded"] == "ended"
 
-    # 20 open/close cycles with the fake video device.
+    # 20 open/close cycles with the fake video device; each close asserts the
+    # exact old track is readyState === "ended".
     for index in range(cycles):
         record = {"cycle": index + 1}
         if snapshot(base)["state"] == "on":
+            capture_track(base)
             base.click("#v4-cam")
-            off = wait_state(base, {"off", "stopping", "error"}, timeout=12)
+            off = wait_state(base, {"off"}, timeout=12)
             record["off"] = off
+            record["offTrackEnded"] = old_track_ended(base)
+            record["offPassed"] = off["state"] == "off" and record["offTrackEnded"] == "ended" \
+                and not off["settingsCamera"]
         opened_at = time.monotonic()
         base.click("#v4-cam")
-        on = wait_state(base, {"on", "denied", "unavailable", "error"}, timeout=25)
+        on = wait_state(base, {"on", "denied", "no-device", "unsupported", "error"}, timeout=25)
         record["on"] = on
         record["openMs"] = round((time.monotonic() - opened_at) * 1000)
         record["passed"] = on["state"] == "on" and on["trackReadyState"] == "live" \
-            and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"]
+            and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"] \
+            and record.get("offPassed", True)
         result["cycles"].append(record)
         if not record["passed"]:
             break
+    # Leave the last cycle closed and assert its track ended too.
+    if snapshot(base)["state"] == "on":
+        capture_track(base)
+        base.click("#v4-cam")
+        final_off = wait_state(base, {"off"}, timeout=12)
+        result["finalClose"] = final_off
+        result["finalCloseTrackEnded"] = old_track_ended(base)
     result["cyclesPassed"] = sum(1 for item in result["cycles"] if item["passed"])
     result["cyclesRequested"] = cycles
     return result
@@ -328,7 +382,7 @@ def denial_runs(target_url: str, runs: int) -> list[dict]:
             close_scenery(browser)
             wait_online(browser)
             browser.click("#v4-cam")
-            denied = wait_state(browser, {"denied", "unavailable", "error"}, timeout=20)
+            denied = wait_state(browser, {"denied", "no-device", "unsupported", "error"}, timeout=20)
             results.append({
                 "run": index + 1,
                 "snapshot": denied,
@@ -349,7 +403,7 @@ def recovery_run(target_url: str) -> dict:
         close_scenery(browser)
         wait_online(browser)
         browser.click("#v4-cam")
-        on = wait_state(browser, {"on", "denied", "unavailable", "error"}, timeout=25)
+        on = wait_state(browser, {"on", "denied", "no-device", "unsupported", "insecure-context", "error"}, timeout=25)
         return {
             "snapshot": on,
             "passed": on["state"] == "on" and on["trackReadyState"] == "live" and on["videoReadyState"] >= 2,
@@ -359,7 +413,7 @@ def recovery_run(target_url: str) -> dict:
 
 
 def real_device_run(target_url: str, cycles: int) -> dict:
-    """P0-1 saved camera restore + open/close cycles on the host's real camera device (if any)."""
+    """Saved camera=true must not auto-open; explicit open + close asserts old track ended."""
     browser = Browser(fake_media=False, deny_media=False)
     try:
         version = browser.call("Browser.getVersion")
@@ -368,41 +422,57 @@ def real_device_run(target_url: str, cycles: int) -> dict:
         wait_online(browser)
         origin = browser.eval("location.origin")
         prepare_camera_true(browser, origin, target_url)
-        first = wait_state(browser, {"on", "denied", "unavailable", "error"}, timeout=25)
+        reset_state = wait_state(browser, {"off", "on", "denied", "no-device", "unsupported",
+                                           "insecure-context", "disconnected", "error"}, timeout=25)
         out = {
             "browser": version.get("product"),
-            "firstMount": first,
-            "firstMountPassed": first["state"] == "on" and first["trackReadyState"] == "live"
-                and first["videoReadyState"] >= 2 and first["srcActive"] and first["settingsCamera"],
-            "opened": first["state"] == "on",
+            "deviceKind": "physical-or-auto-label",
+            "firstMount": reset_state,
+            "firstMountPassed": reset_state["state"] == "off" and not reset_state["checked"]
+                and not reset_state["settingsCamera"],
+            "opened": False,
             "cycles": [],
         }
-        if first["state"] != "on":
-            out["status"] = "unavailable-" + first["state"]
+        browser.click("#v4-cam")
+        opened = wait_state(browser, {"on", "denied", "no-device", "unsupported", "error"}, timeout=25)
+        out["explicitOpen"] = opened
+        out["opened"] = opened["state"] == "on"
+        out["deviceKind"] = opened.get("trackKind") or "unknown"
+        if not out["opened"]:
+            out["status"] = "unavailable-" + opened["state"]
             return out
-        browser.call("Page.reload")
-        browser.pump(3.0)
-        close_scenery(browser)
-        wait_online(browser)
-        reload_state = wait_state(browser, {"on", "denied", "unavailable", "error"}, timeout=25)
-        out["reloadRestore"] = reload_state
-        out["reloadRestorePassed"] = reload_state["state"] == "on" and reload_state["settingsCamera"]
+        capture_track(browser)
+        browser.click("#v4-cam")
+        closed = wait_state(browser, {"off"}, timeout=12)
+        out["explicitClose"] = closed
+        out["explicitCloseTrackEnded"] = old_track_ended(browser)
+        out["explicitClosePassed"] = closed["state"] == "off" and out["explicitCloseTrackEnded"] == "ended"
         for index in range(cycles):
             record = {"cycle": index + 1}
             if snapshot(browser)["state"] == "on":
+                capture_track(browser)
                 browser.click("#v4-cam")
-                off = wait_state(browser, {"off", "error"}, timeout=12)
+                off = wait_state(browser, {"off"}, timeout=12)
                 record["off"] = off
+                record["offTrackEnded"] = old_track_ended(browser)
+                record["offPassed"] = off["state"] == "off" and record["offTrackEnded"] == "ended"
             opened_at = time.monotonic()
             browser.click("#v4-cam")
-            on = wait_state(browser, {"on", "denied", "unavailable", "error"}, timeout=25)
+            on = wait_state(browser, {"on", "denied", "no-device", "unsupported", "error"}, timeout=25)
             record["on"] = on
             record["openMs"] = round((time.monotonic() - opened_at) * 1000)
             record["passed"] = on["state"] == "on" and on["trackReadyState"] == "live" \
-                and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"]
+                and on["videoReadyState"] >= 2 and on["srcActive"] and on["settingsCamera"] \
+                and record.get("offPassed", True)
             out["cycles"].append(record)
             if not record["passed"]:
                 break
+        if snapshot(browser)["state"] == "on":
+            capture_track(browser)
+            browser.click("#v4-cam")
+            final_off = wait_state(browser, {"off"}, timeout=12)
+            out["finalClose"] = final_off
+            out["finalCloseTrackEnded"] = old_track_ended(browser)
         out["cyclesPassed"] = sum(1 for item in out["cycles"] if item["passed"])
         out["cyclesRequested"] = cycles
         out["exceptions"] = list(browser.exceptions)[:10]
@@ -422,12 +492,24 @@ def main() -> int:
     parser.add_argument("--skip-real", action="store_true")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
-    if "127.0.0.1" not in args.url and "localhost" not in args.url:
-        raise SystemExit("Use a loopback URL only")
+    parsed = urllib.parse.urlsplit(args.url)
+    if parsed.scheme not in {"http", "https"} or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        raise SystemExit("Use a loopback URL only (127.0.0.1 / localhost / ::1)")
+    if parsed.username or parsed.password:
+        raise SystemExit("Do not embed credentials in the URL")
+    server_ready = fetch_server_ready(args.url)
     output = {"date": datetime.now(timezone.utc).isoformat(), "os": platform.platform(),
               "python": sys.version.split()[0], "url": args.url,
+              "serverReady": server_ready,
+              "serverBuild": (server_ready or {}).get("build"),
               "cyclesFakeDevice": args.cycles, "cyclesRealDevice": args.real_cycles,
-              "deniedRunsRequested": args.denied_runs}
+              "deniedRunsRequested": args.denied_runs,
+              "sameSessionReauthorization": {
+                  "status": "BLOCKED-NOT-COVERED",
+                  "reason": "Headless Chrome cannot present an interactive same-session permission prompt; unit tests cover state transitions.",
+              },
+              "realDevicePermissionMode": "headless --use-fake-ui-for-media-stream auto-grant; distinguish by captured track label",
+              "fakeDeviceBrowserArgs": ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]}
     passed_parts = []
     if not args.skip_fake:
         browser = Browser(fake_media=True, deny_media=False)
@@ -445,8 +527,10 @@ def main() -> int:
         finally:
             browser.close()
         passed_parts.append(bool(output["successFakeDevice"]["firstMountPassed"]))
-        passed_parts.append(bool(output["successFakeDevice"]["reloadRestorePassed"]))
+        passed_parts.append(bool(output["successFakeDevice"].get("explicitOpenPassed")))
+        passed_parts.append(bool(output["successFakeDevice"].get("explicitClosePassed")))
         passed_parts.append(output["successFakeDevice"]["cyclesPassed"] == args.cycles)
+        passed_parts.append(output["successFakeDevice"].get("finalCloseTrackEnded") == "ended")
     output["deniedRuns"] = denial_runs(args.url, args.denied_runs)
     output["deniedPassed"] = sum(1 for item in output["deniedRuns"] if item.get("passed"))
     passed_parts.append(output["deniedPassed"] == args.denied_runs)
@@ -456,7 +540,8 @@ def main() -> int:
         output["successRealDevice"] = real_device_run(args.url, args.real_cycles)
         real = output["successRealDevice"]
         passed_parts.append(real.get("opened") is True and real.get("firstMountPassed") is True \
-            and real.get("reloadRestorePassed") is True and real.get("cyclesPassed") == args.real_cycles)
+            and real.get("explicitClosePassed") is True and real.get("finalCloseTrackEnded") == "ended" \
+            and real.get("cyclesPassed") == args.real_cycles)
     output["noDevice"] = {
         "status": "BLOCKED-ON-THIS-HOST" if output.get("successRealDevice", {}).get("opened") else "no-device-result-recorded",
         "reason": "A real host camera is available; NotFoundError path is covered by automated unit tests (camera-state.test.mjs).",

@@ -1,8 +1,11 @@
 import { toAffectObservation, V1_FRAME_KEYS } from "../../vision/runtime/emit.js";
 
-// 统一摄像头状态机：off / requesting / on / denied / unavailable / stopping / error。
+// 统一摄像头状态机（P1-04）：
+// off / requesting / ready / on / denied / no-device / unsupported /
+// insecure-context / disconnected / reconnecting / stopping / error。
 export const CAMERA_STATES = Object.freeze([
-  "off", "requesting", "on", "denied", "unavailable", "stopping", "error",
+  "off", "requesting", "ready", "on", "denied", "no-device", "unsupported",
+  "insecure-context", "disconnected", "reconnecting", "stopping", "error",
 ]);
 
 /**
@@ -19,9 +22,8 @@ export function resolveCameraAction({ initialized = false, applied = null, want 
 export function cameraFailureState(error) {
   const name = error?.name;
   if (name === "NotAllowedError" || name === "SecurityError") return "denied";
-  if (name === "NotFoundError" || name === "NotReadableError" || name === "NotSupportedError") {
-    return "unavailable";
-  }
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "no-device";
+  if (name === "NotSupportedError") return "unsupported";
   return "error";
 }
 
@@ -29,34 +31,43 @@ export function cameraFailureState(error) {
 // 其它事件直接相减（clock.js 只在模块加载时取一次原点）。
 export function bindDevices(bootstrap, session, {
   startCapture, startVision, onVisionObservation, onCameraState, nowMs = () => 0,
-  shouldSuppressAudio, onMicrophoneState,
+  shouldSuppressAudio, onMicrophoneState, resetAudioEpoch, videoTimeoutMs = 3000,
 }) {
   const microphone = document.querySelector("#microphone");
   const camera = document.querySelector("#camera");
   const status = document.querySelector("#device-status");
   const video = document.querySelector("#observation-video");
   const listeners = new AbortController();
-  const canCapture = bootstrap.features.asr && Boolean(startCapture);
-  const canObserve = bootstrap.features.vision && Boolean(startVision) && Boolean(navigator.mediaDevices);
+  const insecureContext = typeof globalThis.isSecureContext === "boolean"
+    && globalThis.isSecureContext === false;
+  const canCapture = bootstrap.features.asr && Boolean(startCapture) && !insecureContext;
+  const hasVisionApi = bootstrap.features.vision && Boolean(startVision);
+  const canObserve = hasVisionApi && !insecureContext && Boolean(navigator.mediaDevices);
   const affectEnabled = bootstrap.features.vision_revision >= 2;
   let microphoneRequest = 0;
   let cameraRequest = 0;
   let cameraPromise = null;
+  let cameraAbort = null;
   let cameraState = "off";
   let stopCapture;
   let stopVision;
   let cameraStream;
   let unavailable = false;
-  let audioSeq = 0;
+  let audioSuppressed = false;
   let visionSeq = 0;
   let reason;
 
   const CAMERA_STATUS = {
     off: canObserve ? "摄像头已关闭" : "摄像头不可用",
     requesting: "正在打开摄像头",
+    ready: "摄像头就绪",
     on: "摄像头已开启",
     denied: "摄像头权限被拒绝",
-    unavailable: "摄像头不可用",
+    "no-device": "没有找到可用摄像头",
+    unsupported: "浏览器不支持摄像头",
+    "insecure-context": "需要 HTTPS 或 localhost 才能使用摄像头",
+    disconnected: "摄像头已断开",
+    reconnecting: "连接中断，摄像头已关闭",
     stopping: "正在关闭摄像头",
     error: "摄像头视觉不可用",
   };
@@ -102,6 +113,7 @@ export function bindDevices(bootstrap, session, {
     if (error?.name === "NotFoundError") return "没有找到可用摄像头，仍可继续对话。";
     if (error?.name === "NotReadableError") return "摄像头被其他程序占用，仍可继续对话。";
     if (error?.name === "NotSupportedError") return "当前浏览器或环境不支持摄像头，仍可继续对话。";
+    if (error?.name === "OverconstrainedError") return "没有找到符合要求的摄像头，仍可继续对话。";
     if (error?.name === "VideoNotReadyError") return "摄像头画面未能开始，仍可继续对话。";
     return "视觉模块未能启动（模型或网络），仍可继续对话。";
   }
@@ -112,6 +124,26 @@ export function bindDevices(bootstrap, session, {
     cameraStream?.getTracks().forEach((track) => { try { track.stop(); } catch (error) {} });
     cameraStream = undefined;
     if (video) video.srcObject = null;
+  }
+
+  function withTimeout(value, ms, name, signal) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (error, result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { signal?.removeEventListener?.("abort", onAbort); } catch (e) {}
+        if (error) reject(error); else resolve(result);
+      };
+      const onAbort = () => done(Object.assign(new Error("camera cancelled"), { name: "AbortError" }));
+      if (signal?.aborted) return onAbort();
+      try { signal?.addEventListener?.("abort", onAbort, { once: true }); } catch (e) {}
+      const timer = setTimeout(
+        () => done(Object.assign(new Error(name), { name })), ms,
+      );
+      Promise.resolve(value).then((result) => done(null, result), (error) => done(error));
+    });
   }
 
   function waitForVideoReady(readySignal) {
@@ -126,10 +158,11 @@ export function bindDevices(bootstrap, session, {
         if (error) reject(error); else resolve();
       };
       const onReady = () => { if (video.readyState >= 2) done(); };
-      const timer = setTimeout(() => done(Object.assign(new Error("camera video timeout"), { name: "VideoNotReadyError" })), 3000);
+      const timer = setTimeout(() => done(Object.assign(new Error("camera video timeout"), { name: "VideoNotReadyError" })), videoTimeoutMs);
       try {
         video.addEventListener("loadeddata", onReady, { once: true, signal: readySignal });
         video.addEventListener("canplay", onReady, { once: true, signal: readySignal });
+        readySignal?.addEventListener?.("abort", () => done(Object.assign(new Error("camera cancelled"), { name: "AbortError" })), { once: true });
       } catch (error) { done(error); }
     });
   }
@@ -137,6 +170,8 @@ export function bindDevices(bootstrap, session, {
   function disableCamera() {
     const active = camera.checked || cameraStream || stopVision || cameraState === "requesting" || cameraState === "stopping";
     cameraRequest += 1;
+    try { cameraAbort?.abort(); } catch (error) {}
+    cameraAbort = null;
     camera.checked = false;
     cameraPromise = null;
     if (!active && cameraState === "off") { updateStatus(); return Promise.resolve(false); }
@@ -155,63 +190,94 @@ export function bindDevices(bootstrap, session, {
     if (cameraState === "on" && cameraStream && stopVision && camera.checked) return Promise.resolve(true);
     camera.checked = true;
     const request = ++cameraRequest;
+    try { cameraAbort?.abort(); } catch (error) {}
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    cameraAbort = abort;
     stopCamera();
     reason = undefined;
     setCameraState("requesting");
     updateStatus();
     const promise = (async () => {
+      const current = () => request === cameraRequest && camera.checked && !abort?.signal?.aborted;
+      const liveTrack = (stream) => {
+        const tracks = stream.getVideoTracks();
+        return tracks.length > 0 && tracks.every((track) => track.readyState === "live");
+      };
+      const rollback = (stream) => {
+        stream?.getTracks?.().forEach((track) => {
+          if (track.readyState === "ended") return;
+          try { track.stop(); } catch (error) {}
+        });
+      };
+      let acquired = null;
       try {
         if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
           throw Object.assign(new Error("getUserMedia unavailable"), { name: "NotSupportedError" });
         }
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-        if (request !== cameraRequest || !camera.checked) {
-          stream.getTracks().forEach((track) => { try { track.stop(); } catch (error) {} });
+        const stream = acquired = await navigator.mediaDevices.getUserMedia({ video: true });
+        if (!current() || !liveTrack(stream)) {
+          rollback(stream);
           return false;
         }
         cameraStream = stream;
         video.srcObject = stream;
-        await video.play();
-        await waitForVideoReady(listeners.signal);
-        if (request !== cameraRequest || !camera.checked) {
-          if (cameraStream === stream) stopCamera();
-          return false;
-        }
-        const isCurrent = () => request === cameraRequest && camera.checked;
-        const stop = await startVision(video, (event) => {
-          if (!isCurrent()) return;
-          const observation = { ...event, t_ms: Math.round(event.t_ms) };
-          onVisionObservation?.(observation);
-          observe(observation);
-        }, isCurrent, (state) => {
-          if (isCurrent() && affectEnabled && state?.quality === "good" && state.affect) {
-            observe(toAffectObservation(state));
-          }
-        });
-        if (request !== cameraRequest || !camera.checked) {
-          try { stop?.(); } catch (error) {}
-          return false;
-        }
-        stopVision = stop;
-        setCameraState("on");
+        // Attach ended immediately so a device loss during video.play() or
+        // model loading cannot be mistaken for a successful "on".
         for (const track of stream.getVideoTracks()) {
           track.addEventListener("ended", () => {
             if (request !== cameraRequest) return;
             cameraRequest += 1;
+            try { cameraAbort?.abort(); } catch (error) {}
+            cameraAbort = null;
             camera.checked = false;
             cameraPromise = null;
             stopCamera();
             cameraUnavailable(true);
             reason = "摄像头已断开，可重新勾选。";
-            setCameraState("unavailable", reason);
+            setCameraState("disconnected", reason);
             updateStatus();
           }, { signal: listeners.signal });
         }
+        await withTimeout(video.play(), videoTimeoutMs, "VideoNotReadyError", abort?.signal);
+        if (!current() || !liveTrack(stream)) {
+          if (cameraStream === stream) stopCamera();
+          if (cameraStream === stream) rollback(stream);
+          return false;
+        }
+        await waitForVideoReady(abort?.signal || listeners.signal);
+        if (!current() || !liveTrack(stream)) {
+          if (cameraStream === stream) { stopCamera(); rollback(stream); }
+          return false;
+        }
+        const live = () => current() && cameraStream === stream && liveTrack(stream);
+        const stop = await startVision(video, (event) => {
+          if (!live()) return;
+          const observation = { ...event, t_ms: Math.round(event.t_ms) };
+          onVisionObservation?.(observation);
+          observe(observation);
+        }, live, (state) => {
+          if (live() && affectEnabled && state?.quality === "good" && state.affect) {
+            observe(toAffectObservation(state));
+          }
+        });
+        if (!live()) {
+          try { stop?.(); } catch (error) {}
+          if (cameraStream === stream) { stopCamera(); rollback(stream); }
+          return false;
+        }
+        stopVision = stop;
+        setCameraState("on");
         return true;
       } catch (error) {
-        if (request !== cameraRequest) return false;
+        if (request !== cameraRequest) {
+          rollback(acquired);
+          return false;
+        }
         camera.checked = false;
+        try { cameraAbort?.abort(); } catch (e) {}
+        cameraAbort = null;
         stopCamera();
+        rollback(acquired);
         cameraUnavailable(true);
         reason = cameraFailure(error);
         setCameraState(cameraFailureState(error), reason);
@@ -219,6 +285,7 @@ export function bindDevices(bootstrap, session, {
       } finally {
         if (request === cameraRequest) {
           cameraPromise = null;
+          cameraAbort = null;
           updateStatus();
         }
       }
@@ -230,21 +297,37 @@ export function bindDevices(bootstrap, session, {
   document.querySelector("#microphone-option").hidden = !canCapture;
   document.querySelector("#camera-option").hidden = !canObserve;
   microphone.checked = camera.checked = false;
+  if (hasVisionApi && insecureContext) {
+    reason = "需要 HTTPS 或 localhost 才能使用摄像头。";
+    setCameraState("insecure-context", reason);
+  } else if (hasVisionApi && !insecureContext && !navigator.mediaDevices) {
+    reason = "当前浏览器不支持摄像头，仍可继续对话。";
+    setCameraState("unsupported", reason);
+  }
   updateStatus();
   microphone.addEventListener("change", async () => {
     const request = ++microphoneRequest;
     stopCapture?.();
     stopCapture = undefined;
     reason = undefined;
+    audioSuppressed = false;
     if (microphone.checked) {
       try {
+        // A new capture session starts a new audio epoch; seq is assigned only at
+        // the transport boundary after a frame is actually sent.
+        resetAudioEpoch?.();
         const stop = await startCapture({
           onAudio: (frame) => {
             if (request !== microphoneRequest) return;
             // Half-duplex auto-listen: keep the capture stream ready but do
             // not upload frames while the avatar is speaking (echo suppression).
-            if (shouldSuppressAudio?.()) return;
-            session.emit("input.audio", { ...frame, seq: audioSeq++ });
+            const suppress = !!shouldSuppressAudio?.();
+            if (suppress) { audioSuppressed = true; return; }
+            if (audioSuppressed) {
+              audioSuppressed = false;
+              resetAudioEpoch?.();
+            }
+            session.emit("input.audio", { ...frame });
           },
           onInterrupt: (turn) => {
             if (request === microphoneRequest) session.interrupt("barge_in", turn);
@@ -271,19 +354,47 @@ export function bindDevices(bootstrap, session, {
   }, { signal: listeners.signal });
   return {
     ready() {
-      if (!camera.checked) cameraUnavailable();
+      if (!camera.checked && canObserve) cameraUnavailable();
     },
     enableCamera,
     disableCamera,
     cameraState: () => cameraState,
+    // P1-04: connection loss releases every local track and vision loop; the
+    // user must visibly re-enable camera/microphone after reconnect.
+    disconnect(message = "连接中断，摄像头与麦克风已关闭。") {
+      microphoneRequest += 1;
+      cameraRequest += 1;
+      try { cameraAbort?.abort(); } catch (error) {}
+      cameraAbort = null;
+      cameraPromise = null;
+      const hadCamera = camera.checked || !!cameraStream || !!stopVision
+        || cameraState === "requesting" || cameraState === "on";
+      const hadMic = microphone.checked || !!stopCapture;
+      microphone.checked = false;
+      camera.checked = false;
+      stopCapture?.();
+      stopCapture = undefined;
+      stopCamera();
+      if (hadMic) onMicrophoneState?.(false, null);
+      if (hadCamera) {
+        cameraUnavailable(true);
+        reason = message;
+        setCameraState("disconnected", message);
+      }
+      updateStatus();
+      return { camera: hadCamera, microphone: hadMic };
+    },
     dispose() {
       microphoneRequest += 1;
       cameraRequest += 1;
+      try { cameraAbort?.abort(); } catch (error) {}
+      cameraAbort = null;
       cameraPromise = null;
       camera.checked = false;
       const wasActive = cameraState !== "off";
       listeners.abort();
       stopCapture?.();
+      stopCapture = undefined;
       stopCamera();
       cameraUnavailable(true);
       reason = undefined;

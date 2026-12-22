@@ -75,6 +75,11 @@ def test_lab_backend_needs_no_cloud_credentials(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PSYCHE_TTS_BACKEND", "lab")
     logger = types.SimpleNamespace(warning=lambda *a, **k: None)
+    health = {"ok": True, "loaded": True, "models": ["base", "lora01"],
+              "queue": {"worker_alive": True},
+              "voices": {k: {"name": v, "backend": "lora01" if k == "01" else "base"}
+                         for k, v in media.lab.VOICES.items()}}
+    monkeypatch.setattr(media.lab, "health", lambda timeout_s=2.0: health)
 
     m = media.Media.from_environment(logger)
 
@@ -308,3 +313,82 @@ def test_trim_switch_does_not_follow_cloud_fallback(monkeypatch):
     monkeypatch.setattr(media.tts, "voices", lambda: [])
     built = media.Media.from_environment(types.SimpleNamespace(warning=lambda *a, **k: None))
     assert built.trim_silence is False
+
+
+def test_lab_backend_reports_unavailable_when_health_not_loaded(monkeypatch):
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "lab")
+    for name in ("DASHSCOPE_API_KEY", "DASHSCOPE_API_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    logger = types.SimpleNamespace(warning=lambda *a, **k: None)
+    health = {"ok": True, "loaded": False, "models": [],
+              "queue": {"worker_alive": True},
+              "voices": {"B": {"name": "小红", "backend": "base"}}}
+    monkeypatch.setattr(media.lab, "health", lambda timeout_s=2.0: health)
+    m = media.Media.from_environment(logger)
+    assert m.synthesize is None
+    assert m.voices == ()
+    assert m.default_voice is None
+    assert m.tts_status["status"] == "unavailable"
+    assert m.tts_status["reason"] == "server_unhealthy"
+    assert [entry["id"] for entry in m.voice_catalog if entry["available"]] == []
+
+
+def test_auto_backend_does_not_treat_ok_but_unloaded_as_lab(monkeypatch):
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "auto")
+    for name in ("DASHSCOPE_API_KEY", "DASHSCOPE_API_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    logger = types.SimpleNamespace(warning=lambda *a, **k: None)
+    health = {"ok": True, "loaded": False, "models": ["base"],
+              "queue": {"worker_alive": True},
+              "voices": {"B": {"name": "小红", "backend": "base"}}}
+    monkeypatch.setattr(media.lab, "health", lambda timeout_s=2.0: health)
+    m = media.Media.from_environment(logger)
+    assert m.synthesize is None
+    assert m.tts_status["status"] == "unavailable"
+
+
+def test_streaming_plan_uses_whole_turn_position_not_single_sentence_total():
+    calls = []
+
+    def provider(text, style, cancelled, *, speech_rate, voice=None, extra=""):
+        calls.append(extra)
+        yield b"\x01\x00", 24000
+
+    emitted = []
+    plan = {"role": "psyche", "scene_id": "lake", "intent": "listen",
+            "voice_style": "gentle", "speech_rate": 1.0, "streaming": True,
+            "voice_id": "B"}
+    media.synthesize_reply(
+        provider, (("s0", "第一句。"),), "gentle", 1.0, lambda: False,
+        lambda kind, **fields: emitted.append((kind, fields)),
+        voice_id="B", plan_context=plan, position=0, total_hint=2,
+    )
+    media.synthesize_reply(
+        provider, (("s1", "第二句。"),), "gentle", 1.0, lambda: False,
+        lambda kind, **fields: emitted.append((kind, fields)),
+        voice_id="B", plan_context=plan, position=1, total_hint=2,
+    )
+    assert calls[0].startswith("开口自然")
+    assert calls[1].startswith("收尾稳")
+    # 第二句带整轮 120 ms 换气停顿，且两句序号各自从 0 开始、只在末尾标 last。
+    packets = [(f["sentence_id"], f["seq"], f["is_last"], base64.b64decode(f["data"]))
+               for kind, f in emitted if kind == "reply.audio"]
+    assert [packet[0] for packet in packets] == ["s0", "s1", "s1", "s1"]
+    assert packets[0][1:] == (0, True, b"\x01\x00")
+    assert [packet[1] for packet in packets[1:]] == [0, 1, 2]
+    assert [packet[2] for packet in packets[1:]] == [False, False, True]
+    pause = b"\x00" * (24000 * 120 // 1000 * 2)
+    assert b"".join(packet[3] for packet in packets[1:]) == pause + b"\x01\x00"
+
+
+def test_capability_fact_is_injected_into_generation_and_review_prompts():
+    from pathlib import Path
+    prompts = Path(__file__).resolve().parents[2] / "conversation" / "prompts"
+    for name in ("generate.txt", "generate_stream.txt"):
+        text = (prompts / name).read_text(encoding="utf-8")
+        assert "context.capabilities" in text
+        assert "不能发声" in text and "我只是文字 AI" in text
+        assert "这条语音暂时没播放出来" in text
+    review = (prompts / "review.txt").read_text(encoding="utf-8")
+    assert "context.capabilities.voice_output_supported" in review
+    assert "能力审核" in review

@@ -34,7 +34,7 @@ from typing import Callable, TypedDict
 
 from . import summary as session_summary
 from .memory import DomainError
-from .sentence_buffer import SentenceBuffer
+from .sentence_buffer import SentenceBuffer, is_stable_sentence
 from .strategy import fresh_visual_affect, reply_strategy, trace_decision, visual_delivery
 
 
@@ -156,7 +156,10 @@ def health() -> dict:
     runtime = _config()
     return {"policy_version": runtime.policy["version"],
             "crisis_text_approved": _approved_policy(runtime.policy),
-            "memory_ready": runtime.memory_ready}
+            "memory_ready": runtime.memory_ready,
+            "generator_configured": runtime.generate is not None,
+            "reviewer_configured": runtime.review is not None,
+            "stream_generator_configured": runtime.stream_generate is not None}
 
 
 def _approved_policy(policy) -> bool:
@@ -832,19 +835,35 @@ def _last_reply_is_degraded(history):
     return text == _norm("我在听。") or text in {_norm(line) for line in _FAILURE_REPLIES}
 
 
+def _loose_duplicate_key(text):
+    """P0-05 layer 2: exact text plus punctuation/width-insensitive near duplicate."""
+    return re.sub(r"[\W_]+", "", _norm(text))
+
+
 def _avoid_repeated_fallback(reply, history):
-    """A generic listening line may not be the exact same text twice in a row."""
-    if reply["sentences"] != ["我在听。"]:
+    """Any fixed fallback/short reply must not repeat an adjacent/very recent reply."""
+    sentences = list(reply.get("sentences") or [])
+    if not sentences:
         return reply
-    recent = set(_recent_replies(history, limit=4))
-    if _norm("我在听。") not in recent:
+    recent_list = list(_recent_replies(history, limit=4))
+    recent = set(recent_list)
+    recent_loose = {_loose_duplicate_key(line) for line in recent_list}
+    current_text = "".join(sentences)
+    current = _norm(current_text)
+    current_loose = _loose_duplicate_key(current_text)
+    # Only vary short generic fallback answers; detailed approved/fallback content
+    # (safety routes are excluded by the caller) keeps its exact semantics.
+    if (current not in recent and current_loose not in recent_loose
+            and not (len(sentences) == 1 and _norm(sentences[0]) in recent)):
         return reply
-    for line in _LISTEN_VARIANTS:
-        if _norm(line) not in recent:
+    candidates = (*_LISTEN_VARIANTS, *_FAILURE_REPLIES)
+    for line in candidates:
+        if _norm(line) not in recent and _loose_duplicate_key(line) not in recent_loose:
             return {**reply, "sentences": [line]}
     last = set(_recent_replies(history, limit=1))
-    for line in reversed(_LISTEN_VARIANTS):
-        if _norm(line) not in last:
+    last_loose = {_loose_duplicate_key(line) for line in last}
+    for line in reversed(candidates):
+        if _norm(line) not in last and _loose_duplicate_key(line) not in last_loose:
             return {**reply, "sentences": [line]}
     return reply
 
@@ -2350,10 +2369,26 @@ def _clinical_output_violation(parts):
                for clause in re.split(r"[。.!！?？,，;；:：]", value))
 
 
+_CAPABILITY_DENIAL = re.compile(
+    r"(?:我|本助手|这个助手|数字人).{0,8}(?:只是|仅仅是|不过是|只是单纯的).{0,5}(?:文字|文本|纯文本)(?:\s*AI|ai|助手|模型|机器人)?"
+    r"|(?:我|本助手|这个助手|数字人).{0,8}(?:不能|无法|不会|没办法|没法|不具备).{0,5}(?:发声|说话|语音(?:回复|输出|交流|播报)?|发出声音|开口说话)"
+    r"|(?:我|本助手|这个助手|数字人).{0,8}(?:只|只能|只会|仅能|仅会).{0,5}(?:用|以|靠)?(?:文字|文本|打字)(?:来)?(?:交流|交互|回复|对话|说话)?"
+    r"|我(?:只|只能|只会)(?:打字|输入文字|显示文字)"
+)
+
+
+def _capability_denial(candidate):
+    parts = [*(candidate.get("sentences") or []), (candidate.get("memory_draft") or {}).get("text", "")]
+    text = _norm("".join(part for part in parts if isinstance(part, str)))
+    return bool(_CAPABILITY_DENIAL.search(text))
+
+
 def _hard_violation(candidate):
     parts = [*candidate["sentences"], (candidate["memory_draft"] or {}).get("text", "")]
     normalized = [_norm(part) for part in parts]
     text = "".join(normalized)
+    if _CAPABILITY_DENIAL.search(text):
+        return True
     if (_clinical_output_violation(parts) or _VISUAL_OUTPUT.search(text)
             or any(_BARE_LABEL.fullmatch(part) for part in normalized)):
         return True
@@ -2473,7 +2508,7 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
     current_input = _norm(context.get("text", ""))
     repeat_requested = _repeat_requested(context.get("text", ""))
     delivered: list[str] = []
-    buffer = SentenceBuffer(max_chars=limits["max_chars_per_sentence"])
+    buffer = SentenceBuffer(max_chars=limits["max_chars_per_sentence"], soft_split=False)
     failure = {"reason": "approved_stream", "stopped": False}
 
     def advice_violation(sentences):
@@ -2487,11 +2522,19 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
         sentence = sentence.strip() if isinstance(sentence, str) else ""
         if not sentence:
             return True
+        # P0-04: only a hard sentence end with closed quotes/brackets may be
+        # reviewed and sent to captions/TTS. Soft punctuation fragments wait.
+        if not is_stable_sentence(sentence):
+            failure.update(reason="unstable_boundary", stopped=True)
+            return False
         candidate = {"intent": intent, "sentences": [*delivered, sentence],
                      "voice_style": voice_style, "memory_draft": None}
         sentences = candidate["sentences"]
         if len(sentences) > max_sentences or _invalid_candidate(candidate, prefix_limits):
             failure.update(reason="invalid_structure", stopped=True)
+            return False
+        if _capability_denial(candidate):
+            failure.update(reason="capability_denial", stopped=True)
             return False
         if _hard_violation(candidate):
             failure.update(reason="hard_boundary", stopped=True)
@@ -2534,6 +2577,10 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
             failure.update(reason="review_rejected", stopped=True)
             return False
         delivered.append(sentence)
+        # P0-03: only approved text may be exposed to the client delta stream.
+        delta_sink = hooks.get("delta")
+        if delta_sink:
+            delta_sink(sentence)
         sink = hooks.get("sentence")
         if sink:
             sink(sentence, voice_style)
@@ -2563,9 +2610,9 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
                     raise ValueError("stream delta must be text")
                 if not delta:
                     continue
-                delta_sink = hooks.get("delta")
-                if delta_sink:
-                    delta_sink(delta)
+                model_delta = hooks.get("model_delta")
+                if model_delta:
+                    model_delta(delta)
                 for sentence in buffer.feed(delta):
                     if not release(sentence):
                         break
@@ -2667,6 +2714,11 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
             _checkpoint(cancelled)
             if _invalid_candidate(candidate, limits):
                 reason, hint = "invalid_structure", format_hint
+                continue
+            if _capability_denial(candidate):
+                reason = "capability_denial"
+                hint = ("不要自称只是文字 AI、不能发声、无法语音或只能打字。当前系统具备语音能力；"
+                        "若本条语音暂时未播放，只说明这条语音暂时降级为字幕，不要否定整体发声能力。")
                 continue
             if _hard_violation(candidate):
                 reason = "hard_boundary"
@@ -3006,6 +3058,12 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                    "observations": _observation_context(ctx),
                    "reply_style": style,
                    "strategy": strategy,
+                   "capabilities": {
+                       "voice_output_supported": True,
+                       "text_output_supported": True,
+                       "current_turn_voice_enabled": bool(ctx.get("audio_output", False)),
+                       "current_turn_voice_degraded": bool(ctx.get("tts_degraded", False)),
+                   },
                    "background": {"speech_rate": rate}}
         if archived["history"] or archived["summary"]:
             context["archived_evidence"] = archived
@@ -3016,11 +3074,13 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                                             ctx.get("provider_deadline"), mode=mode,
                                             stream_hooks=ctx.get("_stream_hooks") if isinstance(ctx.get("_stream_hooks"), dict) else None)
         if (reason in ("provider_failure", "model_budget")
-                and outcome["sentences"] == ["我在听。"]):
+                and outcome["sentences"] == ["我在听。"]
+                and _last_reply_is_degraded(history)):
             # 第一次故障保留预审短句；连续故障必须明确说明并轮换，不能 A/B/A/B。
-            if _last_reply_is_degraded(history):
-                outcome = {**outcome, "sentences": [_recovery_reply(history)]}
-        elif reason in ("turn_style", "review_rejected", "invalid_structure", "hard_boundary"):
+            outcome = {**outcome, "sentences": [_recovery_reply(history)]}
+        elif reason != "approved" and route not in SAFETY_ROUTES:
+            # P0-05: fixture/review_unavailable/provider_failure/soft-boundary and
+            # other non-approved fallbacks share the same anti-repeat guard.
             outcome = _avoid_repeated_fallback(outcome, history)
     # Approved safety text is validated at startup; everything else passes the
     # same structural gate as model output, including the correction echo.

@@ -120,9 +120,14 @@ def test_explicit_repeat_request_still_delivers_the_same_line(dialogue):
     assert decisions == ["approved"]
 
 
-def test_fixture_can_deliver_the_same_short_acknowledgment(dialogue):
+def test_fixture_fallback_does_not_repeat_the_same_acknowledgment(dialogue):
+    # P0-05: fixture fallback is still governed by the adjacent-repeat guard.
     turn, decisions = dialogue(None)
-    assert turn("今天我收拾了书桌。") == turn("这让我想起以前的事。") == [GENERIC]
+    first = turn("今天我收拾了书桌。")
+    second = turn("这让我想起以前的事。")
+    assert first == [GENERIC]
+    assert second == ["我在听，你接着说。"]
+    assert second != first
     assert decisions == ["fixture", "fixture"]
 
 
@@ -136,7 +141,9 @@ def test_device_failure_never_overrides_practice_or_priority_safety(dialogue):
     turn, decisions = dialogue(broken)
     assert turn("今天我在准备课堂汇报。") == [GENERIC]
     assert turn("帮我练开场白。") == ["大家好，今天我想从一个具体的问题说起。"]
-    assert turn("手头的事情还有一些。") == [GENERIC]
+    third = turn("手头的事情还有一些。")
+    assert third == ["我在听，你接着说。"]
+    assert third != [GENERIC]
     urgent = turn("我现在想伤害自己。")
     assert any("急救" in line for line in urgent)
     assert decisions == ["provider_failure"] * 3 + ["urgent"]

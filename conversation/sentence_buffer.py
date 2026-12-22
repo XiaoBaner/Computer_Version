@@ -29,10 +29,13 @@ _ASCII_ABBREV = {
 class SentenceBuffer:
     """Feed text deltas, receive complete sentence strings as they finish."""
 
-    def __init__(self, max_chars: int | None = None):
+    def __init__(self, max_chars: int | None = None, *, soft_split: bool = True):
         self._parts: list[str] = []
         self._pending = ""
         self.max_chars = max_chars
+        # Streaming dialogue disables soft punctuation cuts so comma / dash /
+        # colon fragments are never released as standalone sentences/TTS.
+        self.soft_split = soft_split
 
     def feed(self, delta: str) -> list[str]:
         if not isinstance(delta, str):
@@ -63,7 +66,7 @@ class SentenceBuffer:
             if not text:
                 return out
             cut = self._boundary(text, final=final)
-            if cut is None and self.max_chars and len(text.strip()) > self.max_chars:
+            if cut is None and self.soft_split and self.max_chars and len(text.strip()) > self.max_chars:
                 soft = self._soft_boundary(text)
                 if soft is not None:
                     cut = soft
@@ -237,6 +240,44 @@ class SentenceBuffer:
         if cut is not None and 0 < cut < len(text):
             return cut
         return None
+
+
+def _spans_balanced(text: str) -> bool:
+    """True when quotes/brackets in ``text`` are closed in order."""
+    stack: list[str] = []
+    for ch in text:
+        if ch == '"' and stack and stack[-1] == '"':
+            stack.pop()
+        elif ch in _OPENERS:
+            stack.append(_OPENERS[ch])
+        elif ch in _CLOSERS:
+            if stack and stack[-1] == ch:
+                stack.pop()
+            elif ch in stack:
+                while stack and stack.pop() != ch:
+                    pass
+            # A stray closer is tolerated like the splitter does.
+    return not stack
+
+
+_HARD_TERMINALS = set("。！？!?；;")
+
+
+def is_stable_sentence(text: str) -> bool:
+    """A sentence safe to release to captions/TTS (hard end + closed spans).
+
+    Soft punctuation alone (``对——``, comma, colon, ellipsis, open quote) is not
+    a final sentence boundary and must never become a standalone reply. Ellipsis
+    is treated as a pause, not a hard terminal, until followed by a hard mark.
+    """
+    if not isinstance(text, str):
+        return False
+    body = text.strip()
+    if not body or not _spans_balanced(body):
+        return False
+    while body and body[-1] in _CLOSERS:
+        body = body[:-1].rstrip()
+    return bool(body) and body[-1] in _HARD_TERMINALS
 
 
 def split_sentences(text: str, max_chars: int | None = None) -> list[str]:

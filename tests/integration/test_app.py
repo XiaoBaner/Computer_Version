@@ -1191,3 +1191,270 @@ def test_local_text_reply_without_camera_or_provider(app, origin, failure):
         assert "expression" not in receive(ws, sid, "turn.state")
         assert receive(ws, sid, "reply.text")["text"]
     assert reasons == ["provider_failure" if failure == "network_unreachable" else "fixture"]
+
+
+def test_audio_epoch_resets_sequence_without_audio_gap(app, origin, media):
+    def open_fixture(*args, **kwargs):
+        backend = FixtureBackend([
+            Utterance(("我想说",), "第一段音频。"),
+            Utterance(("我想说",), "第二段音频。"),
+        ], partial_every_blocks=1)
+        return open_stream(*args, backend=backend, **kwargs)
+
+    media.open_asr = partial(
+        open_fixture, vad_threshold=0, min_speech_ms=20, pre_roll_ms=20,
+        max_segment_ms=20, end_silence_ms=20,
+    )
+    client = app.test_client()
+    client.get("/")
+    sid = bootstrap(client)
+    silence = b64encode(bytes(640)).decode("ascii")
+
+    def drain_until_final(ws, count):
+        seen = []
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            raw = ws.receive(timeout=max(0.05, deadline - time.time()))
+            if raw is None:
+                continue
+            message = json.loads(raw)
+            validate_message("server", message, CATALOG)
+            seen.append(message)
+            if sum(1 for m in seen if m["type"] == "transcript" and m["is_final"]) >= count:
+                return seen
+        raise AssertionError(seen)
+
+    with connect(client, origin) as ws:
+        ready(ws, sid)
+        # Settle the greeting turn before sending voice audio.
+        for _ in range(2):
+            greeting_reply = receive_matching(ws, sid, "reply.text")
+            shown(ws, sid, greeting_reply)
+        receive_matching(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+
+        for seq in range(2):
+            send(ws, sid, "input.audio", seq=seq, epoch=1, t_ms=seq * 20,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+        first = drain_until_final(ws, 1)
+        assert not any(m["type"] == "session.error" and m.get("code") == "AUDIO_GAP" for m in first)
+        assert any(m["type"] == "transcript" and m["is_final"] and m["text"] == "第一段音频。" for m in first), [m for m in first if m["type"] == "transcript"]
+
+        # Epoch 2 (mic reopened / reconnect / resume): sequence restarts at 0 and
+        # stale previous ASR state is dropped without an AUDIO_GAP error.
+        for seq in range(2):
+            send(ws, sid, "input.audio", seq=seq, epoch=2, t_ms=200 + seq * 20,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+        second = drain_until_final(ws, 1)
+        assert not any(m["type"] == "session.error" and m.get("code") == "AUDIO_GAP" for m in second)
+        assert any(m["type"] == "transcript" and m["is_final"] and m["text"] == "第一段音频。" for m in second), [m for m in second if m["type"] == "transcript"]
+
+
+def test_bootstrap_voice_catalog_only_advertises_health_verified_voices(app, media, monkeypatch):
+    media.synthesize = lambda *a, **k: iter(())
+    media.voices = (
+        {"id": "B", "name": "小红"},
+        {"id": "01", "name": "小卡"},
+        {"id": "13", "name": "小优"},
+    )
+    media.default_voice = "B"
+    media.voice_catalog = (
+        {"id": "B", "name": "小红", "voice": "B", "model": "base", "backend": "base",
+         "ref": "B_cat4.wav", "deployed": True, "available": True,
+         "role_group": "female", "health": "ready", "reason": None},
+        {"id": "01", "name": "小卡", "voice": "01", "model": "lora01", "backend": "lora01",
+         "ref": "01_cat2.wav", "deployed": True, "available": True,
+         "role_group": "female", "health": "ready", "reason": None},
+        {"id": "13", "name": "小优", "voice": "13", "model": "base", "backend": "base",
+         "ref": "13_cat2.wav", "deployed": True, "available": True,
+         "role_group": "female", "health": "ready", "reason": None},
+        {"id": "ao", "name": "小奥", "voice": "ao", "model": None, "backend": None,
+         "ref": None, "deployed": False, "available": False,
+         "role_group": "male", "health": "degraded", "reason": "not_deployed"},
+        {"id": "lin", "name": "小林", "voice": "lin", "model": None, "backend": None,
+         "ref": None, "deployed": False, "available": False,
+         "role_group": "male", "health": "degraded", "reason": "not_deployed"},
+    )
+    media.tts_status = {"backend": "lab", "status": "ready", "reason": None,
+                        "loaded": True, "worker_alive": True,
+                        "available_voices": ["B", "01", "13"]}
+    monkeypatch.setattr("app.lab.health", lambda timeout_s=2.0: {
+        "ok": True, "loaded": True, "models": ["base", "lora01"],
+        "queue": {"worker_alive": True},
+        "voices": {k: {"name": v, "backend": "lora01" if k == "01" else "base"}
+                   for k, v in {"B": "小红", "01": "小卡", "13": "小优"}.items()},
+    })
+    client = app.test_client()
+    client.get("/")
+    data = client.get("/api/session/bootstrap", headers={"X-Page-ID": "page-voices"}).json
+    assert [entry["id"] for entry in data["voices"]] == ["B", "01", "13"]
+    assert data["features"]["tts"] is True
+    assert data["role_voices"]["psyche"] == ["B", "01", "13"]
+    assert data["role_voices"]["tang"] == ["B", "01", "13"]
+    assert data["role_voices"]["lin"] == []
+    assert data["role_voices"]["he"] == ["B", "01", "13"]
+    assert data["role_voices"]["custom"] == ["B", "01", "13"]
+    catalog = {entry["id"]: entry for entry in data["voice_catalog"]}
+    assert catalog["ao"]["available"] is False and catalog["ao"]["reason"] == "not_deployed"
+    assert catalog["lin"]["available"] is False and catalog["lin"]["reason"] == "not_deployed"
+    assert catalog["B"]["available"] is True and catalog["B"]["role_group"] == "female"
+    assert data["build"]["commit"] and data["build"]["frontend_hash"]
+    assert data["readiness"]["components"]["tts"]["ready"] is True
+    assert data["readiness"]["components"]["tts"]["available_voices"] == ["B", "01", "13"]
+
+
+def test_every_bootstrap_available_voice_previews_successfully(app, media, monkeypatch):
+    calls = []
+
+    def synth(text, style, cancelled, *, speech_rate, voice=None, extra=""):
+        calls.append(voice)
+        yield b"\x01\x00" * 32, 24000
+
+    media.synthesize = synth
+    media.voices = ({"id": "B", "name": "小红"}, {"id": "13", "name": "小优"})
+    media.default_voice = "B"
+    media.voice_catalog = (
+        {"id": "B", "name": "小红", "voice": "B", "model": "base", "backend": "base",
+         "deployed": True, "available": True, "role_group": "female",
+         "health": "ready", "reason": None},
+        {"id": "13", "name": "小优", "voice": "13", "model": "base", "backend": "base",
+         "deployed": True, "available": True, "role_group": "female",
+         "health": "ready", "reason": None},
+        {"id": "ao", "name": "小奥", "voice": "ao", "model": None, "backend": None,
+         "deployed": False, "available": False, "role_group": "male",
+         "health": "degraded", "reason": "not_deployed"},
+        {"id": "lin", "name": "小林", "voice": "lin", "model": None, "backend": None,
+         "deployed": False, "available": False, "role_group": "male",
+         "health": "degraded", "reason": "not_deployed"},
+    )
+    media.tts_status = {"backend": "lab", "status": "ready", "available_voices": ["B", "13"]}
+    monkeypatch.setattr("app.lab.health", lambda timeout_s=2.0: {
+        "ok": True, "loaded": True, "models": ["base"],
+        "queue": {"worker_alive": True},
+        "voices": {"B": {"name": "小红", "backend": "base"},
+                   "13": {"name": "小优", "backend": "base"}},
+    })
+    client = app.test_client()
+    client.get("/")
+    data = client.get("/api/session/bootstrap", headers={"X-Page-ID": "page-preview"}).json
+    available = [v["id"] for v in data["voices"]]
+    assert available == ["B", "13"]
+    for voice_id in available:
+        response = client.post(f"/api/voices/{voice_id}/preview",
+                               headers={"Origin": "http://localhost"})
+        assert response.status_code == 200, voice_id
+        assert response.headers["X-Voice-ID"] == voice_id
+        assert response.data[:4] == b"RIFF"
+    assert calls == available
+    # 未部署的男声音色不能出现在 UI，也不能被预览接口偷偷合成。
+    for unavailable in ("ao", "lin"):
+        response = client.post(f"/api/voices/{unavailable}/preview",
+                               headers={"Origin": "http://localhost"})
+        assert response.status_code == 404
+        assert response.json["error"]["code"] == "VOICE_NOT_FOUND"
+    assert calls == available
+
+
+def test_ready_reports_dependency_failure_while_health_stays_liveness_only(app, media):
+    media.synthesize = None
+    media.voices = ()
+    media.tts_status = {"backend": "lab", "status": "unavailable",
+                        "reason": "server_unhealthy", "available_voices": []}
+    media.open_asr = None
+    media.asr_status = {"backend": "funasr", "status": "unavailable",
+                        "reason": "ConnectionError"}
+    client = app.test_client()
+    client.get("/")
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json == {"status": "ok", "v": 1}
+    ready = client.get("/ready")
+    assert ready.status_code == 503
+    body = ready.json
+    assert body["ready"] is False and body["status"] == "not_ready"
+    assert body["components"]["tts"]["ready"] is False
+    assert body["components"]["tts"]["reason"] == "server_unhealthy"
+    assert body["components"]["asr"]["ready"] is False
+    assert body["components"]["dialogue"]["ready"] is False
+    assert body["components"]["policy"]["crisis_text_approved"] is False
+    assert "photo_avatar" in body["components"]
+    assert set(body["components"]["photo_avatar"]) >= {"ready", "missing", "mode"}
+    response = client.get("/api/session/bootstrap", headers={"X-Page-ID": "page-not-ready"})
+    assert response.status_code == 200, response.data[:500]
+    data = response.json
+    assert data["features"]["tts"] is False and data["voices"] == []
+    assert data["readiness"]["ready"] is False
+
+
+def test_forged_role_voice_combinations_are_rejected_atomically(app, origin, media):
+    heard = []
+
+    def synth(text, style, cancelled, *, speech_rate, voice=None, extra=""):
+        heard.append(voice)
+        yield b"\x01\x00" * 8, 24000
+
+    media.synthesize = synth
+    media.voices = ({"id": "B", "name": "小红"}, {"id": "13", "name": "小优"})
+    media.default_voice = "B"
+    media.voice_catalog = (
+        {"id": "B", "name": "小红", "voice": "B", "role_group": "female",
+         "deployed": True, "available": True, "health": "ready", "reason": None},
+        {"id": "13", "name": "小优", "voice": "13", "role_group": "female",
+         "deployed": True, "available": True, "health": "ready", "reason": None},
+        {"id": "ao", "name": "小奥", "voice": "ao", "role_group": "male",
+         "deployed": False, "available": False, "health": "degraded",
+         "reason": "not_deployed"},
+        {"id": "lin", "name": "小林", "voice": "lin", "role_group": "male",
+         "deployed": False, "available": False, "health": "degraded",
+         "reason": "not_deployed"},
+    )
+    media.tts_status = {"backend": "lab", "status": "ready", "available_voices": ["B", "13"]}
+    client = app.test_client()
+    client.get("/")
+    sid = bootstrap(client, "page-roles")
+    with connect(client, origin) as ws:
+        send(ws, sid, "session.ready", audio_output=False, role="psyche", voice="B")
+        receive(ws, sid, "turn.state")
+        for _ in range(2):
+            shown(ws, sid, receive(ws, sid, "reply.text"))
+        assert receive(ws, sid, "turn.state")["state"] == "ready"
+        send(ws, sid, "session.ready", audio_output=True, role="psyche", voice="B")
+        heard.clear()
+
+        # 男角色 + 女声：服务端必须拒绝且不能改动当前音色。
+        send(ws, sid, "session.ready", audio_output=False, role="lin", voice="B")
+        assert receive(ws, sid, "session.error")["code"] == "VOICE_NOT_ALLOWED"
+        # 未部署的男声：即使角色匹配也必须报不可用，而不是 400/静默换声。
+        send(ws, sid, "session.ready", audio_output=False, role="lin", voice="ao")
+        assert receive(ws, sid, "session.error")["code"] == "VOICE_NOT_AVAILABLE"
+        # 伪造未知角色：即使绕过前端，协议层也会直接拒绝。
+        ws.send(json.dumps({"v": 1, "type": "session.ready", "session_id": sid,
+                            "audio_output": False, "role": "nobody", "voice": "B"}))
+        assert receive(ws, sid, "session.error")["code"] == "INVALID_EVENT"
+        # 男角色没有已部署音色时不能强行开启语音。
+        send(ws, sid, "session.ready", audio_output=True, role="lin")
+        assert receive(ws, sid, "session.error")["code"] == "VOICE_NOT_ALLOWED"
+
+        # 之前的非法请求都未改动状态：正式回复仍用原音色 B。
+        send(ws, sid, "input.text", input_id="role-guard-1", text="你好")
+        receive_matching(ws, sid, "reply.text")
+        audio = receive_matching(ws, sid, "reply.audio")
+        assert audio["voice_id"] == "B"
+        assert heard and set(heard) == {"B"}
+
+        # 女角色配男声也拒绝；合法女角色组合可以原子切换。
+        send(ws, sid, "session.ready", audio_output=True, role="tang", voice="B")
+        send(ws, sid, "session.ready", audio_output=True, role="psyche", voice="13")
+        send(ws, sid, "input.text", input_id="role-guard-2", text="你好")
+        audio = receive_matching(ws, sid, "reply.audio",
+                                 lambda m: m.get("turn_id") != audio.get("turn_id"))
+        assert audio["voice_id"] == "13"
+        # 自定义角色是服务端白名单里的角色，不是任意布尔值；可使用已部署女声。
+        send(ws, sid, "session.ready", audio_output=False, role="custom", voice="13")
+        time.sleep(0.15)
+        trailing = []
+        while True:
+            raw = ws.receive(timeout=0.05)
+            if raw is None:
+                break
+            trailing.append(json.loads(raw))
+        assert not [m for m in trailing if m["type"] == "session.error"]

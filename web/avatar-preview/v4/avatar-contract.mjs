@@ -150,7 +150,7 @@ export function validateRigManifest(manifest) {
 
 export function buildAvatarContract({
   avatarId, source, sourceImage = '', previewImage = '', transparentAsset = '',
-  landmarks = {}, rigManifest = {}, quality = {},
+  landmarks = {}, rigManifest = {}, quality = {}, detection = null,
 } = {}) {
   if (!avatarId || typeof avatarId !== 'string') throw new Error('avatarId is required');
   if (!AVATAR_SOURCES.includes(source)) throw new Error('invalid avatar source');
@@ -158,7 +158,7 @@ export function buildAvatarContract({
   for (const key of QUALITY_KEYS) normalized[key] = clamp01(quality[key]);
   const manifest = rigManifest && typeof rigManifest === 'object' && Object.keys(rigManifest).length
     ? rigManifest : buildRigManifest({ source, landmarks });
-  return {
+  const record = {
     avatarId,
     version: AVATAR_VERSION,
     source,
@@ -169,6 +169,32 @@ export function buildAvatarContract({
     rigManifest: manifest,
     quality: normalized,
   };
+  if (detection && typeof detection === 'object') {
+    record.detection = {
+      manual: detection.manual === true,
+      checks: detection.checks && typeof detection.checks === 'object' ? { ...detection.checks } : {},
+      ...(Array.isArray(detection.issues) ? { issues: detection.issues.slice(0, 20) } : {}),
+    };
+  }
+  return record;
+}
+
+/** A saved photo record is restorable only when its auto matte/rig evidence passed. */
+export function photoRestoreGate(record) {
+  if (!record || record.source !== 'photo' || typeof record.transparentAsset !== 'string'
+      || !record.transparentAsset) return { ok: false, reason: 'missing_asset' };
+  if (record.rigManifest?.type === 'manual-4pt' || record.detection?.manual === true) {
+    return { ok: false, reason: 'manual_fallback' };
+  }
+  if (!Array.isArray(record.landmarks?.points) || record.landmarks.points.length < 468) {
+    return { ok: false, reason: 'missing_landmarks' };
+  }
+  const checks = record.detection?.checks;
+  if (!checks || checks.matteEdge !== true || checks.mouthRig !== true) {
+    return { ok: false, reason: 'missing_detection_checks' };
+  }
+  if (!(Number(record.quality?.matteScore) > 0)) return { ok: false, reason: 'matte_not_verified' };
+  return { ok: true, reason: null };
 }
 
 export function validateAvatarContract(record) {

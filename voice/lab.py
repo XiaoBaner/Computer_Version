@@ -39,9 +39,12 @@ import queue
 import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from time import monotonic
 from typing import Callable, Iterator
+
+from .catalog import VOICE_ROLE_GROUP
 
 SAMPLE_RATE = 22050
 
@@ -306,18 +309,88 @@ FIRST_PACKET_TIMEOUT_S = 15.0
 CHUNK_TIMEOUT_S = 30.0
 
 
+def _token() -> str:
+    return os.environ.get("PSYCHE_TTS_TOKEN", "").strip()
+
+
 def url() -> str:
-    return os.environ.get("PSYCHE_TTS_URL", DEFAULT_URL).rstrip("/")
+    value = os.environ.get("PSYCHE_TTS_URL", DEFAULT_URL).rstrip("/")
+    token = _token()
+    parsed = urllib.parse.urlsplit(value)
+    host = (parsed.hostname or "").lower()
+    loopback = host in {"127.0.0.1", "localhost", "::1"}
+    if token and parsed.scheme != "https" and not loopback:
+        raise ValueError("PSYCHE_TTS_TOKEN 不允许发往非回环明文 HTTP；请改用 HTTPS 隧道")
+    return value
 
 
 def voices() -> tuple[dict[str, str], ...]:
-    """与 tts.voices() 同形：[{"id", "name", "voice"}]。"""
-    return tuple({"id": k, "name": v, "voice": k} for k, v in VOICES.items())
+    """与 tts.voices() 同形，只返回服务端真实健康且已部署的音色。
+
+    目录以服务端 /health 为唯一事实源；未知音色（例如服务端只注册了
+    B/01/13 时的 ao/lin）绝不在这里假装可用。
+    """
+    catalog, _ = voice_catalog(timeout_s=2.0)
+    return tuple({"id": e["id"], "name": e["name"], "voice": e["voice"]}
+                 for e in catalog if e["available"])
 
 
 def health(timeout_s: float = 2.0) -> dict:
     with urllib.request.urlopen(url() + "/health", timeout=timeout_s) as r:
         return json.loads(r.read())
+
+
+def voice_catalog(info: dict | None = None, timeout_s: float = 2.0):
+    """返回 (catalog, health_info)。
+
+    每条包含 id/name/voice/model/backend/ref/deployed/available/role_group/
+    health/reason。可用必须是服务端 /health 明确 ok=true、loaded=true、
+    worker 存活且该音色出现在 voices 清单里；拒绝把 HTTP 200 当作可用。
+    """
+    if info is None:
+        try:
+            info = health(timeout_s=timeout_s)
+        except Exception as exc:
+            info = {"ok": False, "loaded": False, "error": type(exc).__name__}
+    if not isinstance(info, dict):
+        info = {"ok": False, "loaded": False, "error": "invalid_health"}
+    ok = info.get("ok") is True and info.get("loaded") is True
+    queue = info.get("queue")
+    worker_alive = queue.get("worker_alive") if isinstance(queue, dict) else None
+    if worker_alive is False:
+        ok = False
+    advertised = info.get("voices") if isinstance(info.get("voices"), dict) else {}
+    models = info.get("models") if isinstance(info.get("models"), list) else None
+    entries = []
+    for vid, display in VOICES.items():
+        meta = advertised.get(vid) if isinstance(advertised.get(vid), dict) else None
+        deployed = meta is not None
+        if deployed and models is not None:
+            backend = meta.get("backend")
+            deployed = not backend or backend in models
+        available = bool(ok and deployed)
+        if available:
+            reason = None
+        elif not ok:
+            reason = "server_unhealthy"
+        elif not deployed:
+            reason = "not_deployed"
+        else:
+            reason = "unavailable"
+        entries.append({
+            "id": vid,
+            "name": (meta or {}).get("name") or display,
+            "voice": vid,
+            "model": (meta or {}).get("backend") or None,
+            "backend": (meta or {}).get("backend") or None,
+            "ref": (meta or {}).get("ref") or None,
+            "deployed": bool(deployed),
+            "available": available,
+            "role_group": VOICE_ROLE_GROUP.get(vid, "all"),
+            "health": "ready" if available else ("degraded" if ok else "unavailable"),
+            "reason": reason,
+        })
+    return entries, info
 
 
 def _request(text: str, voice_style: str, voice: str | None,

@@ -20,8 +20,10 @@ start-psyche.command（macOS）。
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -99,19 +101,18 @@ def configure(creds: Path | None) -> bool:
     from voice.tts import load_creds
 
     key, host = load_creds(creds)
-    os.environ["DASHSCOPE_API_KEY"] = key
-    os.environ["DASHSCOPE_API_HOST"] = host
     base = host if host.startswith(("http://", "https://")) else f"https://{host}"
-    # 这个入口就是本机演示的权威配置：直接覆盖，而不是 setdefault。
-    # 否则从旧终端启动时会继承上一次调试留下的 endpoint/model，CSV 配的
-    # qwen-plus/qwen-flash 静默失效，又会出现“模型没生效”的假象。
-    os.environ["CONVERSATION_ENDPOINT"] = (
-        base.rstrip("/") + "/compatible-mode/v1/chat/completions"
+    # P1-08: explicit environment configuration wins over CSV defaults; never
+    # silently overwrite credentials/endpoint/model already set by the caller.
+    os.environ.setdefault("DASHSCOPE_API_KEY", key)
+    os.environ.setdefault("DASHSCOPE_API_HOST", host)
+    os.environ.setdefault(
+        "CONVERSATION_ENDPOINT", base.rstrip("/") + "/compatible-mode/v1/chat/completions"
     )
-    os.environ["CONVERSATION_MODEL"] = "qwen-plus"
-    os.environ["CONVERSATION_REVIEW_MODEL"] = "qwen-flash"
-    os.environ["CONVERSATION_TOKEN"] = key
-    os.environ["CONVERSATION_TIMEOUT"] = "25"
+    os.environ.setdefault("CONVERSATION_MODEL", "qwen-plus")
+    os.environ.setdefault("CONVERSATION_REVIEW_MODEL", "qwen-flash")
+    os.environ.setdefault("CONVERSATION_TOKEN", key)
+    os.environ.setdefault("CONVERSATION_TIMEOUT", "25")
     return True
 
 
@@ -122,23 +123,66 @@ def _port_in_use(host: str, port: int) -> bool:
 
 
 def choose_port(host: str, requested: int | None) -> int:
-    """选一个可用端口；默认端口被占用时自动顺延，显式指定时直接报错。"""
-    if requested is not None:
-        if _port_in_use(host, requested):
-            raise SystemExit(
-                f"端口 {requested} 已被占用。请先停掉旧服务，或用 --port 指定其他端口。"
-            )
-        return requested
+    """Select one port; refuse to silently shift away from an occupied port."""
+    port = requested if requested is not None else DEFAULT_PORT
+    if _port_in_use(host, port):
+        raise SystemExit(
+            f"端口 {port} 已被占用。请先停掉旧服务（避免同时打开多个版本），"
+            "或显式用 --port 指定另一个端口。"
+        )
+    return port
 
-    for port in PORT_WINDOW:
-        if not _port_in_use(host, port):
-            if port != DEFAULT_PORT:
-                print(f"端口 {DEFAULT_PORT} 已被占用，改用 {port} 启动本次代码。")
-            return port
-    raise SystemExit(
-        f"{PORT_WINDOW.start}–{PORT_WINDOW.stop - 1} 都被占用。"
-        "请先停掉旧服务，或用 --port 指定端口。"
-    )
+
+def is_loopback_host(host: str) -> bool:
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def _git(args):
+    try:
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
+                                timeout=3, check=False)
+        return result.stdout.strip() if result.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def write_preflight(path, readiness, *, host, port, url, offline):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    def plain(value):
+        if isinstance(value, dict):
+            return {str(k): plain(v) for k, v in value.items() if isinstance(k, str)}
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        return None
+    payload = plain({
+        "workdir": str(Path.cwd().resolve()),
+        "root": str(ROOT),
+        "head": _git(["rev-parse", "HEAD"]),
+        "dirty": bool(_git(["status", "--porcelain"])),
+        "pid": os.getpid(),
+        "host": host,
+        "port": port,
+        "url": url,
+        "offline": bool(offline),
+        "browser": {
+            "version": os.environ.get("PSYCHE_BROWSER_VERSION") or None,
+            "device_labels": [],
+            "note": "browser/device labels are collected by browser verification evidence",
+        },
+        "build": readiness.get("build"),
+        "ready": readiness.get("ready"),
+        "status": readiness.get("status"),
+        "required": readiness.get("required"),
+        "components": readiness.get("components"),
+        "voices": readiness.get("voices"),
+        "voice_catalog": readiness.get("voice_catalog"),
+        "transport": readiness.get("transport"),
+    }) or {}
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return payload
 
 
 def check_dependencies() -> bool:
@@ -176,7 +220,15 @@ def main() -> None:
     parser.add_argument("--open", dest="open_browser", action="store_true", default=True, help="启动后打开浏览器（默认）")
     parser.add_argument("--no-open", dest="open_browser", action="store_false", help="不打开浏览器（测试/远程用）")
     parser.add_argument("--check", action="store_true", help="只检查依赖，不启动服务")
+    parser.add_argument("--preflight", default=str(ROOT / "preflight.json"),
+                        help="preflight.json 输出路径")
+    parser.add_argument("--allow-degraded", action="store_true",
+                        help="诊断未全部就绪时仍启动（仅限本地调试，答辩不可用）")
     args = parser.parse_args()
+
+    if not is_loopback_host(args.host):
+        parser.error("监听地址必须是回环地址（127.0.0.1/localhost/::1）；"
+                     "非回环地址需要 HTTPS 反向代理，本启动器拒绝局域网明文 HTTP。")
 
     if args.check:
         raise SystemExit(0 if check_dependencies() else 1)
@@ -215,6 +267,29 @@ def main() -> None:
         print("正在加载应用与语音模型，首次启动可能需要十几秒……", flush=True)
         application = create_app()
     url = f"http://{args.host}:{port}/user"
+    extensions = getattr(application, "extensions", {})
+    readiness_fn = extensions.get("psyche_readiness") if isinstance(extensions, dict) else None
+    readiness = readiness_fn() if callable(readiness_fn) else {"ready": False, "status": "unknown",
+                                                               "components": {}}
+    if not isinstance(readiness, dict):
+        readiness = {"ready": False, "status": "unknown", "components": {}}
+    preflight = write_preflight(args.preflight, readiness, host=args.host, port=port,
+                                url=url, offline=args.offline)
+    print(f"preflight：{args.preflight}")
+    if not preflight["ready"]:
+        failed = []
+        reasons = []
+        for name, item in (readiness.get("components") or {}).items():
+            if name in (readiness.get("required") or []) and not item.get("ready"):
+                failed.append(name)
+                reasons.append(f"{name}: {item.get('reason') or item.get('state')}")
+        print("未就绪项：" + (", ".join(failed) or "unknown"), file=sys.stderr)
+        for line in reasons:
+            print("  - " + line, file=sys.stderr)
+        if not args.offline and not args.allow_degraded:
+            print("必要依赖未就绪，已拒绝启动（不会假装启动成功）。"
+                  "修复依赖后重试；本地调试可显式加 --allow-degraded。", file=sys.stderr)
+            raise SystemExit(1)
     print(f"数字人页：{url}")
     if args.offline:
         print("离线文字模式，未启用外部生成、语音与视觉。")

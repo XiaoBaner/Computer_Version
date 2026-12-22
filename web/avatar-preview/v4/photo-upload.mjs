@@ -3,6 +3,7 @@
 // success confirm or failure with four-point manual calibration.
 import { analyze } from '../photo-fit.mjs';
 import { qualitySummary } from './avatar-contract.mjs';
+import { photoModelStatus } from './photo-models.mjs';
 import {
   CALIBRATION_POINTS, anchorsFromLandmarks, anchorsValid, createCalibratedPortrait,
   defaultAnchors, manualRigManifest, normalizeAnchors,
@@ -20,6 +21,21 @@ export const STEP_DEFS = Object.freeze([
 const STEP_LABEL = Object.fromEntries(STEP_DEFS.map((s) => [s.id, s.label]));
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/** P0-06: only an auto-detected, matted, rig-bound photo may be saved as a formal avatar. */
+export function photoRigSaveGate(meta) {
+  const checks = meta?.detection?.checks;
+  if (!meta || meta.detection?.manual === true || meta.rigManifest?.type === 'manual-4pt') {
+    return { ok: false, reason: 'manual_fallback', message: '四点人工定位没有做前景抠图，不能保存为照片数字人。' };
+  }
+  if (!checks || checks.matteEdge !== true || checks.mouthRig !== true) {
+    return { ok: false, reason: 'missing_checks', message: '自动抠图或口型绑定未通过，不能保存为照片数字人。' };
+  }
+  if (!(Number(meta.quality?.matteScore) > 0)) {
+    return { ok: false, reason: 'matte_not_verified', message: '前景抠图质量未通过，请更换正面清晰单人照。' };
+  }
+  return { ok: true, reason: null, message: '' };
+}
 
 export function validatePhotoFile(file) {
   if (!file) return { ok: false, message: '请选择一张照片。' };
@@ -69,6 +85,7 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
           <section data-pw-panel="pick">
             <h3>选择照片</h3>
             <ul class="pw-tips"><li>单人、平视、露出双肩</li><li>双眼睁开，嘴唇自然合拢</li><li>光线均匀，背景尽量简单</li></ul>
+            <p class="pw-note" data-pw-models role="status">正在检查本地视觉模型…</p>
             <label class="pw-consent"><input type="checkbox" data-pw-consent> 我确认已获得本人授权，仅在本机生成动态形象</label>
             <p class="pw-note" data-pw-file-note>尚未选择照片</p>
             <div class="pw-actions"><button type="button" data-pw-pick>选择照片</button><button type="button" class="primary" data-pw-start disabled>开始自动检测</button></div>
@@ -88,18 +105,15 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
             <div class="pw-actions">
               <button type="button" data-pw-retry>重新选择</button>
               <button type="button" class="primary" data-pw-apply hidden>确认使用</button>
-              <button type="button" data-pw-calibrate hidden>四点人工校正</button>
               <button type="button" data-pw-cancel>取消</button>
             </div>
           </section>
           <section data-pw-panel="calibrate" hidden>
-            <h3>四点人工校正</h3>
-            <p class="pw-note">自动检测未通过。请在左侧照片上依次拖动四个点到：左眼、右眼、嘴巴中心、下巴尖。</p>
-            <ul class="pw-cal-points" data-pw-cal-points></ul>
+            <h3>四点人工定位不可保存</h3>
+            <p class="pw-note">四点定位只调整五官位置，不会把背景抠成透明，因此不能作为正式照片数字人保存。请更换正面清晰单人照后重新自动检测。</p>
             <p class="pw-status" data-pw-cal-status role="status"></p>
             <div class="pw-actions">
               <button type="button" data-pw-cal-back>返回</button>
-              <button type="button" class="primary" data-pw-cal-apply>生成校正形象</button>
             </div>
           </section>
         </div>
@@ -112,6 +126,7 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
       input: dialog.querySelector('[data-pw-input]'),
       consent: dialog.querySelector('[data-pw-consent]'),
       fileNote: dialog.querySelector('[data-pw-file-note]'),
+      models: dialog.querySelector('[data-pw-models]'),
       start: dialog.querySelector('[data-pw-start]'),
       steps: dialog.querySelector('[data-pw-steps]'),
       bar: dialog.querySelector('[data-pw-bar]'),
@@ -121,11 +136,11 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
       quality: dialog.querySelector('[data-pw-quality]'),
       resultSteps: dialog.querySelector('[data-pw-result-steps]'),
       apply: dialog.querySelector('[data-pw-apply]'),
-      calibrate: dialog.querySelector('[data-pw-calibrate]'),
+      calibrate: null,
       retry: dialog.querySelector('[data-pw-retry]'),
       calPoints: dialog.querySelector('[data-pw-cal-points]'),
       calStatus: dialog.querySelector('[data-pw-cal-status]'),
-      calApply: dialog.querySelector('[data-pw-cal-apply]'),
+      calApply: null,
       calBack: dialog.querySelector('[data-pw-cal-back]'),
       panels: Object.fromEntries([...dialog.querySelectorAll('[data-pw-panel]')].map((p) => [p.dataset.pwPanel, p])),
     };
@@ -136,9 +151,7 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
     refs.start.addEventListener('click', startDetect);
     refs.retry.addEventListener('click', () => showPanel('pick'));
     refs.apply.addEventListener('click', confirmUse);
-    refs.calibrate.addEventListener('click', enterCalibration);
     refs.calBack.addEventListener('click', () => showPanel('result'));
-    refs.calApply.addEventListener('click', applyCalibration);
     refs.drop.addEventListener('dragover', (e) => { e.preventDefault(); refs.drop.classList.add('drag'); });
     refs.drop.addEventListener('dragleave', () => refs.drop.classList.remove('drag'));
     refs.drop.addEventListener('drop', (e) => {
@@ -158,7 +171,7 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
     state = {
       stage: 'pick', abort: null, sourceCanvas: null, sourceWidth: 0, sourceHeight: 0,
       steps: {}, pendingRig: null, detection: null, anchors: defaultAnchors(), drag: null, calRig: null,
-      file: null,
+      file: null, models: null, modelsReady: false,
     };
     if (refs) {
       refs.consent.checked = false;
@@ -176,11 +189,34 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
     refs.drop.hidden = !(name === 'pick' && !state?.sourceCanvas);
   }
 
+  function renderModelStatus(status) {
+    if (!refs) return;
+    const ready = status?.ready === true;
+    refs.models.dataset.error = ready ? 'false' : 'true';
+    refs.models.textContent = ready
+      ? '本地视觉模型已就绪（人脸 + 前景分割，本机运行）'
+      : '本地视觉模型缺失：' + (status?.missing?.join('、') || '未知')
+        + '。自动照片入口已禁用，请部署者运行 python tools/setup_photo_fit.py；不会走 CDN 或生成未抠图半成品。';
+  }
+
   function open() {
     build();
     resetState();
     showPanel('pick');
     if (!dialog.open) dialog.showModal();
+    renderModelStatus(null);
+    photoModelStatus().then((status) => {
+      if (!state || !refs) return;
+      state.models = status;
+      state.modelsReady = status.ready === true;
+      renderModelStatus(status);
+      syncStart();
+    }).catch(() => {
+      if (!state || !refs) return;
+      state.modelsReady = false;
+      renderModelStatus({ ready: false, missing: ['预检失败'] });
+      syncStart();
+    });
   }
 
   function cancel() {
@@ -195,7 +231,7 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
 
   function syncStart() {
     if (!refs || !state) return;
-    refs.start.disabled = !(state.sourceCanvas && refs.consent.checked);
+    refs.start.disabled = !(state.sourceCanvas && refs.consent.checked && state.modelsReady);
   }
 
   async function pickFile(file) {
@@ -325,19 +361,18 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
       refs.quality.textContent = '质量评分：' + qualitySummary(rig.avatarMeta?.quality);
       renderSteps(refs.resultSteps, state.steps);
       refs.apply.hidden = false;
-      refs.calibrate.hidden = true;
       showPanel('result');
     } catch (error) {
       if (state.abort.signal.aborted) return;
       state.stage = 'result';
       state.detection = error?.detection || { checks: {}, issues: [String(error?.message || error)] };
       refs.resultTitle.textContent = '自动检测未通过';
-      refs.resultMsg.textContent = error?.message || '检测失败，请换一张照片或使用四点人工校正。';
+      refs.resultMsg.textContent = (error?.message || '检测失败，请更换正面清晰单人照后重试。')
+        + ' 未完成自动五官定位或前景分割，不能保存为照片数字人。';
       refs.resultMsg.dataset.error = 'true';
       refs.quality.textContent = '';
       renderSteps(refs.resultSteps, state.steps);
       refs.apply.hidden = true;
-      refs.calibrate.hidden = !state.sourceCanvas;
       showPanel('result');
     }
   }
@@ -345,6 +380,14 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
   function confirmUse() {
     if (!state?.pendingRig) return;
     const rig = state.pendingRig;
+    const gate = photoRigSaveGate(rig.avatarMeta);
+    if (!gate.ok) {
+      refs.resultMsg.textContent = gate.message + '请更换正面清晰单人照后重新自动检测。';
+      refs.resultMsg.dataset.error = 'true';
+      refs.apply.hidden = true;
+      onNotice?.({ kind: 'photo-rejected', reason: gate.reason });
+      return;
+    }
     state.pendingRig = null;
     try { apply?.(rig); } catch (error) { console.warn('应用照片形象失败', error); rig.dispose?.(); }
     onNotice?.({ kind: 'photo-applied' });
@@ -423,47 +466,15 @@ export function bindPhotoUpload({ trigger, apply, onNotice } = {}) {
   }
 
   function applyCalibration() {
-    if (!state?.sourceCanvas) return;
-    const checked = anchorsValid(state.anchors);
-    if (!checked.ok) { refs.calStatus.textContent = checked.message; return; }
-    const anchors = checked.anchors;
-    const rig = createCalibratedPortrait(state.sourceCanvas, anchors);
-    const manifest = manualRigManifest(anchors, { width: 1086, height: 1448 }, {
-      width: state.sourceWidth, height: state.sourceHeight,
-    });
-    const transparentAsset = state.sourceCanvas.toDataURL('image/png');
-    rig.avatarMeta = {
-      avatarId: 'local-calibrated-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
-      landmarks: {
-        points: [], width: state.sourceWidth, height: state.sourceHeight,
-        anchors: {
-          leftEye: { x: anchors.leftEye.x * state.sourceWidth, y: anchors.leftEye.y * state.sourceHeight },
-          rightEye: { x: anchors.rightEye.x * state.sourceWidth, y: anchors.rightEye.y * state.sourceHeight },
-          mouth: { x: anchors.mouth.x * state.sourceWidth, y: anchors.mouth.y * state.sourceHeight },
-          chin: { x: anchors.chin.x * state.sourceWidth, y: anchors.chin.y * state.sourceHeight },
-        },
-      },
-      anchors,
-      quality: {
-        faceConfidence: 0, eyesScore: 0, mouthScore: 0, matteScore: 0,
-        poseScore: 0, occlusionScore: 0,
-        resolutionScore: Math.max(0, Math.min(1, Math.min(state.sourceWidth, state.sourceHeight) / 512)),
-      },
-      qualityIssues: ['自动检测未通过，已使用四点人工校正（未测项目记 0）'],
-      detection: {
-        manual: true,
-        checks: { person: true, single: true, eyes: false, mouth: false, matteEdge: false, mouthRig: true },
-        issues: [], calibration: { method: 'four-point', anchors },
-      },
-      transparentAsset,
-      sourceImage: transparentAsset,
-      rigManifest: manifest,
-    };
-    apply?.(rig);
-    onNotice?.({ kind: 'photo-calibrated' });
-    if (dialog?.open) dialog.close();
-    if (state?.sourceCanvas) state.sourceCanvas.width = state.sourceCanvas.height = 1;
-    state = null;
+    // P0-06: four-point placement is geometry only; it never separates the
+    // background and must never be saved as a formal transparent photo avatar.
+    const message = '四点人工定位没有做前景抠图，不能保存为照片数字人。请更换正面清晰单人照后重新自动检测。';
+    if (refs?.calStatus) {
+      refs.calStatus.textContent = message;
+      refs.calStatus.dataset.error = 'true';
+    }
+    onNotice?.({ kind: 'photo-calibration-blocked' });
+    return false;
   }
 
   return { open, close: cancel, dialog: () => dialog };

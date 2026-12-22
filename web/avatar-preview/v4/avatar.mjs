@@ -6,7 +6,7 @@
 // (PR67 §15 contract, quality scoring, local save/restore/delete, 2x PNG export).
 import { bindPortraits } from '../portraits.mjs';
 import { composeAvatarPose, createReflex } from '../reflex.mjs';
-import { buildAvatarContract, buildRigManifest, qualitySummary, validateAvatarContract } from './avatar-contract.mjs';
+import { buildAvatarContract, buildRigManifest, photoRestoreGate, qualitySummary, validateAvatarContract } from './avatar-contract.mjs';
 import {
   saveAvatar, listAvatars, deleteAvatar, getAvatar, getCurrentAvatarId, setCurrentAvatarId,
   getCurrentAvatar,
@@ -141,6 +141,7 @@ export function initAvatar() {
         landmarks: meta.landmarks || {},
         rigManifest: manifest,
         quality: meta.quality || {},
+        detection: meta.detection || null,
       });
     }
     if (id === 'custom') {
@@ -228,9 +229,10 @@ export function initAvatar() {
   }
 
   async function restorePhotoRecord(record) {
-    if (!record || record.source !== 'photo' || !record.transparentAsset) return false;
-    const manual = record.rigManifest?.type === 'manual-4pt';
-    if (!manual && !record.landmarks?.points) return false;
+    // P0-06: never resurrect manual four-point rectangles or records without
+    // persisted auto matte/mouthRig evidence; never invent quality checks.
+    const gate = photoRestoreGate(record);
+    if (!gate.ok) return false;
     try {
       const image = new Image();
       image.src = record.transparentAsset;
@@ -241,36 +243,26 @@ export function initAvatar() {
       source.width = width;
       source.height = height;
       source.getContext('2d').drawImage(image, 0, 0, width, height);
-      let rig;
       let manifest = record.rigManifest;
-      if (manual) {
-        const { createCalibratedPortrait, manualRigManifest } = await import('./photo-calibrate.mjs');
-        const anchors = record.rigManifest?.calibration?.anchors || record.anchors || record.landmarks?.anchors || {};
-        rig = createCalibratedPortrait(source, anchors);
-        if (!manifest || manifest.version !== 2) {
-          manifest = manualRigManifest(anchors, { width: 1086, height: 1448 }, { width, height });
-        }
-      } else {
-        const [{ createPortrait }, vision] = await Promise.all([
-          import('../portrait-rig.mjs'),
-          import('../forge/models/vision_bundle.mjs'),
-        ]);
-        rig = createPortrait(source, record.landmarks.points, vision.FaceLandmarker);
-        if (!manifest || manifest.version !== 2) {
-          manifest = buildRigManifest({
-            source: 'photo', canvas: { width: 1086, height: 1448 },
-            anchors: record.landmarks.anchors || {},
-            landmarks: record.landmarks,
-            rig: { type: manifest?.type || 'pr65-webgl2' },
-          });
-        }
+      const [{ createPortrait }, vision] = await Promise.all([
+        import('../portrait-rig.mjs'),
+        import('../forge/models/vision_bundle.mjs'),
+      ]);
+      const rig = createPortrait(source, record.landmarks.points, vision.FaceLandmarker);
+      if (!manifest || manifest.version !== 2) {
+        manifest = buildRigManifest({
+          source: 'photo', canvas: { width: 1086, height: 1448 },
+          anchors: record.landmarks.anchors || {},
+          landmarks: record.landmarks,
+          rig: { type: manifest?.type || 'pr65-webgl2' },
+        });
       }
       rig.avatarMeta = {
         avatarId: record.avatarId,
         landmarks: record.landmarks || {}, anchors: record.anchors || record.landmarks?.anchors || {},
         quality: record.quality || {},
-        qualityIssues: manual ? ['自动检测未通过，已使用四点人工校正（未测项目记 0）'] : [],
-        detection: manual ? { manual: true, checks: { mouthRig: true } } : { manual: false },
+        qualityIssues: Array.isArray(record.detection?.issues) ? record.detection.issues.slice(0, 20) : [],
+        detection: record.detection,
         transparentAsset: record.transparentAsset,
         sourceImage: record.sourceImage || record.transparentAsset,
         rigManifest: manifest,
@@ -289,7 +281,8 @@ export function initAvatar() {
     const grid = $('saved-grid');
     if (!wrap || !grid) return;
     Promise.resolve(listAvatars()).then((records) => {
-      const saved = (records || []).filter((r) => r && (r.source === 'photo' || r.source === 'sculpt'));
+      const saved = (records || []).filter((r) => r && (
+        r.source === 'sculpt' || (r.source === 'photo' && photoRestoreGate(r).ok)));
       grid.replaceChildren();
       wrap.hidden = saved.length === 0;
       for (const record of saved) {

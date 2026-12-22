@@ -1,0 +1,88 @@
+{
+  "code_commit": "ee2d1a0831559ae583e0b464db4ef34ef714efd3",
+  "subsequent_requirement_commit": "ccf4a6b",
+  "server_build": {
+    "commit": "ee2d1a0831559ae583e0b464db4ef34ef714efd3",
+    "frontend_hash": "4e719be7bc707a8a",
+    "started_at": 1797934809.56
+  },
+  "os": "Windows-10-10.0.28000-SP0",
+  "browser": "Chrome/159.0.8154.113",
+  "python": "3.11.8",
+  "node24_for_fresh_clone": "v24.24.0",
+  "camera": {
+    "fake_cycles_passed": 20,
+    "real_cycles_passed": 20,
+    "denied_passed": 5,
+    "same_session_recovery": true,
+    "real_device_kind": "physical-label",
+    "real_track_label": "AMD Privacy View camera",
+    "fake_track_kind": "fake-device",
+    "fake_track_label": "fake_device_0"
+  },
+  "tts": {
+    "backend": "cloud",
+    "available_voices": [
+      "B"
+    ],
+    "passed": true,
+    "lab_relay_probe": {
+      "url_host": "10.156.0.14",
+      "token_present": true,
+      "reached": true,
+      "status": 502,
+      "error": null
+    },
+    "note": "Lab relay 10.156.0.14:5041 returned HTTP 502; real evidence used DashScope CosyVoice v2 built-in longxiaochun_v2 with PSYCHE_TTS_CLOUD_MODEL=cosyvoice-v2."
+  },
+  "stream": {
+    "checks": {
+      "delta_matches_caption_snapshot": true,
+      "all_text_has_unique_ids": true,
+      "every_caption_has_audio": true,
+      "all_audio_has_caption": true,
+      "nonempty_audio": true
+    },
+    "captions": 2,
+    "audio_sentences": 2,
+    "audio_bytes": 456504,
+    "prompt": "你能说话吗？为什么有时候只显示文字？"
+  },
+  "photo": {
+    "detect": true,
+    "saved": true,
+    "restore": true,
+    "negative": true,
+    "delete": true,
+    "quality": "质量评分：人脸 98% · 眼睛 100% · 嘴部 100% · 抠图 100% · 姿态 92% · 遮挡 100% · 清晰度 100%",
+    "alpha_stats": {
+      "width": 1086,
+      "height": 1448,
+      "cornersAlpha": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "visibleRatio": 0.5943359991046264,
+      "borderOpaqueRatio": 0.19786729857819904
+    }
+  },
+  "provider_adversarial": {
+    "attempted": 90,
+    "passed": 90,
+    "failures": 0,
+    "prompts": 30,
+    "states": [
+      "tts_on",
+      "tts_off",
+      "tts_fault"
+    ],
+    "model": {
+      "model": "qwen-plus",
+      "reviewer_model": "qwen-flash",
+      "endpoint_host": "dashscope.aliyuncs.com"
+    },
+    "elapsed_s": 314.33
+  }
+}

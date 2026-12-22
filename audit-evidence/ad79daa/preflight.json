@@ -1,11 +1,11 @@
 {
-  "workdir": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\Computer_Version\\.claude\\worktrees\\dreamy-tu-2b561d\\.audit-tmp\\clean-077fecb",
-  "root": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\Computer_Version\\.claude\\worktrees\\dreamy-tu-2b561d\\.audit-tmp\\clean-077fecb",
-  "head": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
-  "expected_commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+  "workdir": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\Computer_Version\\.claude\\worktrees\\dreamy-tu-2b561d\\.audit-tmp\\clean-ad79daa",
+  "root": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\Computer_Version\\.claude\\worktrees\\dreamy-tu-2b561d\\.audit-tmp\\clean-ad79daa",
+  "head": "ad79daa2c38a86a3654397729ca76dab728fb019",
+  "expected_commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
   "dirty": false,
   "dirty_files": [],
-  "pid": 46852,
+  "pid": 44292,
   "host": "127.0.0.1",
   "port": 8424,
   "url": "http://127.0.0.1:8424/user",
@@ -17,7 +17,7 @@
     "note": "browser/device labels are collected by browser verification evidence"
   },
   "build": {
-    "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+    "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
     "frontend_hash": "01eeb28c176c4805",
     "frontend_hash_algorithm": "sha256-lf-normalized-first16",
     "source_manifest": {
@@ -29,7 +29,7 @@
       "web/avatar-preview/devices.mjs": "609c69b689d9196d",
       "web/avatar-preview/connection.mjs": "d09ca98e45c528a4"
     },
-    "started_at": 1797938075.702
+    "started_at": 1797940671.003
   },
   "ready": false,
   "status": "not_ready",
@@ -57,9 +57,9 @@
       "state": "ready",
       "configured": true,
       "verified": true,
-      "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+      "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
       "frontend_hash": "01eeb28c176c4805",
-      "started_at": 1797938075.702
+      "started_at": 1797940671.003
     },
     "photo_avatar": {
       "ready": true,
@@ -116,7 +116,7 @@
         "selfie_segmenter.tflite": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b"
       },
       "mode": "local-mediapipe",
-      "probed_at": 1797938079.608
+      "probed_at": 1797940674.857
     },
     "vision_models": {
       "ready": true,
@@ -179,7 +179,7 @@
         "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
       },
       "mode": "local-mediapipe",
-      "probed_at": 1797938079.608
+      "probed_at": 1797940674.857
     },
     "scene_model": {
       "ready": false,
@@ -201,7 +201,7 @@
         }
       },
       "mode": "manual_only",
-      "probed_at": 1797938079.608
+      "probed_at": 1797940674.857
     },
     "dialogue": {
       "generator_configured": true,
@@ -213,9 +213,9 @@
       "mode": "provider",
       "model": "qwen-plus",
       "reviewer_model": "qwen-flash",
-      "probed_at": 1797938075.706,
-      "error": null,
+      "probed_at": 1797940671.008,
       "allowed": true,
+      "error": null,
       "reason": null,
       "state": "ready"
     },
@@ -232,7 +232,7 @@
       "available_voices": [
         "B"
       ],
-      "probed_at": 81604.515
+      "probed_at": 1797940673.059
     },
     "asr": {
       "ready": false,
@@ -243,7 +243,7 @@
       "backend": null,
       "status": "unavailable",
       "reason": "not_configured",
-      "probed_at": 1797938079.608
+      "probed_at": 1797940674.857
     },
     "vision": {
       "ready": true,
@@ -252,7 +252,7 @@
       "verified": true,
       "enabled": true,
       "reason": null,
-      "probed_at": 1797938079.608
+      "probed_at": 1797940674.857
     },
     "memory": {
       "ready": true,
@@ -260,7 +260,7 @@
       "configured": true,
       "verified": true,
       "reason": null,
-      "probed_at": 1797938079.608
+      "probed_at": 1797940674.857
     },
     "policy": {
       "ready": false,
@@ -270,7 +270,7 @@
       "early_safety_notice_enabled": false,
       "version": "weekend-v1",
       "crisis_text_approved": false,
-      "probed_at": 1797938079.608
+      "probed_at": 1797940674.857
     }
   },
   "voices": [
@@ -293,7 +293,7 @@
       "health": "configured",
       "reason": null,
       "state": "ready",
-      "probed_at": 1797938079.608
+      "probed_at": 1797940674.857
     }
   ],
   "transport": {

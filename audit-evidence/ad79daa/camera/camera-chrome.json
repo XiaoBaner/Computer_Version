@@ -1,11 +1,11 @@
 {
-  "date": "2026-12-22T11:15:30.981711+00:00",
+  "date": "2026-12-22T11:59:16.815344+00:00",
   "os": "Windows-10-10.0.28000-SP0",
   "python": "3.11.8",
   "url": "http://127.0.0.1:8424/web/avatar-preview/v4/index.html?live=1&ui=user",
   "serverReady": {
     "build": {
-      "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+      "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
       "frontend_hash": "01eeb28c176c4805",
       "frontend_hash_algorithm": "sha256-lf-normalized-first16",
       "source_manifest": {
@@ -17,22 +17,22 @@
         "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
         "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
       },
-      "started_at": 1797938075.702
+      "started_at": 1797940671.003
     },
     "components": {
       "app": {
-        "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+        "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
         "configured": true,
         "frontend_hash": "01eeb28c176c4805",
         "ready": true,
-        "started_at": 1797938075.702,
+        "started_at": 1797940671.003,
         "state": "ready",
         "verified": true
       },
       "asr": {
         "backend": null,
         "configured": false,
-        "probed_at": 1797938130.575,
+        "probed_at": 1797940756.409,
         "ready": false,
         "reason": "not_configured",
         "state": "unavailable",
@@ -47,7 +47,7 @@
         "generator_configured": true,
         "mode": "provider",
         "model": "qwen-plus",
-        "probed_at": 1797938075.706,
+        "probed_at": 1797940671.008,
         "ready": true,
         "reason": null,
         "reviewer_configured": true,
@@ -58,7 +58,7 @@
       },
       "memory": {
         "configured": true,
-        "probed_at": 1797938130.575,
+        "probed_at": 1797940756.409,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -115,7 +115,7 @@
         "mismatched": [],
         "missing": [],
         "mode": "local-mediapipe",
-        "probed_at": 1797938130.575,
+        "probed_at": 1797940756.409,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -125,7 +125,7 @@
         "blocking": false,
         "crisis_text_approved": false,
         "early_safety_notice_enabled": false,
-        "probed_at": 1797938130.575,
+        "probed_at": 1797940756.409,
         "ready": false,
         "reason": "crisis_text_unapproved",
         "state": "degraded",
@@ -147,7 +147,7 @@
           "places365.onnx"
         ],
         "mode": "manual_only",
-        "probed_at": 1797938130.575,
+        "probed_at": 1797940756.409,
         "ready": false,
         "reason": "missing_local_models",
         "state": "unavailable",
@@ -160,7 +160,7 @@
         "backend": "cloud",
         "configured": true,
         "loaded": null,
-        "probed_at": 81604.515,
+        "probed_at": 1797940673.059,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -171,7 +171,7 @@
       "vision": {
         "configured": true,
         "enabled": true,
-        "probed_at": 1797938130.575,
+        "probed_at": 1797940756.409,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -234,7 +234,7 @@
         "mismatched": [],
         "missing": [],
         "mode": "local-mediapipe",
-        "probed_at": 1797938130.575,
+        "probed_at": 1797940756.409,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -278,7 +278,7 @@
         "id": "B",
         "model": "longxiaochun_v2",
         "name": "小红",
-        "probed_at": 1797938130.575,
+        "probed_at": 1797940756.409,
         "reason": null,
         "ref": null,
         "role_group": "female",
@@ -306,7 +306,7 @@
     ]
   },
   "serverBuild": {
-    "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+    "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
     "frontend_hash": "01eeb28c176c4805",
     "frontend_hash_algorithm": "sha256-lf-normalized-first16",
     "source_manifest": {
@@ -318,9 +318,9 @@
       "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
       "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
     },
-    "started_at": 1797938075.702
+    "started_at": 1797940671.003
   },
-  "expected_commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+  "expected_commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
   "expected_frontend_hash": "01eeb28c176c4805",
   "identityMatched": true,
   "clean_checkout": true,
@@ -337,7 +337,7 @@
   "browser": "Chrome/159.0.8154.113",
   "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
   "initial": {
-    "at": 1797938134589,
+    "at": 1797940760370,
     "state": "off",
     "message": "",
     "label": "摄像头关",
@@ -364,7 +364,7 @@
   "successFakeDevice": {
     "scenario": "P1-04 saved camera=true must not silently restore on fresh load",
     "firstMount": {
-      "at": 1797938138494,
+      "at": 1797940764270,
       "state": "off",
       "message": "",
       "label": "摄像头关",
@@ -393,7 +393,7 @@
       {
         "cycle": 1,
         "on": {
-          "at": 1797938140197,
+          "at": 1797940765961,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -418,43 +418,43 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938138558
+              "at": 1797940764335
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938139036
+              "at": 1797940764796
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938139104
+              "at": 1797940764877
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938139105
+              "at": 1797940764877
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938139109
+              "at": 1797940764880
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140103
+              "at": 1797940765912
             }
           ],
           "consoleText": ""
         },
-        "openMs": 1094,
+        "openMs": 1078,
         "passed": true
       },
       {
         "cycle": 2,
         "off": {
-          "at": 1797938140200,
+          "at": 1797940765964,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -467,11 +467,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -479,42 +479,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938138558
+              "at": 1797940764335
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938139036
+              "at": 1797940764796
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938139104
+              "at": 1797940764877
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938139105
+              "at": 1797940764877
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938139109
+              "at": 1797940764880
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140103
+              "at": 1797940765912
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938140199
+              "at": 1797940765963
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938140200
+              "at": 1797940765963
             }
           ],
           "consoleText": ""
@@ -522,7 +522,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938140524,
+          "at": 1797940766287,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -535,11 +535,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -547,42 +547,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938139104
+              "at": 1797940764877
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938139105
+              "at": 1797940764877
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938139109
+              "at": 1797940764880
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140103
+              "at": 1797940765912
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938140199
+              "at": 1797940765963
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938140200
+              "at": 1797940765963
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938140202
+              "at": 1797940765965
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140519
+              "at": 1797940766280
             }
           ],
           "consoleText": ""
@@ -593,7 +593,7 @@
       {
         "cycle": 3,
         "off": {
-          "at": 1797938140527,
+          "at": 1797940766292,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -606,11 +606,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -618,42 +618,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938139109
+              "at": 1797940764880
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140103
+              "at": 1797940765912
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938140199
+              "at": 1797940765963
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938140200
+              "at": 1797940765963
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938140202
+              "at": 1797940765965
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140519
+              "at": 1797940766280
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938140526
+              "at": 1797940766289
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938140526
+              "at": 1797940766290
             }
           ],
           "consoleText": ""
@@ -661,7 +661,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938140740,
+          "at": 1797940766522,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -674,11 +674,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -686,42 +686,181 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938140199
+              "at": 1797940765963
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938140200
+              "at": 1797940765963
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938140202
+              "at": 1797940765965
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140519
+              "at": 1797940766280
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938140526
+              "at": 1797940766289
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938140526
+              "at": 1797940766290
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938140529
+              "at": 1797940766294
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140697
+              "at": 1797940766479
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 235,
+        "passed": true
+      },
+      {
+        "cycle": 4,
+        "off": {
+          "at": 1797940766526,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "trackKind": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940765965
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940766280
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940766289
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940766290
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940766294
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940766479
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940766524
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940766525
+            }
+          ],
+          "consoleText": ""
+        },
+        "offTrackEnded": "ended",
+        "offPassed": true,
+        "on": {
+          "at": 1797940766736,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "trackKind": "fake-device",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940766289
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940766290
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940766294
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940766479
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940766524
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940766525
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940766527
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940766732
             }
           ],
           "consoleText": ""
@@ -730,148 +869,9 @@
         "passed": true
       },
       {
-        "cycle": 4,
-        "off": {
-          "at": 1797938140744,
-          "state": "off",
-          "message": "",
-          "label": "摄像头关",
-          "checked": false,
-          "trackReadyState": null,
-          "trackLabel": null,
-          "trackKind": null,
-          "videoReadyState": 0,
-          "videoWidth": 0,
-          "srcActive": false,
-          "settingsCamera": false,
-          "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938140202
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938140519
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938140526
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938140526
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938140529
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938140697
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938140743
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938140743
-            }
-          ],
-          "consoleText": ""
-        },
-        "offTrackEnded": "ended",
-        "offPassed": true,
-        "on": {
-          "at": 1797938141063,
-          "state": "on",
-          "message": "",
-          "label": "摄像头开",
-          "checked": true,
-          "trackReadyState": "live",
-          "trackLabel": "fake_device_0",
-          "trackKind": "fake-device",
-          "videoReadyState": 4,
-          "videoWidth": 640,
-          "srcActive": true,
-          "settingsCamera": true,
-          "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938140526
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938140526
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938140529
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938140697
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938140743
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938140743
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938140745
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938140955
-            }
-          ],
-          "consoleText": ""
-        },
-        "openMs": 329,
-        "passed": true
-      },
-      {
         "cycle": 5,
         "off": {
-          "at": 1797938141067,
+          "at": 1797940766740,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -884,11 +884,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -896,42 +896,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938140529
+              "at": 1797940766294
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140697
+              "at": 1797940766479
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938140743
+              "at": 1797940766524
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938140743
+              "at": 1797940766525
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938140745
+              "at": 1797940766527
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140955
+              "at": 1797940766732
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141066
+              "at": 1797940766739
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141067
+              "at": 1797940766739
             }
           ],
           "consoleText": ""
@@ -939,7 +939,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938141386,
+          "at": 1797940766954,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -952,11 +952,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -964,53 +964,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938140743
+              "at": 1797940766524
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938140743
+              "at": 1797940766525
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938140745
+              "at": 1797940766527
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140955
+              "at": 1797940766732
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141066
+              "at": 1797940766739
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141067
+              "at": 1797940766739
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141069
+              "at": 1797940766742
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141280
+              "at": 1797940766942
             }
           ],
           "consoleText": ""
         },
-        "openMs": 312,
+        "openMs": 219,
         "passed": true
       },
       {
         "cycle": 6,
         "off": {
-          "at": 1797938141390,
+          "at": 1797940766957,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -1023,11 +1023,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1035,42 +1035,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938140745
+              "at": 1797940766527
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938140955
+              "at": 1797940766732
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141066
+              "at": 1797940766739
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141067
+              "at": 1797940766739
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141069
+              "at": 1797940766742
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141280
+              "at": 1797940766942
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141388
+              "at": 1797940766956
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141389
+              "at": 1797940766957
             }
           ],
           "consoleText": ""
@@ -1078,7 +1078,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938141603,
+          "at": 1797940767183,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -1091,11 +1091,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1103,42 +1103,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141066
+              "at": 1797940766739
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141067
+              "at": 1797940766739
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141069
+              "at": 1797940766742
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141280
+              "at": 1797940766942
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141388
+              "at": 1797940766956
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141389
+              "at": 1797940766957
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141391
+              "at": 1797940766959
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141587
+              "at": 1797940767165
             }
           ],
           "consoleText": ""
@@ -1149,7 +1149,7 @@
       {
         "cycle": 7,
         "off": {
-          "at": 1797938141606,
+          "at": 1797940767186,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -1162,11 +1162,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1174,42 +1174,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141069
+              "at": 1797940766742
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141280
+              "at": 1797940766942
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141388
+              "at": 1797940766956
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141389
+              "at": 1797940766957
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141391
+              "at": 1797940766959
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141587
+              "at": 1797940767165
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141605
+              "at": 1797940767185
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141605
+              "at": 1797940767185
             }
           ],
           "consoleText": ""
@@ -1217,7 +1217,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938141833,
+          "at": 1797940767399,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -1230,11 +1230,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1242,53 +1242,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141388
+              "at": 1797940766956
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141389
+              "at": 1797940766957
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141391
+              "at": 1797940766959
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141587
+              "at": 1797940767165
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141605
+              "at": 1797940767185
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141605
+              "at": 1797940767185
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141608
+              "at": 1797940767187
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141818
+              "at": 1797940767387
             }
           ],
           "consoleText": ""
         },
-        "openMs": 234,
+        "openMs": 219,
         "passed": true
       },
       {
         "cycle": 8,
         "off": {
-          "at": 1797938141837,
+          "at": 1797940767414,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -1301,11 +1301,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1313,42 +1313,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141391
+              "at": 1797940766959
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141587
+              "at": 1797940767165
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141605
+              "at": 1797940767185
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141605
+              "at": 1797940767185
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141608
+              "at": 1797940767187
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141818
+              "at": 1797940767387
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141836
+              "at": 1797940767413
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141836
+              "at": 1797940767413
             }
           ],
           "consoleText": ""
@@ -1356,7 +1356,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938142053,
+          "at": 1797940767629,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -1369,11 +1369,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1381,42 +1381,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141605
+              "at": 1797940767185
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141605
+              "at": 1797940767185
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141608
+              "at": 1797940767187
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141818
+              "at": 1797940767387
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141836
+              "at": 1797940767413
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141836
+              "at": 1797940767413
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141839
+              "at": 1797940767416
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142046
+              "at": 1797940767582
             }
           ],
           "consoleText": ""
@@ -1427,7 +1427,7 @@
       {
         "cycle": 9,
         "off": {
-          "at": 1797938142057,
+          "at": 1797940767634,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -1440,11 +1440,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1452,42 +1452,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141608
+              "at": 1797940767187
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938141818
+              "at": 1797940767387
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141836
+              "at": 1797940767413
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141836
+              "at": 1797940767413
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141839
+              "at": 1797940767416
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142046
+              "at": 1797940767582
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142055
+              "at": 1797940767633
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142056
+              "at": 1797940767633
             }
           ],
           "consoleText": ""
@@ -1495,7 +1495,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938142271,
+          "at": 1797940767845,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -1508,11 +1508,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1520,42 +1520,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938141836
+              "at": 1797940767413
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938141836
+              "at": 1797940767413
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141839
+              "at": 1797940767416
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142046
+              "at": 1797940767582
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142055
+              "at": 1797940767633
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142056
+              "at": 1797940767633
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142058
+              "at": 1797940767635
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142261
+              "at": 1797940767840
             }
           ],
           "consoleText": ""
@@ -1566,7 +1566,7 @@
       {
         "cycle": 10,
         "off": {
-          "at": 1797938142276,
+          "at": 1797940767849,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -1579,11 +1579,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1591,42 +1591,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938141839
+              "at": 1797940767416
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142046
+              "at": 1797940767582
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142055
+              "at": 1797940767633
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142056
+              "at": 1797940767633
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142058
+              "at": 1797940767635
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142261
+              "at": 1797940767840
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142275
+              "at": 1797940767848
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142275
+              "at": 1797940767848
             }
           ],
           "consoleText": ""
@@ -1634,7 +1634,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938142487,
+          "at": 1797940768063,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -1647,11 +1647,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1659,53 +1659,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142055
+              "at": 1797940767633
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142056
+              "at": 1797940767633
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142058
+              "at": 1797940767635
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142261
+              "at": 1797940767840
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142275
+              "at": 1797940767848
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142275
+              "at": 1797940767848
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142277
+              "at": 1797940767850
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142477
+              "at": 1797940768059
             }
           ],
           "consoleText": ""
         },
-        "openMs": 218,
+        "openMs": 219,
         "passed": true
       },
       {
         "cycle": 11,
         "off": {
-          "at": 1797938142490,
+          "at": 1797940768068,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -1718,11 +1718,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1730,42 +1730,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142058
+              "at": 1797940767635
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142261
+              "at": 1797940767840
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142275
+              "at": 1797940767848
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142275
+              "at": 1797940767848
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142277
+              "at": 1797940767850
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142477
+              "at": 1797940768059
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142489
+              "at": 1797940768066
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142489
+              "at": 1797940768067
             }
           ],
           "consoleText": ""
@@ -1773,7 +1773,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938142706,
+          "at": 1797940768280,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -1786,11 +1786,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1798,53 +1798,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142275
+              "at": 1797940767848
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142275
+              "at": 1797940767848
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142277
+              "at": 1797940767850
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142477
+              "at": 1797940768059
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142489
+              "at": 1797940768066
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142489
+              "at": 1797940768067
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142491
+              "at": 1797940768069
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142698
+              "at": 1797940768244
             }
           ],
           "consoleText": ""
         },
-        "openMs": 219,
+        "openMs": 203,
         "passed": true
       },
       {
         "cycle": 12,
         "off": {
-          "at": 1797938142709,
+          "at": 1797940768285,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -1857,11 +1857,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1869,42 +1869,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142277
+              "at": 1797940767850
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142477
+              "at": 1797940768059
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142489
+              "at": 1797940768066
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142489
+              "at": 1797940768067
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142491
+              "at": 1797940768069
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142698
+              "at": 1797940768244
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142708
+              "at": 1797940768283
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142709
+              "at": 1797940768284
             }
           ],
           "consoleText": ""
@@ -1912,7 +1912,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938142936,
+          "at": 1797940768494,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -1925,11 +1925,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -1937,42 +1937,181 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142489
+              "at": 1797940768066
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142489
+              "at": 1797940768067
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142491
+              "at": 1797940768069
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142698
+              "at": 1797940768244
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142708
+              "at": 1797940768283
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142709
+              "at": 1797940768284
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142711
+              "at": 1797940768286
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142921
+              "at": 1797940768489
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 203,
+        "passed": true
+      },
+      {
+        "cycle": 13,
+        "off": {
+          "at": 1797940768498,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "trackKind": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940768069
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940768244
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940768283
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940768284
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940768286
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940768489
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940768497
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940768497
+            }
+          ],
+          "consoleText": ""
+        },
+        "offTrackEnded": "ended",
+        "offPassed": true,
+        "on": {
+          "at": 1797940768711,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "fake_device_0",
+          "trackKind": "fake-device",
+          "videoReadyState": 4,
+          "videoWidth": 640,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940768283
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940768284
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940768286
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940768489
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940768497
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940768497
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940768499
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940768689
             }
           ],
           "consoleText": ""
@@ -1981,9 +2120,9 @@
         "passed": true
       },
       {
-        "cycle": 13,
+        "cycle": 14,
         "off": {
-          "at": 1797938142940,
+          "at": 1797940768722,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -1996,11 +2135,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2008,42 +2147,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142491
+              "at": 1797940768286
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142698
+              "at": 1797940768489
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142708
+              "at": 1797940768497
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142709
+              "at": 1797940768497
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142711
+              "at": 1797940768499
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142921
+              "at": 1797940768689
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142939
+              "at": 1797940768720
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142939
+              "at": 1797940768720
             }
           ],
           "consoleText": ""
@@ -2051,7 +2190,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938143260,
+          "at": 1797940768943,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -2064,11 +2203,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2076,53 +2215,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142708
+              "at": 1797940768497
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142709
+              "at": 1797940768497
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142711
+              "at": 1797940768499
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142921
+              "at": 1797940768689
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142939
+              "at": 1797940768720
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142939
+              "at": 1797940768720
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142941
+              "at": 1797940768724
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143154
+              "at": 1797940768916
             }
           ],
           "consoleText": ""
         },
-        "openMs": 312,
+        "openMs": 219,
         "passed": true
       },
       {
-        "cycle": 14,
+        "cycle": 15,
         "off": {
-          "at": 1797938143265,
+          "at": 1797940768947,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -2135,11 +2274,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2147,42 +2286,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142711
+              "at": 1797940768499
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938142921
+              "at": 1797940768689
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142939
+              "at": 1797940768720
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142939
+              "at": 1797940768720
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142941
+              "at": 1797940768724
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143154
+              "at": 1797940768916
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938143264
+              "at": 1797940768945
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938143264
+              "at": 1797940768946
             }
           ],
           "consoleText": ""
@@ -2190,7 +2329,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938143492,
+          "at": 1797940769158,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -2203,11 +2342,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2215,42 +2354,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938142939
+              "at": 1797940768720
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938142939
+              "at": 1797940768720
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142941
+              "at": 1797940768724
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143154
+              "at": 1797940768916
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938143264
+              "at": 1797940768945
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938143264
+              "at": 1797940768946
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938143267
+              "at": 1797940768948
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143481
+              "at": 1797940769148
             }
           ],
           "consoleText": ""
@@ -2259,9 +2398,9 @@
         "passed": true
       },
       {
-        "cycle": 15,
+        "cycle": 16,
         "off": {
-          "at": 1797938143496,
+          "at": 1797940769176,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -2274,11 +2413,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2286,42 +2425,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938142941
+              "at": 1797940768724
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143154
+              "at": 1797940768916
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938143264
+              "at": 1797940768945
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938143264
+              "at": 1797940768946
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938143267
+              "at": 1797940768948
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143481
+              "at": 1797940769148
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938143495
+              "at": 1797940769171
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938143495
+              "at": 1797940769173
             }
           ],
           "consoleText": ""
@@ -2329,7 +2468,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938143708,
+          "at": 1797940769389,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -2342,11 +2481,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2354,42 +2493,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938143264
+              "at": 1797940768945
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938143264
+              "at": 1797940768946
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938143267
+              "at": 1797940768948
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143481
+              "at": 1797940769148
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938143495
+              "at": 1797940769171
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938143495
+              "at": 1797940769173
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938143497
+              "at": 1797940769178
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143704
+              "at": 1797940769374
             }
           ],
           "consoleText": ""
@@ -2398,148 +2537,9 @@
         "passed": true
       },
       {
-        "cycle": 16,
-        "off": {
-          "at": 1797938143711,
-          "state": "off",
-          "message": "",
-          "label": "摄像头关",
-          "checked": false,
-          "trackReadyState": null,
-          "trackLabel": null,
-          "trackKind": null,
-          "videoReadyState": 0,
-          "videoWidth": 0,
-          "srcActive": false,
-          "settingsCamera": false,
-          "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938143267
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938143481
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938143495
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938143495
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938143497
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938143704
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938143710
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938143710
-            }
-          ],
-          "consoleText": ""
-        },
-        "offTrackEnded": "ended",
-        "offPassed": true,
-        "on": {
-          "at": 1797938144034,
-          "state": "on",
-          "message": "",
-          "label": "摄像头开",
-          "checked": true,
-          "trackReadyState": "live",
-          "trackLabel": "fake_device_0",
-          "trackKind": "fake-device",
-          "videoReadyState": 4,
-          "videoWidth": 640,
-          "srcActive": true,
-          "settingsCamera": true,
-          "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938143495
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938143495
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938143497
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938143704
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938143710
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938143710
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938143715
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938143939
-            }
-          ],
-          "consoleText": ""
-        },
-        "openMs": 328,
-        "passed": true
-      },
-      {
         "cycle": 17,
         "off": {
-          "at": 1797938144039,
+          "at": 1797940769394,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -2552,11 +2552,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2564,42 +2564,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938143497
+              "at": 1797940768948
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143704
+              "at": 1797940769148
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938143710
+              "at": 1797940769171
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938143710
+              "at": 1797940769173
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938143715
+              "at": 1797940769178
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143939
+              "at": 1797940769374
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144037
+              "at": 1797940769393
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144038
+              "at": 1797940769393
             }
           ],
           "consoleText": ""
@@ -2607,7 +2607,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938144376,
+          "at": 1797940769607,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -2620,11 +2620,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2632,53 +2632,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938143710
+              "at": 1797940769171
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938143710
+              "at": 1797940769173
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938143715
+              "at": 1797940769178
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143939
+              "at": 1797940769374
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144037
+              "at": 1797940769393
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144038
+              "at": 1797940769393
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144040
+              "at": 1797940769395
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144285
+              "at": 1797940769598
             }
           ],
           "consoleText": ""
         },
-        "openMs": 344,
+        "openMs": 203,
         "passed": true
       },
       {
         "cycle": 18,
         "off": {
-          "at": 1797938144380,
+          "at": 1797940769623,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -2691,11 +2691,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2703,42 +2703,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938143715
+              "at": 1797940769178
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938143939
+              "at": 1797940769374
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144037
+              "at": 1797940769393
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144038
+              "at": 1797940769393
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144040
+              "at": 1797940769395
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144285
+              "at": 1797940769598
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144378
+              "at": 1797940769620
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144379
+              "at": 1797940769620
             }
           ],
           "consoleText": ""
@@ -2746,7 +2746,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938144608,
+          "at": 1797940769836,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -2759,11 +2759,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2771,42 +2771,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144037
+              "at": 1797940769393
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144038
+              "at": 1797940769393
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144040
+              "at": 1797940769395
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144285
+              "at": 1797940769598
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144378
+              "at": 1797940769620
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144379
+              "at": 1797940769620
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144382
+              "at": 1797940769625
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144595
+              "at": 1797940769815
             }
           ],
           "consoleText": ""
@@ -2817,7 +2817,7 @@
       {
         "cycle": 19,
         "off": {
-          "at": 1797938144611,
+          "at": 1797940769840,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -2830,11 +2830,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2842,42 +2842,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144040
+              "at": 1797940769395
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144285
+              "at": 1797940769598
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144378
+              "at": 1797940769620
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144379
+              "at": 1797940769620
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144382
+              "at": 1797940769625
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144595
+              "at": 1797940769815
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144610
+              "at": 1797940769839
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144610
+              "at": 1797940769839
             }
           ],
           "consoleText": ""
@@ -2885,7 +2885,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938144933,
+          "at": 1797940770067,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -2898,11 +2898,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2910,53 +2910,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144378
+              "at": 1797940769620
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144379
+              "at": 1797940769620
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144382
+              "at": 1797940769625
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144595
+              "at": 1797940769815
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144610
+              "at": 1797940769839
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144610
+              "at": 1797940769839
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144614
+              "at": 1797940769843
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144845
+              "at": 1797940770044
             }
           ],
           "consoleText": ""
         },
-        "openMs": 313,
+        "openMs": 235,
         "passed": true
       },
       {
         "cycle": 20,
         "off": {
-          "at": 1797938144937,
+          "at": 1797940770072,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -2969,11 +2969,11 @@
           "srcActive": false,
           "settingsCamera": false,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -2981,42 +2981,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144382
+              "at": 1797940769625
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144595
+              "at": 1797940769815
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144610
+              "at": 1797940769839
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144610
+              "at": 1797940769839
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144614
+              "at": 1797940769843
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144845
+              "at": 1797940770044
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144936
+              "at": 1797940770070
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144936
+              "at": 1797940770070
             }
           ],
           "consoleText": ""
@@ -3024,7 +3024,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938145150,
+          "at": 1797940770285,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -3037,11 +3037,11 @@
           "srcActive": true,
           "settingsCamera": true,
           "vision": {
-            "fps": null,
-            "processed": null,
-            "useWorker": null,
-            "delegate": null,
-            "errors": null,
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
             "calibrated": false,
             "lastError": ""
           },
@@ -3049,53 +3049,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144610
+              "at": 1797940769839
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144610
+              "at": 1797940769839
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144614
+              "at": 1797940769843
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938144845
+              "at": 1797940770044
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938144936
+              "at": 1797940770070
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938144936
+              "at": 1797940770070
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938144939
+              "at": 1797940770074
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938145141
+              "at": 1797940770274
             }
           ],
           "consoleText": ""
         },
-        "openMs": 203,
+        "openMs": 218,
         "passed": true
       }
     ],
-    "explicitOpenMs": 610,
+    "explicitOpenMs": 593,
     "explicitOpen": {
-      "at": 1797938139099,
+      "at": 1797940764873,
       "state": "on",
       "message": "",
       "label": "摄像头开",
@@ -3120,19 +3120,19 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938138558
+          "at": 1797940764335
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938139036
+          "at": 1797940764796
         }
       ],
       "consoleText": ""
     },
     "explicitOpenPassed": true,
     "explicitClose": {
-      "at": 1797938139107,
+      "at": 1797940764878,
       "state": "off",
       "message": "",
       "label": "摄像头关",
@@ -3157,22 +3157,22 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938138558
+          "at": 1797940764335
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938139036
+          "at": 1797940764796
         },
         {
           "state": "stopping",
           "message": "",
-          "at": 1797938139104
+          "at": 1797940764877
         },
         {
           "state": "off",
           "message": "",
-          "at": 1797938139105
+          "at": 1797940764877
         }
       ],
       "consoleText": ""
@@ -3180,7 +3180,7 @@
     "explicitCloseTrackEnded": "ended",
     "explicitClosePassed": true,
     "finalClose": {
-      "at": 1797938145154,
+      "at": 1797940770288,
       "state": "off",
       "message": "",
       "label": "摄像头关",
@@ -3193,11 +3193,11 @@
       "srcActive": false,
       "settingsCamera": false,
       "vision": {
-        "fps": null,
-        "processed": null,
-        "useWorker": null,
-        "delegate": null,
-        "errors": null,
+        "fps": 0,
+        "processed": 0,
+        "useWorker": true,
+        "delegate": "GPU",
+        "errors": 0,
         "calibrated": false,
         "lastError": ""
       },
@@ -3205,42 +3205,42 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938144614
+          "at": 1797940769843
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938144845
+          "at": 1797940770044
         },
         {
           "state": "stopping",
           "message": "",
-          "at": 1797938144936
+          "at": 1797940770070
         },
         {
           "state": "off",
           "message": "",
-          "at": 1797938144936
+          "at": 1797940770070
         },
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938144939
+          "at": 1797940770074
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938145141
+          "at": 1797940770274
         },
         {
           "state": "stopping",
           "message": "",
-          "at": 1797938145153
+          "at": 1797940770287
         },
         {
           "state": "off",
           "message": "",
-          "at": 1797938145153
+          "at": 1797940770288
         }
       ],
       "consoleText": ""
@@ -3255,7 +3255,7 @@
     {
       "run": 1,
       "snapshot": {
-        "at": 1797938149491,
+        "at": 1797940774576,
         "state": "denied",
         "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
         "label": "权限被拒",
@@ -3280,12 +3280,12 @@
           {
             "state": "requesting",
             "message": "",
-            "at": 1797938149166
+            "at": 1797940774248
           },
           {
             "state": "denied",
             "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
-            "at": 1797938149401
+            "at": 1797940774483
           }
         ],
         "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
@@ -3297,7 +3297,7 @@
     {
       "run": 2,
       "snapshot": {
-        "at": 1797938153713,
+        "at": 1797940778808,
         "state": "denied",
         "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
         "label": "权限被拒",
@@ -3322,12 +3322,12 @@
           {
             "state": "requesting",
             "message": "",
-            "at": 1797938153386
+            "at": 1797940778479
           },
           {
             "state": "denied",
             "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
-            "at": 1797938153614
+            "at": 1797940778709
           }
         ],
         "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
@@ -3339,7 +3339,7 @@
     {
       "run": 3,
       "snapshot": {
-        "at": 1797938157947,
+        "at": 1797940783046,
         "state": "denied",
         "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
         "label": "权限被拒",
@@ -3364,12 +3364,12 @@
           {
             "state": "requesting",
             "message": "",
-            "at": 1797938157623
+            "at": 1797940782717
           },
           {
             "state": "denied",
             "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
-            "at": 1797938157863
+            "at": 1797940782944
           }
         ],
         "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
@@ -3381,7 +3381,7 @@
     {
       "run": 4,
       "snapshot": {
-        "at": 1797938162163,
+        "at": 1797940787262,
         "state": "denied",
         "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
         "label": "权限被拒",
@@ -3406,12 +3406,12 @@
           {
             "state": "requesting",
             "message": "",
-            "at": 1797938161834
+            "at": 1797940786932
           },
           {
             "state": "denied",
             "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
-            "at": 1797938162072
+            "at": 1797940787173
           }
         ],
         "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
@@ -3423,7 +3423,7 @@
     {
       "run": 5,
       "snapshot": {
-        "at": 1797938166397,
+        "at": 1797940791513,
         "state": "denied",
         "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
         "label": "权限被拒",
@@ -3448,12 +3448,12 @@
           {
             "state": "requesting",
             "message": "",
-            "at": 1797938166071
+            "at": 1797940791183
           },
           {
             "state": "denied",
             "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
-            "at": 1797938166319
+            "at": 1797940791428
           }
         ],
         "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
@@ -3467,7 +3467,7 @@
   "recovery": {
     "sameSession": true,
     "denied": {
-      "at": 1797938170608,
+      "at": 1797940795733,
       "state": "denied",
       "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
       "label": "权限被拒",
@@ -3492,18 +3492,18 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938170282
+          "at": 1797940795406
         },
         {
           "state": "denied",
           "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
-          "at": 1797938170517
+          "at": 1797940795638
         }
       ],
       "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
     },
     "granted": {
-      "at": 1797938171088,
+      "at": 1797940796106,
       "state": "on",
       "message": "",
       "label": "摄像头开",
@@ -3528,28 +3528,28 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938170282
+          "at": 1797940795406
         },
         {
           "state": "denied",
           "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
-          "at": 1797938170517
+          "at": 1797940795638
         },
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938170764
+          "at": 1797940795889
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938170986
+          "at": 1797940796104
         }
       ],
       "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
     },
     "snapshot": {
-      "at": 1797938171088,
+      "at": 1797940796106,
       "state": "on",
       "message": "",
       "label": "摄像头开",
@@ -3574,22 +3574,22 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938170282
+          "at": 1797940795406
         },
         {
           "state": "denied",
           "message": "摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。",
-          "at": 1797938170517
+          "at": 1797940795638
         },
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938170764
+          "at": 1797940795889
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938170986
+          "at": 1797940796104
         }
       ],
       "consoleText": "摄像头权限被拒绝 / 摄像头权限被拒绝，可在地址栏重新允许，仍可继续对话。"
@@ -3602,7 +3602,7 @@
     "browser": "Chrome/159.0.8154.113",
     "deviceKind": "physical-label",
     "firstMount": {
-      "at": 1797938178674,
+      "at": 1797940803695,
       "state": "off",
       "message": "",
       "label": "摄像头关",
@@ -3632,7 +3632,7 @@
       {
         "cycle": 1,
         "on": {
-          "at": 1797938180605,
+          "at": 1797940805540,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -3657,43 +3657,43 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938178743
+              "at": 1797940803781
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938179315
+              "at": 1797940804296
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938179402
+              "at": 1797940804336
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938179404
+              "at": 1797940804338
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938179409
+              "at": 1797940804344
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938180540
+              "at": 1797940805444
             }
           ],
           "consoleText": ""
         },
-        "openMs": 1188,
+        "openMs": 1203,
         "passed": true
       },
       {
         "cycle": 2,
         "off": {
-          "at": 1797938180609,
+          "at": 1797940805544,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -3718,42 +3718,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938178743
+              "at": 1797940803781
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938179315
+              "at": 1797940804296
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938179402
+              "at": 1797940804336
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938179404
+              "at": 1797940804338
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938179409
+              "at": 1797940804344
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938180540
+              "at": 1797940805444
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938180607
+              "at": 1797940805542
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938180608
+              "at": 1797940805543
             }
           ],
           "consoleText": ""
@@ -3761,7 +3761,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938180932,
+          "at": 1797940805865,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -3786,53 +3786,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938179402
+              "at": 1797940804336
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938179404
+              "at": 1797940804338
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938179409
+              "at": 1797940804344
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938180540
+              "at": 1797940805444
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938180607
+              "at": 1797940805542
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938180608
+              "at": 1797940805543
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938180610
+              "at": 1797940805546
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938180921
+              "at": 1797940805862
             }
           ],
           "consoleText": ""
         },
-        "openMs": 313,
+        "openMs": 328,
         "passed": true
       },
       {
         "cycle": 3,
         "off": {
-          "at": 1797938180937,
+          "at": 1797940805870,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -3857,42 +3857,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938179409
+              "at": 1797940804344
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938180540
+              "at": 1797940805444
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938180607
+              "at": 1797940805542
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938180608
+              "at": 1797940805543
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938180610
+              "at": 1797940805546
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938180921
+              "at": 1797940805862
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938180936
+              "at": 1797940805868
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938180936
+              "at": 1797940805869
             }
           ],
           "consoleText": ""
@@ -3900,7 +3900,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938181164,
+          "at": 1797940806094,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -3925,53 +3925,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938180607
+              "at": 1797940805542
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938180608
+              "at": 1797940805543
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938180610
+              "at": 1797940805546
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938180921
+              "at": 1797940805862
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938180936
+              "at": 1797940805868
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938180936
+              "at": 1797940805869
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938180939
+              "at": 1797940805873
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181103
+              "at": 1797940806049
             }
           ],
           "consoleText": ""
         },
-        "openMs": 218,
+        "openMs": 235,
         "passed": true
       },
       {
         "cycle": 4,
         "off": {
-          "at": 1797938181168,
+          "at": 1797940806098,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -3996,42 +3996,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938180610
+              "at": 1797940805546
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938180921
+              "at": 1797940805862
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938180936
+              "at": 1797940805868
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938180936
+              "at": 1797940805869
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938180939
+              "at": 1797940805873
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181103
+              "at": 1797940806049
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181167
+              "at": 1797940806097
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181167
+              "at": 1797940806097
             }
           ],
           "consoleText": ""
@@ -4039,7 +4039,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938181381,
+          "at": 1797940806327,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -4064,42 +4064,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938180936
+              "at": 1797940805868
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938180936
+              "at": 1797940805869
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938180939
+              "at": 1797940805873
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181103
+              "at": 1797940806049
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181167
+              "at": 1797940806097
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181167
+              "at": 1797940806097
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181170
+              "at": 1797940806100
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181286
+              "at": 1797940806225
             }
           ],
           "consoleText": ""
@@ -4110,7 +4110,7 @@
       {
         "cycle": 5,
         "off": {
-          "at": 1797938181386,
+          "at": 1797940806333,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -4135,42 +4135,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938180939
+              "at": 1797940805873
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181103
+              "at": 1797940806049
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181167
+              "at": 1797940806097
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181167
+              "at": 1797940806097
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181170
+              "at": 1797940806100
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181286
+              "at": 1797940806225
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181384
+              "at": 1797940806330
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181385
+              "at": 1797940806331
             }
           ],
           "consoleText": ""
@@ -4178,7 +4178,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938181612,
+          "at": 1797940806557,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -4203,53 +4203,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181167
+              "at": 1797940806097
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181167
+              "at": 1797940806097
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181170
+              "at": 1797940806100
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181286
+              "at": 1797940806225
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181384
+              "at": 1797940806330
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181385
+              "at": 1797940806331
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181387
+              "at": 1797940806335
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181539
+              "at": 1797940806486
             }
           ],
           "consoleText": ""
         },
-        "openMs": 234,
+        "openMs": 219,
         "passed": true
       },
       {
         "cycle": 6,
         "off": {
-          "at": 1797938181620,
+          "at": 1797940806565,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -4274,42 +4274,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181170
+              "at": 1797940806100
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181286
+              "at": 1797940806225
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181384
+              "at": 1797940806330
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181385
+              "at": 1797940806331
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181387
+              "at": 1797940806335
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181539
+              "at": 1797940806486
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181618
+              "at": 1797940806561
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181619
+              "at": 1797940806561
             }
           ],
           "consoleText": ""
@@ -4317,7 +4317,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938181844,
+          "at": 1797940806789,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -4342,53 +4342,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181384
+              "at": 1797940806330
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181385
+              "at": 1797940806331
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181387
+              "at": 1797940806335
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181539
+              "at": 1797940806486
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181618
+              "at": 1797940806561
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181619
+              "at": 1797940806561
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181624
+              "at": 1797940806568
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181766
+              "at": 1797940806726
             }
           ],
           "consoleText": ""
         },
-        "openMs": 235,
+        "openMs": 218,
         "passed": true
       },
       {
         "cycle": 7,
         "off": {
-          "at": 1797938181848,
+          "at": 1797940806794,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -4413,42 +4413,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181387
+              "at": 1797940806335
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181539
+              "at": 1797940806486
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181618
+              "at": 1797940806561
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181619
+              "at": 1797940806561
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181624
+              "at": 1797940806568
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181766
+              "at": 1797940806726
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181846
+              "at": 1797940806793
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181847
+              "at": 1797940806793
             }
           ],
           "consoleText": ""
@@ -4456,7 +4456,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938182074,
+          "at": 1797940807005,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -4481,42 +4481,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181618
+              "at": 1797940806561
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181619
+              "at": 1797940806561
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181624
+              "at": 1797940806568
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181766
+              "at": 1797940806726
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181846
+              "at": 1797940806793
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181847
+              "at": 1797940806793
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181850
+              "at": 1797940806796
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181999
+              "at": 1797940806919
             }
           ],
           "consoleText": ""
@@ -4527,7 +4527,7 @@
       {
         "cycle": 8,
         "off": {
-          "at": 1797938182079,
+          "at": 1797940807009,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -4552,42 +4552,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181624
+              "at": 1797940806568
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181766
+              "at": 1797940806726
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181846
+              "at": 1797940806793
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181847
+              "at": 1797940806793
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181850
+              "at": 1797940806796
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181999
+              "at": 1797940806919
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182077
+              "at": 1797940807008
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182078
+              "at": 1797940807008
             }
           ],
           "consoleText": ""
@@ -4595,7 +4595,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938182304,
+          "at": 1797940807223,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -4620,42 +4620,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938181846
+              "at": 1797940806793
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938181847
+              "at": 1797940806793
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181850
+              "at": 1797940806796
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181999
+              "at": 1797940806919
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182077
+              "at": 1797940807008
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182078
+              "at": 1797940807008
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182081
+              "at": 1797940807012
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182231
+              "at": 1797940807179
             }
           ],
           "consoleText": ""
@@ -4666,7 +4666,7 @@
       {
         "cycle": 9,
         "off": {
-          "at": 1797938182308,
+          "at": 1797940807230,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -4691,42 +4691,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938181850
+              "at": 1797940806796
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938181999
+              "at": 1797940806919
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182077
+              "at": 1797940807008
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182078
+              "at": 1797940807008
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182081
+              "at": 1797940807012
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182231
+              "at": 1797940807179
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182306
+              "at": 1797940807227
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182307
+              "at": 1797940807228
             }
           ],
           "consoleText": ""
@@ -4734,7 +4734,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938182521,
+          "at": 1797940807461,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -4759,42 +4759,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182077
+              "at": 1797940807008
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182078
+              "at": 1797940807008
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182081
+              "at": 1797940807012
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182231
+              "at": 1797940807179
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182306
+              "at": 1797940807227
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182307
+              "at": 1797940807228
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182310
+              "at": 1797940807239
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182435
+              "at": 1797940807427
             }
           ],
           "consoleText": ""
@@ -4805,7 +4805,7 @@
       {
         "cycle": 10,
         "off": {
-          "at": 1797938182525,
+          "at": 1797940807470,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -4830,42 +4830,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182081
+              "at": 1797940807012
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182231
+              "at": 1797940807179
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182306
+              "at": 1797940807227
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182307
+              "at": 1797940807228
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182310
+              "at": 1797940807239
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182435
+              "at": 1797940807427
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182524
+              "at": 1797940807468
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182524
+              "at": 1797940807469
             }
           ],
           "consoleText": ""
@@ -4873,7 +4873,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938182737,
+          "at": 1797940807685,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -4898,53 +4898,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182306
+              "at": 1797940807227
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182307
+              "at": 1797940807228
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182310
+              "at": 1797940807239
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182435
+              "at": 1797940807427
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182524
+              "at": 1797940807468
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182524
+              "at": 1797940807469
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182527
+              "at": 1797940807473
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182699
+              "at": 1797940807612
             }
           ],
           "consoleText": ""
         },
-        "openMs": 218,
+        "openMs": 203,
         "passed": true
       },
       {
         "cycle": 11,
         "off": {
-          "at": 1797938182741,
+          "at": 1797940807689,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -4969,42 +4969,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182310
+              "at": 1797940807239
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182435
+              "at": 1797940807427
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182524
+              "at": 1797940807468
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182524
+              "at": 1797940807469
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182527
+              "at": 1797940807473
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182699
+              "at": 1797940807612
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182740
+              "at": 1797940807687
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182740
+              "at": 1797940807688
             }
           ],
           "consoleText": ""
@@ -5012,7 +5012,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938182969,
+          "at": 1797940807903,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -5037,53 +5037,53 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182524
+              "at": 1797940807468
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182524
+              "at": 1797940807469
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182527
+              "at": 1797940807473
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182699
+              "at": 1797940807612
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182740
+              "at": 1797940807687
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182740
+              "at": 1797940807688
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182745
+              "at": 1797940807690
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182954
+              "at": 1797940807841
             }
           ],
           "consoleText": ""
         },
-        "openMs": 235,
+        "openMs": 203,
         "passed": true
       },
       {
         "cycle": 12,
         "off": {
-          "at": 1797938182976,
+          "at": 1797940807908,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -5108,42 +5108,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182527
+              "at": 1797940807473
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182699
+              "at": 1797940807612
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182740
+              "at": 1797940807687
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182740
+              "at": 1797940807688
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182745
+              "at": 1797940807690
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182954
+              "at": 1797940807841
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182974
+              "at": 1797940807906
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182975
+              "at": 1797940807906
             }
           ],
           "consoleText": ""
@@ -5151,7 +5151,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938183200,
+          "at": 1797940808135,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -5176,42 +5176,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182740
+              "at": 1797940807687
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182740
+              "at": 1797940807688
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182745
+              "at": 1797940807690
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182954
+              "at": 1797940807841
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182974
+              "at": 1797940807906
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182975
+              "at": 1797940807906
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182978
+              "at": 1797940807910
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938183140
+              "at": 1797940808072
             }
           ],
           "consoleText": ""
@@ -5222,7 +5222,7 @@
       {
         "cycle": 13,
         "off": {
-          "at": 1797938183206,
+          "at": 1797940808139,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -5247,42 +5247,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182745
+              "at": 1797940807690
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938182954
+              "at": 1797940807841
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182974
+              "at": 1797940807906
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182975
+              "at": 1797940807906
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182978
+              "at": 1797940807910
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938183140
+              "at": 1797940808072
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938183204
+              "at": 1797940808137
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938183204
+              "at": 1797940808138
             }
           ],
           "consoleText": ""
@@ -5290,7 +5290,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938183431,
+          "at": 1797940808365,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -5315,459 +5315,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938182974
+              "at": 1797940807906
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938182975
+              "at": 1797940807906
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938182978
+              "at": 1797940807910
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938183140
+              "at": 1797940808072
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938183204
+              "at": 1797940808137
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938183204
+              "at": 1797940808138
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938183207
+              "at": 1797940808141
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938183383
-            }
-          ],
-          "consoleText": ""
-        },
-        "openMs": 219,
-        "passed": true
-      },
-      {
-        "cycle": 14,
-        "off": {
-          "at": 1797938183439,
-          "state": "off",
-          "message": "",
-          "label": "摄像头关",
-          "checked": false,
-          "trackReadyState": null,
-          "trackLabel": null,
-          "trackKind": null,
-          "videoReadyState": 0,
-          "videoWidth": 0,
-          "srcActive": false,
-          "settingsCamera": false,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938182978
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183140
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183204
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183204
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183207
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183383
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183436
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183436
-            }
-          ],
-          "consoleText": ""
-        },
-        "offTrackEnded": "ended",
-        "offPassed": true,
-        "on": {
-          "at": 1797938183661,
-          "state": "on",
-          "message": "",
-          "label": "摄像头开",
-          "checked": true,
-          "trackReadyState": "live",
-          "trackLabel": "AMD Privacy View camera",
-          "trackKind": "physical-label",
-          "videoReadyState": 4,
-          "videoWidth": 1280,
-          "srcActive": true,
-          "settingsCamera": true,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183204
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183204
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183207
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183383
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183436
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183436
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183442
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183589
-            }
-          ],
-          "consoleText": ""
-        },
-        "openMs": 218,
-        "passed": true
-      },
-      {
-        "cycle": 15,
-        "off": {
-          "at": 1797938183667,
-          "state": "off",
-          "message": "",
-          "label": "摄像头关",
-          "checked": false,
-          "trackReadyState": null,
-          "trackLabel": null,
-          "trackKind": null,
-          "videoReadyState": 0,
-          "videoWidth": 0,
-          "srcActive": false,
-          "settingsCamera": false,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183207
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183383
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183436
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183436
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183442
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183589
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183666
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183666
-            }
-          ],
-          "consoleText": ""
-        },
-        "offTrackEnded": "ended",
-        "offPassed": true,
-        "on": {
-          "at": 1797938183893,
-          "state": "on",
-          "message": "",
-          "label": "摄像头开",
-          "checked": true,
-          "trackReadyState": "live",
-          "trackLabel": "AMD Privacy View camera",
-          "trackKind": "physical-label",
-          "videoReadyState": 4,
-          "videoWidth": 1280,
-          "srcActive": true,
-          "settingsCamera": true,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183436
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183436
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183442
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183589
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183666
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183666
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183669
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183805
-            }
-          ],
-          "consoleText": ""
-        },
-        "openMs": 235,
-        "passed": true
-      },
-      {
-        "cycle": 16,
-        "off": {
-          "at": 1797938183897,
-          "state": "off",
-          "message": "",
-          "label": "摄像头关",
-          "checked": false,
-          "trackReadyState": null,
-          "trackLabel": null,
-          "trackKind": null,
-          "videoReadyState": 0,
-          "videoWidth": 0,
-          "srcActive": false,
-          "settingsCamera": false,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183442
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183589
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183666
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183666
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183669
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183805
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183896
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183896
-            }
-          ],
-          "consoleText": ""
-        },
-        "offTrackEnded": "ended",
-        "offPassed": true,
-        "on": {
-          "at": 1797938184125,
-          "state": "on",
-          "message": "",
-          "label": "摄像头开",
-          "checked": true,
-          "trackReadyState": "live",
-          "trackLabel": "AMD Privacy View camera",
-          "trackKind": "physical-label",
-          "videoReadyState": 4,
-          "videoWidth": 1280,
-          "srcActive": true,
-          "settingsCamera": true,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183666
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183666
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183669
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938183805
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938183896
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938183896
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183899
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184052
+              "at": 1797940808265
             }
           ],
           "consoleText": ""
@@ -5776,9 +5359,9 @@
         "passed": true
       },
       {
-        "cycle": 17,
+        "cycle": 14,
         "off": {
-          "at": 1797938184131,
+          "at": 1797940808369,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -5803,42 +5386,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938183669
+              "at": 1797940807910
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938183805
+              "at": 1797940808072
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938183896
+              "at": 1797940808137
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938183896
+              "at": 1797940808138
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938183899
+              "at": 1797940808141
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938184052
+              "at": 1797940808265
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938184128
+              "at": 1797940808368
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938184130
+              "at": 1797940808368
             }
           ],
           "consoleText": ""
@@ -5846,7 +5429,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938184354,
+          "at": 1797940808597,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -5871,320 +5454,42 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938183896
+              "at": 1797940808137
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938183896
+              "at": 1797940808138
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938183899
+              "at": 1797940808141
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938184052
+              "at": 1797940808265
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938184128
+              "at": 1797940808368
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938184130
+              "at": 1797940808368
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938184136
+              "at": 1797940808374
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938184317
-            }
-          ],
-          "consoleText": ""
-        },
-        "openMs": 219,
-        "passed": true
-      },
-      {
-        "cycle": 18,
-        "off": {
-          "at": 1797938184359,
-          "state": "off",
-          "message": "",
-          "label": "摄像头关",
-          "checked": false,
-          "trackReadyState": null,
-          "trackLabel": null,
-          "trackKind": null,
-          "videoReadyState": 0,
-          "videoWidth": 0,
-          "srcActive": false,
-          "settingsCamera": false,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938183899
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184052
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938184128
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938184130
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938184136
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184317
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938184357
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938184358
-            }
-          ],
-          "consoleText": ""
-        },
-        "offTrackEnded": "ended",
-        "offPassed": true,
-        "on": {
-          "at": 1797938184586,
-          "state": "on",
-          "message": "",
-          "label": "摄像头开",
-          "checked": true,
-          "trackReadyState": "live",
-          "trackLabel": "AMD Privacy View camera",
-          "trackKind": "physical-label",
-          "videoReadyState": 4,
-          "videoWidth": 1280,
-          "srcActive": true,
-          "settingsCamera": true,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938184128
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938184130
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938184136
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184317
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938184357
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938184358
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938184361
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184496
-            }
-          ],
-          "consoleText": ""
-        },
-        "openMs": 219,
-        "passed": true
-      },
-      {
-        "cycle": 19,
-        "off": {
-          "at": 1797938184590,
-          "state": "off",
-          "message": "",
-          "label": "摄像头关",
-          "checked": false,
-          "trackReadyState": null,
-          "trackLabel": null,
-          "trackKind": null,
-          "videoReadyState": 0,
-          "videoWidth": 0,
-          "srcActive": false,
-          "settingsCamera": false,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938184136
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184317
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938184357
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938184358
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938184361
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184496
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938184588
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938184589
-            }
-          ],
-          "consoleText": ""
-        },
-        "offTrackEnded": "ended",
-        "offPassed": true,
-        "on": {
-          "at": 1797938184816,
-          "state": "on",
-          "message": "",
-          "label": "摄像头开",
-          "checked": true,
-          "trackReadyState": "live",
-          "trackLabel": "AMD Privacy View camera",
-          "trackKind": "physical-label",
-          "videoReadyState": 4,
-          "videoWidth": 1280,
-          "srcActive": true,
-          "settingsCamera": true,
-          "vision": {
-            "fps": 0,
-            "processed": 0,
-            "useWorker": true,
-            "delegate": "GPU",
-            "errors": 0,
-            "calibrated": false,
-            "lastError": ""
-          },
-          "events": [
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938184357
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938184358
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938184361
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184496
-            },
-            {
-              "state": "stopping",
-              "message": "",
-              "at": 1797938184588
-            },
-            {
-              "state": "off",
-              "message": "",
-              "at": 1797938184589
-            },
-            {
-              "state": "requesting",
-              "message": "",
-              "at": 1797938184591
-            },
-            {
-              "state": "on",
-              "message": "",
-              "at": 1797938184749
+              "at": 1797940808538
             }
           ],
           "consoleText": ""
@@ -6193,9 +5498,9 @@
         "passed": true
       },
       {
-        "cycle": 20,
+        "cycle": 15,
         "off": {
-          "at": 1797938184828,
+          "at": 1797940808608,
           "state": "off",
           "message": "",
           "label": "摄像头关",
@@ -6220,42 +5525,42 @@
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938184361
+              "at": 1797940808141
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938184496
+              "at": 1797940808265
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938184588
+              "at": 1797940808368
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938184589
+              "at": 1797940808368
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938184591
+              "at": 1797940808374
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938184749
+              "at": 1797940808538
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938184825
+              "at": 1797940808601
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938184826
+              "at": 1797940808602
             }
           ],
           "consoleText": ""
@@ -6263,7 +5568,7 @@
         "offTrackEnded": "ended",
         "offPassed": true,
         "on": {
-          "at": 1797938185049,
+          "at": 1797940808830,
           "state": "on",
           "message": "",
           "label": "摄像头开",
@@ -6288,42 +5593,737 @@
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938184588
+              "at": 1797940808368
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938184589
+              "at": 1797940808368
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938184591
+              "at": 1797940808374
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938184749
+              "at": 1797940808538
             },
             {
               "state": "stopping",
               "message": "",
-              "at": 1797938184825
+              "at": 1797940808601
             },
             {
               "state": "off",
               "message": "",
-              "at": 1797938184826
+              "at": 1797940808602
             },
             {
               "state": "requesting",
               "message": "",
-              "at": 1797938184831
+              "at": 1797940808611
             },
             {
               "state": "on",
               "message": "",
-              "at": 1797938185029
+              "at": 1797940808768
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 16,
+        "off": {
+          "at": 1797940808835,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "trackKind": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940808374
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940808538
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940808601
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940808602
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940808611
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940808768
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940808834
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940808834
+            }
+          ],
+          "consoleText": ""
+        },
+        "offTrackEnded": "ended",
+        "offPassed": true,
+        "on": {
+          "at": 1797940809060,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "trackKind": "physical-label",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940808601
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940808602
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940808611
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940808768
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940808834
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940808834
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940808837
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940808966
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 17,
+        "off": {
+          "at": 1797940809065,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "trackKind": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940808611
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940808768
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940808834
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940808834
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940808837
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940808966
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809063
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809064
+            }
+          ],
+          "consoleText": ""
+        },
+        "offTrackEnded": "ended",
+        "offPassed": true,
+        "on": {
+          "at": 1797940809293,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "trackKind": "physical-label",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940808834
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940808834
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940808837
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940808966
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809063
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809064
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809067
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809236
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 218,
+        "passed": true
+      },
+      {
+        "cycle": 18,
+        "off": {
+          "at": 1797940809308,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "trackKind": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940808837
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940808966
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809063
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809064
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809067
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809236
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809304
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809305
+            }
+          ],
+          "consoleText": ""
+        },
+        "offTrackEnded": "ended",
+        "offPassed": true,
+        "on": {
+          "at": 1797940809528,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "trackKind": "physical-label",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809063
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809064
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809067
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809236
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809304
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809305
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809311
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809493
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 234,
+        "passed": true
+      },
+      {
+        "cycle": 19,
+        "off": {
+          "at": 1797940809538,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "trackKind": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809067
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809236
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809304
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809305
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809311
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809493
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809536
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809537
+            }
+          ],
+          "consoleText": ""
+        },
+        "offTrackEnded": "ended",
+        "offPassed": true,
+        "on": {
+          "at": 1797940809754,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "trackKind": "physical-label",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809304
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809305
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809311
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809493
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809536
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809537
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809540
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809670
+            }
+          ],
+          "consoleText": ""
+        },
+        "openMs": 219,
+        "passed": true
+      },
+      {
+        "cycle": 20,
+        "off": {
+          "at": 1797940809757,
+          "state": "off",
+          "message": "",
+          "label": "摄像头关",
+          "checked": false,
+          "trackReadyState": null,
+          "trackLabel": null,
+          "trackKind": null,
+          "videoReadyState": 0,
+          "videoWidth": 0,
+          "srcActive": false,
+          "settingsCamera": false,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809311
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809493
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809536
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809537
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809540
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809670
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809756
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809756
+            }
+          ],
+          "consoleText": ""
+        },
+        "offTrackEnded": "ended",
+        "offPassed": true,
+        "on": {
+          "at": 1797940809970,
+          "state": "on",
+          "message": "",
+          "label": "摄像头开",
+          "checked": true,
+          "trackReadyState": "live",
+          "trackLabel": "AMD Privacy View camera",
+          "trackKind": "physical-label",
+          "videoReadyState": 4,
+          "videoWidth": 1280,
+          "srcActive": true,
+          "settingsCamera": true,
+          "vision": {
+            "fps": 0,
+            "processed": 0,
+            "useWorker": true,
+            "delegate": "GPU",
+            "errors": 0,
+            "calibrated": false,
+            "lastError": ""
+          },
+          "events": [
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809536
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809537
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809540
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809670
+            },
+            {
+              "state": "stopping",
+              "message": "",
+              "at": 1797940809756
+            },
+            {
+              "state": "off",
+              "message": "",
+              "at": 1797940809756
+            },
+            {
+              "state": "requesting",
+              "message": "",
+              "at": 1797940809759
+            },
+            {
+              "state": "on",
+              "message": "",
+              "at": 1797940809917
             }
           ],
           "consoleText": ""
@@ -6333,7 +6333,7 @@
       }
     ],
     "explicitOpen": {
-      "at": 1797938179399,
+      "at": 1797940804329,
       "state": "on",
       "message": "",
       "label": "摄像头开",
@@ -6358,18 +6358,18 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938178743
+          "at": 1797940803781
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938179315
+          "at": 1797940804296
         }
       ],
       "consoleText": ""
     },
     "explicitClose": {
-      "at": 1797938179405,
+      "at": 1797940804339,
       "state": "off",
       "message": "",
       "label": "摄像头关",
@@ -6394,22 +6394,22 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938178743
+          "at": 1797940803781
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938179315
+          "at": 1797940804296
         },
         {
           "state": "stopping",
           "message": "",
-          "at": 1797938179402
+          "at": 1797940804336
         },
         {
           "state": "off",
           "message": "",
-          "at": 1797938179404
+          "at": 1797940804338
         }
       ],
       "consoleText": ""
@@ -6417,7 +6417,7 @@
     "explicitCloseTrackEnded": "ended",
     "explicitClosePassed": true,
     "finalClose": {
-      "at": 1797938185055,
+      "at": 1797940809984,
       "state": "off",
       "message": "",
       "label": "摄像头关",
@@ -6442,42 +6442,42 @@
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938184591
+          "at": 1797940809540
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938184749
+          "at": 1797940809670
         },
         {
           "state": "stopping",
           "message": "",
-          "at": 1797938184825
+          "at": 1797940809756
         },
         {
           "state": "off",
           "message": "",
-          "at": 1797938184826
+          "at": 1797940809756
         },
         {
           "state": "requesting",
           "message": "",
-          "at": 1797938184831
+          "at": 1797940809759
         },
         {
           "state": "on",
           "message": "",
-          "at": 1797938185029
+          "at": 1797940809917
         },
         {
           "state": "stopping",
           "message": "",
-          "at": 1797938185051
+          "at": 1797940809979
         },
         {
           "state": "off",
           "message": "",
-          "at": 1797938185052
+          "at": 1797940809980
         }
       ],
       "consoleText": ""

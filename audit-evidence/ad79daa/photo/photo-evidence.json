@@ -1,9 +1,9 @@
 {
-  "date": "2026-12-22T11:15:01.226982+00:00",
+  "date": "2026-12-22T11:58:39.634168+00:00",
   "url": "http://127.0.0.1:8424/web/avatar-preview/v4/index.html?live=1&ui=user",
   "scope": "Real Chrome upload/detection/alpha gate/IndexedDB save/reload restore/delete and no-face negative using repo fictional portrait asset.",
   "server_build": {
-    "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+    "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
     "frontend_hash": "01eeb28c176c4805",
     "frontend_hash_algorithm": "sha256-lf-normalized-first16",
     "source_manifest": {
@@ -15,10 +15,10 @@
       "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
       "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
     },
-    "started_at": 1797938075.702
+    "started_at": 1797940671.003
   },
   "identity": {
-    "expected_commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+    "expected_commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
     "source_manifest": {
       "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
       "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
@@ -42,18 +42,18 @@
     "status": "not_ready",
     "components": {
       "app": {
-        "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+        "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
         "configured": true,
         "frontend_hash": "01eeb28c176c4805",
         "ready": true,
-        "started_at": 1797938075.702,
+        "started_at": 1797940671.003,
         "state": "ready",
         "verified": true
       },
       "asr": {
         "backend": null,
         "configured": false,
-        "probed_at": 1797938103.091,
+        "probed_at": 1797940721.54,
         "ready": false,
         "reason": "not_configured",
         "state": "unavailable",
@@ -68,7 +68,7 @@
         "generator_configured": true,
         "mode": "provider",
         "model": "qwen-plus",
-        "probed_at": 1797938075.706,
+        "probed_at": 1797940671.008,
         "ready": true,
         "reason": null,
         "reviewer_configured": true,
@@ -79,7 +79,7 @@
       },
       "memory": {
         "configured": true,
-        "probed_at": 1797938103.091,
+        "probed_at": 1797940721.54,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -136,7 +136,7 @@
         "mismatched": [],
         "missing": [],
         "mode": "local-mediapipe",
-        "probed_at": 1797938103.091,
+        "probed_at": 1797940721.54,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -146,7 +146,7 @@
         "blocking": false,
         "crisis_text_approved": false,
         "early_safety_notice_enabled": false,
-        "probed_at": 1797938103.091,
+        "probed_at": 1797940721.54,
         "ready": false,
         "reason": "crisis_text_unapproved",
         "state": "degraded",
@@ -168,7 +168,7 @@
           "places365.onnx"
         ],
         "mode": "manual_only",
-        "probed_at": 1797938103.091,
+        "probed_at": 1797940721.54,
         "ready": false,
         "reason": "missing_local_models",
         "state": "unavailable",
@@ -181,7 +181,7 @@
         "backend": "cloud",
         "configured": true,
         "loaded": null,
-        "probed_at": 81604.515,
+        "probed_at": 1797940673.059,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -192,7 +192,7 @@
       "vision": {
         "configured": true,
         "enabled": true,
-        "probed_at": 1797938103.091,
+        "probed_at": 1797940721.54,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -255,7 +255,7 @@
         "mismatched": [],
         "missing": [],
         "mode": "local-mediapipe",
-        "probed_at": 1797938103.091,
+        "probed_at": 1797940721.54,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -266,7 +266,7 @@
   "detect": {
     "file": "neutral.png",
     "file_sha256": "db4c8bc0f4041d03812d5c6d5b6aed44e1b7a72d8afa085e600f2e928b67d1df",
-    "model_status": "本地视觉模型已就绪（人脸 + 前景分割，本机运行）",
+    "model_status": "本地视觉模型已就绪（人脸 + 前景分割，哈希校验通过，本机运行）",
     "start_disabled_after_consent": false,
     "result_title": "检测完成",
     "result_message": "人物与口型绑定完成。",
@@ -289,7 +289,7 @@
   "saved": {
     "db": true,
     "count": 1,
-    "avatarId": "local-photo-mxylxee5-0wy00",
+    "avatarId": "local-photo-mxynhie3-ls4zj",
     "source": "photo",
     "rigManifestType": "pr65-webgl2",
     "detection": {
@@ -329,7 +329,7 @@
       "visibleRatio": 0.5943359991046264,
       "borderOpaqueRatio": 0.19786729857819904
     },
-    "current": "local-photo-mxylxee5-0wy00",
+    "current": "local-photo-mxynhie3-ls4zj",
     "canvas_look": "photo",
     "role": "custom",
     "saved_cards": 1,
@@ -340,7 +340,7 @@
   "restored": {
     "db": true,
     "count": 1,
-    "avatarId": "local-photo-mxylxee5-0wy00",
+    "avatarId": "local-photo-mxynhie3-ls4zj",
     "source": "photo",
     "rigManifestType": "pr65-webgl2",
     "detection": {
@@ -380,7 +380,7 @@
       "visibleRatio": 0.5943359991046264,
       "borderOpaqueRatio": 0.19786729857819904
     },
-    "current": "local-photo-mxylxee5-0wy00",
+    "current": "local-photo-mxynhie3-ls4zj",
     "canvas_look": "photo",
     "role": "custom",
     "saved_cards": 1
@@ -389,7 +389,7 @@
   "negative": {
     "file": "lake.jpg",
     "file_sha256": "f64cfa93a50a6701ae488cf9ecc54b83450de08c8524db20a1dab0f9c6418861",
-    "model_status": "本地视觉模型已就绪（人脸 + 前景分割，本机运行）",
+    "model_status": "本地视觉模型已就绪（人脸 + 前景分割，哈希校验通过，本机运行）",
     "start_disabled_after_consent": false,
     "result_title": "自动检测未通过",
     "result_message": "没看清脸部，请换一张清晰、光线均匀的正面照。 未完成自动五官定位或前景分割，不能保存为照片数字人。",
@@ -435,5 +435,6 @@
     }
   ],
   "console_errors": [],
+  "photo_readiness_ready": true,
   "passed": true
 }

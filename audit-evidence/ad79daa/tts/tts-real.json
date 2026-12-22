@@ -1,8 +1,8 @@
 {
-  "date": "2026-12-22T11:14:45.178340+00:00",
-  "url": "http://127.0.0.1:8424/web/avatar-preview/v4/index.html?live=1&ui=user",
+  "date": "2026-12-22T11:58:17.026088+00:00",
+  "url": "http://127.0.0.1:8424/user",
   "identity": {
-    "expected_commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+    "expected_commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
     "source_manifest": {
       "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
       "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
@@ -21,7 +21,7 @@
     "matched": true,
     "error": null,
     "server_build": {
-      "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+      "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
       "frontend_hash": "01eeb28c176c4805",
       "frontend_hash_algorithm": "sha256-lf-normalized-first16",
       "source_manifest": {
@@ -33,7 +33,7 @@
         "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
         "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
       },
-      "started_at": 1797938075.702
+      "started_at": 1797940671.003
     }
   },
   "bootstrap": {
@@ -53,7 +53,7 @@
         "id": "B",
         "model": "longxiaochun_v2",
         "name": "小红",
-        "probed_at": 1797938082.631,
+        "probed_at": 1797940694.688,
         "reason": null,
         "ref": null,
         "role_group": "female",
@@ -62,7 +62,7 @@
       }
     ],
     "build": {
-      "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+      "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
       "frontend_hash": "01eeb28c176c4805",
       "frontend_hash_algorithm": "sha256-lf-normalized-first16",
       "source_manifest": {
@@ -74,7 +74,7 @@
         "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
         "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
       },
-      "started_at": 1797938075.702
+      "started_at": 1797940671.003
     }
   },
   "bootstrap_features": {
@@ -103,18 +103,18 @@
     ],
     "components": {
       "app": {
-        "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+        "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
         "configured": true,
         "frontend_hash": "01eeb28c176c4805",
         "ready": true,
-        "started_at": 1797938075.702,
+        "started_at": 1797940671.003,
         "state": "ready",
         "verified": true
       },
       "asr": {
         "backend": null,
         "configured": false,
-        "probed_at": 1797938082.663,
+        "probed_at": 1797940694.695,
         "ready": false,
         "reason": "not_configured",
         "state": "unavailable",
@@ -129,7 +129,7 @@
         "generator_configured": true,
         "mode": "provider",
         "model": "qwen-plus",
-        "probed_at": 1797938075.706,
+        "probed_at": 1797940671.008,
         "ready": true,
         "reason": null,
         "reviewer_configured": true,
@@ -140,7 +140,7 @@
       },
       "memory": {
         "configured": true,
-        "probed_at": 1797938082.663,
+        "probed_at": 1797940694.695,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -197,7 +197,7 @@
         "mismatched": [],
         "missing": [],
         "mode": "local-mediapipe",
-        "probed_at": 1797938082.663,
+        "probed_at": 1797940694.695,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -207,7 +207,7 @@
         "blocking": false,
         "crisis_text_approved": false,
         "early_safety_notice_enabled": false,
-        "probed_at": 1797938082.663,
+        "probed_at": 1797940694.695,
         "ready": false,
         "reason": "crisis_text_unapproved",
         "state": "degraded",
@@ -229,7 +229,7 @@
           "places365.onnx"
         ],
         "mode": "manual_only",
-        "probed_at": 1797938082.663,
+        "probed_at": 1797940694.695,
         "ready": false,
         "reason": "missing_local_models",
         "state": "unavailable",
@@ -242,7 +242,7 @@
         "backend": "cloud",
         "configured": true,
         "loaded": null,
-        "probed_at": 81604.515,
+        "probed_at": 1797940673.059,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -253,7 +253,7 @@
       "vision": {
         "configured": true,
         "enabled": true,
-        "probed_at": 1797938082.663,
+        "probed_at": 1797940694.695,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -316,7 +316,7 @@
         "mismatched": [],
         "missing": [],
         "mode": "local-mediapipe",
-        "probed_at": 1797938082.663,
+        "probed_at": 1797940694.695,
         "ready": true,
         "reason": null,
         "state": "ready",
@@ -324,7 +324,7 @@
       }
     },
     "build": {
-      "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+      "commit": "ad79daa2c38a86a3654397729ca76dab728fb019",
       "frontend_hash": "01eeb28c176c4805",
       "frontend_hash_algorithm": "sha256-lf-normalized-first16",
       "source_manifest": {
@@ -336,7 +336,7 @@
         "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
         "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
       },
-      "started_at": 1797938075.702
+      "started_at": 1797940671.003
     }
   },
   "tts_component": {
@@ -346,7 +346,7 @@
     "backend": "cloud",
     "configured": true,
     "loaded": null,
-    "probed_at": 81604.515,
+    "probed_at": 1797940673.059,
     "ready": true,
     "reason": null,
     "state": "ready",
@@ -360,7 +360,20 @@
     ],
     "attempted": 1,
     "passed": 1,
-    "failed": []
+    "failed": [],
+    "sample_rates": [
+      24000
+    ]
+  },
+  "checks": {
+    "build_identity_matched": true,
+    "tts_backend_ready_and_verified": true,
+    "bootstrap_tts_feature_enabled": true,
+    "bootstrap_voices_match_readiness": true,
+    "all_voices_passed": true,
+    "valid_sample_rates": true,
+    "consistent_sample_rate": true,
+    "pcm_s16le_mono": true
   },
   "results": [
     {
@@ -378,7 +391,7 @@
       "pcm_bytes": 130286,
       "duration_s": 2.714,
       "wav_file": "tts-real-B.wav",
-      "elapsed_ms": 2110,
+      "elapsed_ms": 1921,
       "passed": true
     }
   ],

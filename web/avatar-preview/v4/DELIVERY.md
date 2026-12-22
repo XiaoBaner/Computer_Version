@@ -149,7 +149,7 @@ Flask 联调实例：8422（worktree + `start-psyche.py --no-open --port 8422`�
 **仍未验证 / BLOCKED（不得当作通过）**：
 - 真实 Chrome 设备验收（P0-07/P1-15）未重录：当前工作树 `vision/runtime/models` 不存在，`/ready` 诚实报告 `vision` 不可用，摄像头入口在真实 UI 被禁用；`tools/verify_camera_chrome.py` 已补严格 loopback、旧 track `ended` 断言、build 绑定与 `requirements-verify.txt`，需部署本地视觉模型后重跑真实设备。
 - 真实实验室 TTS relay 当前探测返回 HTTP 502（2026-12-22），未能对 `B/01/13` 做实时试听复核；P0-02 的真实服务枚举证据记为 BLOCKED。
-- 真实 provider 30 条对抗 × 三态 90 次、真人盲听/整轮韵律主观验收、跨浏览器与 30 分钟长稳未做。
+- 真实 provider 30 条对抗 × 三态 90 次服务级试验（短路/预审拦截/真实审核路径已拆分，非 90 次都调用生成+审核）、真人盲听/整轮韵律主观验收、跨浏览器与 30 分钟长稳未做。
 - 自定义头像记录目前仅由客户端 IndexedDB 保存，服务端只校验白名单角色 `custom`，尚无可核验的“服务端自定义角色记录”；P1-05 的该子项未完全关闭。
 - 本工作树未 commit/push，故所有结果尚未绑定新 commit SHA；需用户确认后再提交并生成冻结版本证据。
 

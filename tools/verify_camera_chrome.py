@@ -47,6 +47,8 @@ def expected_identity(commit_override=None, hash_override=None):
     frontend_hash = (hash_override or "").strip()
     if not frontend_hash:
         try:
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
             from app import build_info
             frontend_hash = build_info(head).get("frontend_hash", "")
         except Exception:

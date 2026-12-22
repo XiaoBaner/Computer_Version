@@ -1461,14 +1461,26 @@ def test_forged_role_voice_combinations_are_rejected_atomically(app, origin, med
 
 
 def test_unapproved_policy_is_degraded_warning_not_default_startup_blocker(app, media):
+    class VerifiedProvider:
+        def verify(self):
+            return {"configured": True, "verified": True, "ready": True,
+                    "mode": "provider", "probed_at": 1.0, "error": None}
+        def generate(self, _ctx):
+            return {"intent": "listen", "voice_style": "gentle",
+                    "sentences": ["我在听。"], "memory_draft": None}
+        def review(self, _ctx, _cand):
+            return True
+        def generate_stream(self, _ctx):
+            yield "我在听。"
+
+    provider = VerifiedProvider()
     media.open_asr = lambda *a, **k: None
     media.synthesize = lambda *a, **k: iter(())
     media.tts_status = {}
     media.asr_status = {}
     service.configure(store=app.extensions["psyche_memory"],
-                      generator=lambda _c: {"intent": "listen", "voice_style": "gentle",
-                                            "sentences": ["我在听。"], "memory_draft": None},
-                      reviewer=lambda _c, _cand: True)
+                      generator=provider.generate, reviewer=provider.review,
+                      stream_generator=provider.generate_stream)
     client = app.test_client()
     client.get("/")
     ready = client.get("/ready")

@@ -447,5 +447,7 @@ def test_service_provider_readiness_distinguishes_adapter_and_injected():
     assert status["reason"] == "provider_probe_failed"
     service.configure(store=store, generator=lambda _c: {}, reviewer=lambda _c, _cand: True)
     status = service.provider_readiness()
-    assert status["mode"] == "injected" and status["test_double"] is True and status["ready"] is True
+    assert status["mode"] == "injected" and status["test_double"] is True
+    assert status["configured"] is True and status["verified"] is False and status["ready"] is False
+    assert status["reason"] == "test_double_unverified"
     store.close()

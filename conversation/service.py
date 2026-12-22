@@ -207,8 +207,9 @@ def provider_readiness() -> dict:
                       "probed_at": None}
         return {**base, **result,
                 "reason": result.get("reason") or (None if result.get("ready") else "provider_probe_failed")}
-    return {**base, "configured": True, "verified": True, "ready": True,
-            "mode": "injected", "test_double": True, "reason": None,
+    return {**base, "configured": True, "verified": False, "ready": False,
+            "mode": "injected", "test_double": True,
+            "reason": "test_double_unverified",
             "probed_at": round(time.time(), 3), "error": None}
 
 

@@ -1,0 +1,386 @@
+{
+  "date": "2026-12-22T11:14:45.178340+00:00",
+  "url": "http://127.0.0.1:8424/web/avatar-preview/v4/index.html?live=1&ui=user",
+  "identity": {
+    "expected_commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+    "source_manifest": {
+      "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+      "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+      "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+      "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af",
+      "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+      "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+      "web/avatar-preview/connection.mjs": "d09ca98e45c528a4"
+    },
+    "frontend_hash": "01eeb28c176c4805",
+    "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+    "dirty": false,
+    "dirty_files": []
+  },
+  "buildBinding": {
+    "matched": true,
+    "error": null,
+    "server_build": {
+      "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+      "frontend_hash": "01eeb28c176c4805",
+      "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+      "source_manifest": {
+        "web/avatar-preview/connection.mjs": "d09ca98e45c528a4",
+        "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+        "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+        "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+        "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+        "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+        "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
+      },
+      "started_at": 1797938075.702
+    }
+  },
+  "bootstrap": {
+    "voice": "B",
+    "voices": [
+      {
+        "id": "B",
+        "name": "小红"
+      }
+    ],
+    "voice_catalog": [
+      {
+        "available": true,
+        "backend": "cloud",
+        "deployed": true,
+        "health": "configured",
+        "id": "B",
+        "model": "longxiaochun_v2",
+        "name": "小红",
+        "probed_at": 1797938082.631,
+        "reason": null,
+        "ref": null,
+        "role_group": "female",
+        "state": "ready",
+        "voice": "B"
+      }
+    ],
+    "build": {
+      "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+      "frontend_hash": "01eeb28c176c4805",
+      "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+      "source_manifest": {
+        "web/avatar-preview/connection.mjs": "d09ca98e45c528a4",
+        "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+        "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+        "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+        "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+        "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+        "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
+      },
+      "started_at": 1797938075.702
+    }
+  },
+  "bootstrap_features": {
+    "archive_close": true,
+    "asr": false,
+    "memory": true,
+    "session_close": true,
+    "tts": true,
+    "vision": true,
+    "vision_revision": 2
+  },
+  "readiness": {
+    "ready": false,
+    "status": "not_ready",
+    "warnings": [
+      {
+        "component": "scene_model",
+        "reason": "missing_local_models",
+        "state": "unavailable"
+      },
+      {
+        "component": "policy",
+        "reason": "crisis_text_unapproved",
+        "state": "degraded"
+      }
+    ],
+    "components": {
+      "app": {
+        "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+        "configured": true,
+        "frontend_hash": "01eeb28c176c4805",
+        "ready": true,
+        "started_at": 1797938075.702,
+        "state": "ready",
+        "verified": true
+      },
+      "asr": {
+        "backend": null,
+        "configured": false,
+        "probed_at": 1797938082.663,
+        "ready": false,
+        "reason": "not_configured",
+        "state": "unavailable",
+        "status": "unavailable",
+        "test_only": false,
+        "verified": false
+      },
+      "dialogue": {
+        "allowed": true,
+        "configured": true,
+        "error": null,
+        "generator_configured": true,
+        "mode": "provider",
+        "model": "qwen-plus",
+        "probed_at": 1797938075.706,
+        "ready": true,
+        "reason": null,
+        "reviewer_configured": true,
+        "reviewer_model": "qwen-flash",
+        "state": "ready",
+        "stream_generator_configured": true,
+        "verified": true
+      },
+      "memory": {
+        "configured": true,
+        "probed_at": 1797938082.663,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "verified": true
+      },
+      "photo_avatar": {
+        "configured": true,
+        "expected_hashes": {
+          "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+          "selfie_segmenter.tflite": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
+          "vision_bundle.mjs": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+          "wasm/vision_wasm_internal.js": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+          "wasm/vision_wasm_internal.wasm": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+          "wasm/vision_wasm_nosimd_internal.js": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+          "wasm/vision_wasm_nosimd_internal.wasm": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4"
+        },
+        "files": {
+          "face_landmarker.task": {
+            "expected_sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+            "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+            "size": 3758596
+          },
+          "selfie_segmenter.tflite": {
+            "expected_sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
+            "sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
+            "size": 249537
+          },
+          "vision_bundle.mjs": {
+            "expected_sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+            "sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+            "size": 137809
+          },
+          "wasm/vision_wasm_internal.js": {
+            "expected_sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+            "sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+            "size": 204284
+          },
+          "wasm/vision_wasm_internal.wasm": {
+            "expected_sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+            "sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+            "size": 9574032
+          },
+          "wasm/vision_wasm_nosimd_internal.js": {
+            "expected_sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+            "sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+            "size": 204137
+          },
+          "wasm/vision_wasm_nosimd_internal.wasm": {
+            "expected_sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+            "sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+            "size": 9448638
+          }
+        },
+        "mismatched": [],
+        "missing": [],
+        "mode": "local-mediapipe",
+        "probed_at": 1797938082.663,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "verified": true
+      },
+      "policy": {
+        "blocking": false,
+        "crisis_text_approved": false,
+        "early_safety_notice_enabled": false,
+        "probed_at": 1797938082.663,
+        "ready": false,
+        "reason": "crisis_text_unapproved",
+        "state": "degraded",
+        "version": "weekend-v1"
+      },
+      "scene_model": {
+        "configured": true,
+        "files": {
+          "labels.json": {
+            "expected_sha256": null,
+            "sha256": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+            "size": 8608
+          }
+        },
+        "mismatched": [],
+        "missing": [
+          "ort.wasm.min.mjs",
+          "ort-wasm-simd-threaded.wasm",
+          "places365.onnx"
+        ],
+        "mode": "manual_only",
+        "probed_at": 1797938082.663,
+        "ready": false,
+        "reason": "missing_local_models",
+        "state": "unavailable",
+        "verified": false
+      },
+      "tts": {
+        "available_voices": [
+          "B"
+        ],
+        "backend": "cloud",
+        "configured": true,
+        "loaded": null,
+        "probed_at": 81604.515,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "status": "ready",
+        "verified": true,
+        "worker_alive": null
+      },
+      "vision": {
+        "configured": true,
+        "enabled": true,
+        "probed_at": 1797938082.663,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "verified": true
+      },
+      "vision_models": {
+        "configured": true,
+        "expected_hashes": {
+          "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+          "vendor/vision_bundle.cjs": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1",
+          "vendor/vision_bundle.js": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a",
+          "vendor/vision_bundle.mjs": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+          "wasm/vision_wasm_internal.js": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+          "wasm/vision_wasm_internal.wasm": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+          "wasm/vision_wasm_nosimd_internal.js": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+          "wasm/vision_wasm_nosimd_internal.wasm": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4"
+        },
+        "files": {
+          "face_landmarker.task": {
+            "expected_sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+            "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+            "size": 3758596
+          },
+          "vendor/vision_bundle.cjs": {
+            "expected_sha256": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1",
+            "sha256": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1",
+            "size": 137969
+          },
+          "vendor/vision_bundle.js": {
+            "expected_sha256": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a",
+            "sha256": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a",
+            "size": 138021
+          },
+          "vendor/vision_bundle.mjs": {
+            "expected_sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+            "sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+            "size": 137809
+          },
+          "wasm/vision_wasm_internal.js": {
+            "expected_sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+            "sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+            "size": 204284
+          },
+          "wasm/vision_wasm_internal.wasm": {
+            "expected_sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+            "sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+            "size": 9574032
+          },
+          "wasm/vision_wasm_nosimd_internal.js": {
+            "expected_sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+            "sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+            "size": 204137
+          },
+          "wasm/vision_wasm_nosimd_internal.wasm": {
+            "expected_sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+            "sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+            "size": 9448638
+          }
+        },
+        "mismatched": [],
+        "missing": [],
+        "mode": "local-mediapipe",
+        "probed_at": 1797938082.663,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "verified": true
+      }
+    },
+    "build": {
+      "commit": "99d7bde77d6f2eb072d46d6135b3b65529cab344",
+      "frontend_hash": "01eeb28c176c4805",
+      "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+      "source_manifest": {
+        "web/avatar-preview/connection.mjs": "d09ca98e45c528a4",
+        "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+        "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+        "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+        "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+        "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+        "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
+      },
+      "started_at": 1797938075.702
+    }
+  },
+  "tts_component": {
+    "available_voices": [
+      "B"
+    ],
+    "backend": "cloud",
+    "configured": true,
+    "loaded": null,
+    "probed_at": 81604.515,
+    "ready": true,
+    "reason": null,
+    "state": "ready",
+    "status": "ready",
+    "verified": true,
+    "worker_alive": null
+  },
+  "enumeration": {
+    "available_voices": [
+      "B"
+    ],
+    "attempted": 1,
+    "passed": 1,
+    "failed": []
+  },
+  "results": [
+    {
+      "voice_id": "B",
+      "name": "小红",
+      "status": 200,
+      "content_type": "audio/wav",
+      "x_voice_id": "B",
+      "bytes": 130330,
+      "sha256": "64c27ef66896b8df9b0f6812e0166cc2cbe58e80cf826e8731ef672538ad4da8",
+      "valid_wav": true,
+      "channels": 1,
+      "sample_rate": 24000,
+      "bits": 16,
+      "pcm_bytes": 130286,
+      "duration_s": 2.714,
+      "wav_file": "tts-real-B.wav",
+      "elapsed_ms": 2110,
+      "passed": true
+    }
+  ],
+  "passed": true
+}

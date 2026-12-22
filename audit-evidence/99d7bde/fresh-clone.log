@@ -1,0 +1,10 @@
+HEAD=99d7bde77d6f2eb072d46d6135b3b65529cab344
+DIRTY=false
+MODELS_ABSENT=yes
+v24.24.0
+NODE_RC=0
+PIP_RC=0
+No broken requirements found.
+PIP_CHECK_RC=0
+PYTEST_RC=0
+DIRTY_AFTER_TESTS=false

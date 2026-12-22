@@ -17,14 +17,14 @@
 
 ## 1. 本机能得到什么
 
-启动后，本机会运行：Flask + WebSocket（默认 `127.0.0.1:8421`，被占用时自动顺延到 8422–8440）、浏览器内的数字人页、浏览器端视觉推理（摄像头画面不上传）、文字/语音对话、个人记忆，以及按环境变量选择的语音合成后端。
+启动后，本机会运行：Flask + WebSocket（默认 `127.0.0.1:8421`，被占用时报错，不会自动顺延）、浏览器内的数字人页、浏览器端视觉推理（摄像头画面不上传）、文字/语音对话、个人记忆，以及按环境变量选择的语音合成后端。
 
 | 模块 | 本地运行方式 | 默认/降级 |
 |---|---|---|
 | 页面与 WebSocket | 本机 Flask + `simple-websocket` | 必须安装 `requirements-live.txt` |
 | 视觉 | 浏览器内 MediaPipe / ONNX 运行时，摄像头画面留在本机 | 无摄像头或拒绝权限时仍可文字/语音 |
-| 对话 | DashScope `qwen-plus`（主）/ `qwen-flash`（审核）；无凭据时内置安全短句 | 没有 CSV 也能启动 |
-| 语音识别 ASR | 可选本地 FunASR 流式 Paraformer | 未安装时自动降级为文字输入 |
+| 对话 | DashScope `qwen-plus`（主）/ `qwen-flash`（审核）；无凭据时 local-ui 回退内置安全短句 | local-ui 可无 CSV 启动；默认 `--profile full` 未就绪会非零退出 |
+| 语音识别 ASR | 可选本地 FunASR 流式 Paraformer | 未安装时仅 `local-ui` 降级为文字输入；默认 `--profile full` 会非零退出 |
 | 语音合成 TTS | 实验室 IndexTTS-2.5（推荐）；或 DashScope 云端回退 | 都不可用时保留字幕 |
 | 记忆 | 本地 SQLite；写入前需要用户确认 | 不上传原始音视频 |
 
@@ -64,7 +64,7 @@ chmod +x devpack/setup.sh
 ./devpack/setup.sh
 ```
 
-脚本会：找到 Python 3.11+ → 创建项目 `.venv` → 安装 `requirements-live.txt` → 运行 `devpack/check_env.py` 自检。脚本不读取、不打印、不保存任何令牌或凭据。
+脚本会：找到 Python 3.11+ → 创建项目 `.venv` → 安装 `requirements-live.txt` → 运行 `devpack/check_env.py --profile local-ui` 自检；完整语音答辩再运行 `devpack/check_env.py --profile full`。本地 UI 自检不读取凭据；完整档自检按启动器规则检查凭据是否有效，但脚本不打印、不保存任何令牌或凭据值。
 
 **需要在本地麦克风做流式识别**时，再装可选 ASR 依赖（体积较大）：
 
@@ -78,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File .\devpack\setup.ps1 -WithAsr
 ./devpack/setup.sh --with-asr
 ```
 
-不装 ASR 也能使用文字输入和摄像头；启动时会自动降级，不会阻止页面打开。
+不装 ASR 时请用 `--profile local-ui`（本地 UI 降级演示，文字输入、摄像头/照片按本地模型就绪启用）；默认 `--profile full` 要求完整语音依赖，未就绪会非零退出。
 
 ### 2.3 手动安装（与脚本等价）
 
@@ -116,21 +116,20 @@ python3 -m venv .venv
 
 `PSYCHE_TTS_URL` 默认 `http://127.0.0.1:8430`（SSH 隧道默认端口）。如果设置了 `PSYCHE_TTS_TOKEN`，客户端会在 `/tts` 和取消请求中发送 `Authorization: Bearer <token>`；**令牌只从环境变量或本机忽略文件读取，绝不写入仓库文档/代码**。
 
-### 3.2 方式 A：直接连接实验室 relay（推荐，需在实验室网络内）
+### 3.2 方式 A：安全连接实验室 relay（HTTPS 或本机 SSH 隧道）
 
-语音线提供的实验室 relay 地址：
+语音线 relay 主机为 `10.156.0.14:5041`。**`voice/lab.py` 的安全门禁要求：设置 `PSYCHE_TTS_TOKEN` 时，非回环地址必须使用 HTTPS；明文 HTTP 只允许 `127.0.0.1/localhost/::1`。** 因此不要按旧文档把 `http://10.156.0.14:5041` 直接配合令牌使用，二选一：
 
-```text
-http://10.156.0.14:5041
-```
+- relay 提供 TLS 时：`https://10.156.0.14:5041`（证书需受本机信任）；
+- 更常用的本机 SSH 隧道：`http://127.0.0.1:18440`（见 3.3；带令牌的 loopback HTTP 允许）。
 
 令牌请向语音线负责人（王皓）单独获取，不要转发到群文件或提交到 git。
 
-**Windows PowerShell（仅当前终端生效）：**
+**Windows PowerShell（仅当前终端生效，按实际 HTTPS 地址或隧道端口替换）：**
 
 ```powershell
 $env:PSYCHE_TTS_BACKEND = "lab"
-$env:PSYCHE_TTS_URL = "http://10.156.0.14:5041"
+$env:PSYCHE_TTS_URL = "http://127.0.0.1:18440"
 $env:PSYCHE_TTS_TOKEN = "<向语音线获取，不要提交>"
 ```
 
@@ -138,7 +137,7 @@ $env:PSYCHE_TTS_TOKEN = "<向语音线获取，不要提交>"
 
 ```bash
 export PSYCHE_TTS_BACKEND=lab
-export PSYCHE_TTS_URL="http://10.156.0.14:5041"
+export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 export PSYCHE_TTS_TOKEN="<向语音线获取，不要提交>"
 ```
 
@@ -210,21 +209,24 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 
 注意：云端回退使用 DashScope 复刻音色，**不等同于**实验室 IndexTTS-2.5 的三个音色和下述情绪/叠字/笑声调校。要测试王皓的语音调整，请使用方式 A 或 B。
 
-### 3.5 方式 D：完全不联网的本地体验
+### 3.5 方式 D：本地 UI 降级演示档（`--profile local-ui`）
 
-不设置任何语音/云端凭据即可启动：
+启动器有两个明确档位，自检也使用同名 `--profile`：
+
+- `--profile full`（启动器默认）：完整语音答辩，要求 dialogue/TTS/真实 ASR（fixture 永远不算）就绪，否则非零退出；
+- `--profile local-ui`：本地 UI 降级演示，不设置语音/云端凭据也能启动页面、文字输入、摄像头视觉（本地模型已安装时）/照片数字人与记忆 UI；缺失的外部能力在 `/ready` 中标为不可用，TTS 不可用时仍显示字幕。
 
 ```powershell
 # Windows
-.\start-psyche.cmd --no-creds
+.\start-psyche.cmd --profile local-ui --no-creds
 ```
 
 ```bash
 # macOS / Linux
-./start-psyche.command --no-creds
+./start-psyche.command --profile local-ui --no-creds
 ```
 
-此时页面、摄像头视觉、内置安全短句和记忆 UI 可用；TTS 不可用时仍显示字幕。还可以使用 `python start-psyche.py --offline`（PR #51 已合入；不会读取凭据、不会加载外部生成/语音/视觉）。
+还可以使用 `python start-psyche.py --profile local-ui --offline`（不读取凭据、不加载外部生成/语音/视觉）。
 
 ---
 
@@ -232,18 +234,18 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 
 ### 4.1 启动
 
-- Windows：双击根目录 `start-psyche.cmd`，或 PowerShell 执行 `.\start-psyche.cmd`；
-- macOS：双击根目录 `start-psyche.command`（首次可能需要右键 → 打开，或 `chmod +x start-psyche.command`）；
-- 任意系统：`python start-psyche.py`；
-- Linux：`./start-psyche.sh`。
+- Windows：双击根目录 `start-psyche.cmd`（默认 `--profile full`），或 PowerShell 执行 `.\start-psyche.cmd --profile full`；本地 UI 演示显式加 `--profile local-ui --no-creds`；
+- macOS：双击根目录 `start-psyche.command`（默认 `--profile full`；首次可能需要右键 → 打开，或 `chmod +x start-psyche.command`）；本地 UI 演示显式加 `--profile local-ui --no-creds`；
+- 任意系统：`python start-psyche.py --profile full`（完整档）/ `python start-psyche.py --profile local-ui --no-creds`（本地演示）；
+- Linux：`./start-psyche.sh --profile full`（或 `--profile local-ui --no-creds`）。
 
 终端会打印实际地址，例如：
 
 ```text
-数字人页：http://127.0.0.1:8421/web/avatar-preview/index.html?live=1
+数字人页：http://127.0.0.1:8421/user
 ```
 
-浏览器打开该地址；首次使用在浏览器弹窗中允许摄像头/麦克风。端口 8421 被占用时会自动顺延到 8422–8440，**以终端打印的端口为准**；显式 `--port` 或 `PSYCHE_PORT` 指定端口被占用时不会顺延。
+浏览器打开该地址；首次使用在浏览器弹窗中允许摄像头/麦克风。端口 8421 被占用时会直接报错退出，不会自动顺延；先停掉旧服务，或用 `--port` / `PSYCHE_PORT` 显式指定另一个空闲端口。
 
 常用参数：
 
@@ -252,10 +254,12 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 | `--check` | 只检查 Python 依赖，不启动服务 |
 | `--no-open` | 启动但不自动打开浏览器 |
 | `--port 8424` | 指定端口（被占用报错） |
-| `--no-creds` | 跳过凭据 CSV，保留当前环境变量 |
-| `--creds PATH` | 指定 DashScope 凭据 CSV |
-| `--host 0.0.0.0` | 允许局域网访问（需自行处理防火墙/HTTPS） |
-| `--offline` | 仅本地文字，禁用外部生成、语音和视觉（PR #51 已合入） |
+| `--profile full` / `--profile local-ui` | 完整语音答辩 / 本地 UI 降级演示（`--allow-degraded` 等价 local-ui） |
+| `--no-creds` | 跳过凭据 CSV，保留当前环境变量（本地看页面请配 `--profile local-ui`） |
+| `--creds PATH` | 指定 DashScope 凭据 CSV（显式指定优先于环境变量） |
+| `--host` | 仅接受回环地址 `127.0.0.1` / `localhost` / `::1`，拒绝局域网明文 HTTP，IPv6 会自动加方括号 |
+| `--preflight PATH` | preflight.json 输出路径；默认写入用户目录 `~/.psyche/`，不污染工作树 |
+| `--offline` | 仅本地文字/页面，禁用外部生成、语音和视觉（等同本地 UI 降级档） |
 
 ### 4.2 启动后的三项检查
 
@@ -268,9 +272,12 @@ export PSYCHE_TTS_URL="http://127.0.0.1:18440"
 
 2. 语音健康（实验室方式 A/B；若使用 `--probe-tts` 已检查可重复）：
 
-   ```bash
-   curl -s http://10.156.0.14:5041/health
+   ```powershell
+   # 方式 A：HTTPS relay 或本机隧道（按配置的 PSYCHE_TTS_URL 替换；不要把令牌放进 URL）
+   curl -s http://127.0.0.1:18440/health
    ```
+
+   同时查看应用就绪：`curl -s http://127.0.0.1:8421/ready`（503 表示必要项或模型完整性未通过）。
 
    期望包含 `"ok":true,"loaded":true,"sample_rate":22050`，且 `voices` 含 `B`、`01`、`13`，`models` 含 `base`、`lora01`，`worker_alive:true`。
 
@@ -381,13 +388,13 @@ PowerShell：
 ```powershell
 $headers = @{ Authorization = "Bearer $env:PSYCHE_TTS_TOKEN"; "Content-Type" = "application/json" }
 $body = '{"text":"慢慢来，好好休息。","voice":"B","emo":"calm","alpha":0.4,"duration_factor":0.952}'
-Invoke-WebRequest -Method Post -Uri "http://10.156.0.14:5041/tts" -Headers $headers -Body $body -OutFile reply.pcm
+Invoke-WebRequest -Method Post -Uri "$env:PSYCHE_TTS_URL/tts" -Headers $headers -Body $body -OutFile reply.pcm
 ```
 
 macOS / Linux：
 
 ```bash
-curl -s -X POST "http://10.156.0.14:5041/tts" \
+curl -s -X POST "$PSYCHE_TTS_URL/tts" \
   -H "Authorization: Bearer $PSYCHE_TTS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text":"慢慢来，好好休息。","voice":"B","emo":"calm","alpha":0.4,"duration_factor":0.952}' \
@@ -400,7 +407,7 @@ curl -s -X POST "http://10.156.0.14:5041/tts" \
 
 ## 6. 数字人与视觉联调要点
 
-- 页面地址：`http://127.0.0.1:<端口>/web/avatar-preview/index.html?live=1`；
+- 正式入口：用户界面 `http://127.0.0.1:<端口>/user`，答辩技术面板 `http://127.0.0.1:<端口>/demo`（旧 `/web/avatar-preview/index.html?live=1` 仅作回滚，不再推荐）；
 - 摄像头推理在浏览器内完成，原始视频不上传；拒绝摄像头权限时页面仍可文字/语音使用；
 - 视觉状态通过 `affect_state` / `model_result` 事件进入回合层，仅作为弱线索调整语气/停顿，**不单独给用户下结论**；
 - 视觉质量不可用或用户撤回摄像头时，进行中的表情事件会显式收尾并发送 `unavailable`，不会留下悬挂的 `start`（PR #52 集成交付的行为）；
@@ -436,26 +443,25 @@ curl -s -X POST "http://10.156.0.14:5041/tts" \
 终端执行 `chmod +x start-psyche.command devpack/setup.sh`，或右键 → 打开；也可以直接 `./start-psyche.command`。若提示找不到 Flask，先运行 `./devpack/setup.sh`。
 
 **Q5：端口 8421 被占用。**
-默认不传 `--port` 会自动顺延到 8422–8440，看终端打印的实际地址；`PSYCHE_PORT` 或 `--port` 指定时不会自动顺延，先停掉旧服务。
+默认端口被占用时会报错退出；需要换端口时用 `PSYCHE_PORT` 或 `--port` 指定空闲端口，先停掉旧服务。
 
 **Q6：没有实验室网络或令牌，还能本地测试吗？**
-能。用 `start-psyche.cmd --no-creds`（macOS：`./start-psyche.command --no-creds`）可体验页面、摄像头视觉、文字和内置安全短句；如果有自己的 DashScope 凭据 CSV，可走云端对话/TTS（`PSYCHE_TTS_BACKEND=cloud` 或 `auto` 回退）。云端音色与实验室三音色不同。
+仅本地 UI 降级演示可用 `start-psyche.cmd --profile local-ui --no-creds`（macOS：`./start-psyche.command --profile local-ui --no-creds`）体验页面、摄像头视觉、文字和内置安全短句；默认 `--profile full` 未读取到凭据且必要项未就绪时会非零退出。如果有自己的 DashScope 凭据 CSV，可走云端对话/TTS（`PSYCHE_TTS_BACKEND=cloud` 或 `auto` 回退）。云端音色与实验室三音色不同。
 
 **Q7：实验室语音首包仍然偏慢。**
 当前整句合成在长首句上首包会随字数增长；这是已知限制（见 5.6），不要把单次样本说成 P95 达标。现场可优先使用较短回复句；不要私自改模型或重启共享服务。
 
 **Q8：需要本地 ASR 但安装失败。**
-ASR 是可选增强；不装时使用文字输入即可。FunASR/torch 包较大，确认网络和 Python 版本后重试 `setup.ps1 -WithAsr` / `setup.sh --with-asr`；仍失败时记录报错，不要影响页面与语音合成联调。
+ASR 是可选增强；仅显式 `--profile local-ui` 时可不装并改用文字输入，默认 `--profile full` 需要真实 ASR（缺依赖会非零退出）。FunASR/torch 包较大，确认网络和 Python 版本后重试 `setup.ps1 -WithAsr` / `setup.sh --with-asr`；仍失败时记录报错，不要影响页面与语音合成联调。
 
 ---
 
 ## 9. 部署复验清单（组员每人一份）
 
 - [ ] 干净 `git clone` 到新目录（不是 ZIP）
-- [ ] 运行 `devpack/setup.ps1` 或 `devpack/setup.sh`，`check_env.py` 退出码 0
-- [ ] 按第 3 节配置实验室语音（或明确记录使用云端/离线模式）
-- [ ] `check_env.py --probe-tts` 通过，`/health` 显示 `loaded=true`、三音色、队列空闲
-- [ ] 启动 `start-psyche.cmd` / `start-psyche.command` / `start-psyche.py`
+- [ ] 运行 `devpack/setup.ps1` 或 `devpack/setup.sh`，`check_env.py --profile local-ui` 退出码 0
+- [ ] 本地 UI 降级演示：显式 `start-psyche.py --profile local-ui --no-creds`（或 `--offline`）可启动页面/文字/摄像头
+- [ ] 完整语音答辩：按第 3 节配置实验室语音/云端/凭据与真实 ASR 后，运行 `check_env.py --profile full --probe-tts` 退出码 0（`/health` 显示 `loaded=true`、三音色、队列空闲）并显式 `start-psyche.py --profile full` 启动
 - [ ] 浏览器允许摄像头/麦克风，完成一轮文字对话和一轮语音播放
 - [ ] 试听三音色与叠字/笑声测试句，记录实际响应头（不记录令牌）
 - [ ] 记录系统版本、Python 版本、commit SHA、命令与结果到 `members/<你的目录>/logs/`

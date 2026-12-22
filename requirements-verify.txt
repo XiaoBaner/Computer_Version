@@ -1,0 +1,2 @@
+# Browser CDP verification tooling (tools/verify_camera_chrome.py)
+websocket-client==1.9.2

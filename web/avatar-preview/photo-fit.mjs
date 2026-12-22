@@ -98,16 +98,26 @@ export function matte(canvas, mask) {
   }
   const total = W * H;
   const coverage = visible / Math.max(1, total);
-  if (coverage < .025) throw Error("没有分离出人物，请选用背景简单的半身照。");
+  if (coverage < .04) throw Error("没有分离出人物，请更换正面清晰单人照并重试。");
+  if (coverage > .94) throw Error("前景抠图未通过：背景没有被分离，请更换背景简单的正面单人照。");
   const borderRatio = borderOpaque / Math.max(1, borderTotal);
   const softRatio = soft / Math.max(1, visible);
+  // P0-06 hard alpha gate: all four corners must be transparent, and a
+  // rectangle of original background must not remain around the subject.
+  const cornerAlpha = corners.map((index) => data[index * 4 + 3]);
+  if (!cornerAlpha.every((alpha) => alpha <= 16)) {
+    throw Error("前景抠图未通过：图片四角仍不透明，请更换正面清晰单人照后重新自动检测。");
+  }
+  if (borderRatio > .22) {
+    throw Error("人物轮廓贴到画面边缘，请四周留出空隙并更换正面清晰单人照。");
+  }
   const edgeIssues = [];
   if (borderRatio > .18) edgeIssues.push('人物轮廓贴到画面边缘，建议四周留出一点空隙');
   if (softRatio > .72) edgeIssues.push('发丝/肩部边缘偏硬或残留较多，建议换纯色背景');
   const matteScore = clamp01(0.55 + 0.25 * Math.min(1, coverage / 0.08)
     + 0.2 * (1 - clamp01(borderRatio / 0.3)) + 0.2 * (1 - clamp01(softRatio)));
   ctx.putImageData(frame, 0, 0);
-  return { score: matteScore, coverage, borderRatio, softRatio, edgeIssues };
+  return { score: matteScore, coverage, borderRatio, softRatio, cornerAlpha, edgeIssues };
 }
 
 export async function analyze(canvas, signal, report, onStep) {
@@ -180,7 +190,7 @@ export async function analyze(canvas, signal, report, onStep) {
     const rig = createPortrait(canvas, p, FaceLandmarker);
     if (typeof rig.draw !== 'function' || typeof rig.thumbnail !== 'function') {
       detection.checks.mouthRig = false;
-      throw fail(Error("口型绑定失败，请重新选择照片或使用四点人工校正。"), 'mouthRig');
+      throw fail(Error("口型绑定失败，请更换正面清晰单人照后重试。"), 'mouthRig');
     }
     detection.checks.mouthRig = true;
     step('mouthRig', 'pass', '眼神、表情与口型绑定完成');
@@ -209,7 +219,7 @@ export async function analyze(canvas, signal, report, onStep) {
   } catch (error) {
     signal.throwIfAborted();
     if (loading) {
-      throw fail(Error("本机的人像模型没有初始化成功。请刷新重试；如仍失败，请检查浏览器硬件加速、网络连接，或由部署者运行 python tools/setup_photo_fit.py 后刷新。"), 'model');
+      throw fail(Error("本地人像模型缺失或未能初始化。请刷新重试；如仍失败，请由部署者运行 python tools/setup_photo_fit.py 安装本地模型后刷新，当前不会改用 CDN 或生成未抠图的半成品。"), 'model');
     }
     if (error && typeof error === 'object' && !error.detection) {
       const key = detection.failedStage || (detection.checks.matteEdge === undefined ? 'matteEdge' : 'error');

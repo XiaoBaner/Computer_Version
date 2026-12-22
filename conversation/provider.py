@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 from threading import Lock
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -113,12 +114,64 @@ class ChatProvider:
         self.token, self.timeout = token, timeout
         self.extended_timeout = extended_timeout
         self._connect_lock = Lock()
+        self._verify_lock = Lock()
+        self._verify_cache = None
         self._retry_at = None
         self._probing = False
         self.transport = transport or build_opener(NoRedirect(), WatchedHTTPHandler(), WatchedHTTPSHandler()).open
         self.generate_prompt = (PROMPTS / "generate.txt").read_text(encoding="utf-8")
         self.generate_stream_prompt = (PROMPTS / "generate_stream.txt").read_text(encoding="utf-8")
         self.review_prompt = (PROMPTS / "review.txt").read_text(encoding="utf-8")
+
+    def verify(self, *, max_age_s: float = 300.0):
+        """One real generation + review call to prove network/auth/quota/endpoint.
+
+        Results are cached briefly so /ready does not call the provider on every
+        poll; failures are cached for the same window and remain unverified.
+        """
+        with self._verify_lock:
+            now = time.monotonic()
+            cached = self._verify_cache
+            if cached and (now - cached.get("probed_monotonic", 0.0)) < max_age_s:
+                return {k: v for k, v in cached.items() if k != "probed_monotonic"}
+            result = {"configured": True, "verified": False, "ready": False,
+                      "mode": "provider", "model": self.model,
+                      "reviewer_model": self.reviewer_model, "probed_at": round(time.time(), 3),
+                      "allowed": False, "error": None}
+            try:
+                context = {
+                    "text": "你好。", "route": "listen", "history": [],
+                    "reply_mode": "brief", "background": {"speech_rate": 1.0},
+                    "reply_style": {"max_sentences": 1, "max_questions": 0},
+                    "capabilities": {
+                        "voice_output_supported": True, "text_output_supported": True,
+                        "current_turn_voice_enabled": True,
+                        "current_turn_voice_degraded": False,
+                    },
+                }
+                candidate = self.generate(context)
+                # Use the exact production gates rather than a loose shape check:
+                # a syntactically small probe ([]) or a gate-violating line must
+                # never mark the provider ready.
+                from . import service as dialogue_service
+                runtime = dialogue_service._config()
+                limits = dialogue_service._limits(runtime.policy, "brief")
+                if dialogue_service._invalid_candidate(candidate, limits):
+                    raise ValueError("provider probe failed production structure/boundary gate")
+                if not all(dialogue_service.is_stable_sentence(sentence)
+                           for sentence in candidate["sentences"]):
+                    raise ValueError("provider probe failed stable sentence boundary gate")
+                if dialogue_service._hard_violation(candidate):
+                    raise ValueError("provider probe failed capability/safety gate")
+                decision = self.review(context, candidate)
+                if decision is not True:
+                    raise ValueError("reviewer probe did not return strict true")
+                result.update({"verified": True, "ready": True, "allowed": True})
+            except Exception as exc:
+                result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+            result["probed_monotonic"] = now
+            self._verify_cache = result
+            return {k: v for k, v in result.items() if k != "probed_monotonic"}
 
     @classmethod
     def from_environment(cls):

@@ -31,6 +31,7 @@ from conversation.turn_taking import (
 )
 from tools.replay_contract import declared_fields, validate_message
 from voice.asr import SegmentInfo
+from voice.catalog import normalize_role, role_allows_voice, VOICE_ROLE_GROUP
 
 from .archive_privacy import excluded_from_archive
 from .chat_memory import memory_event
@@ -80,6 +81,8 @@ class Turn:
     tts_future: Future | None = None
     voice_id: str | None = None
     voice_style: str = "neutral"
+    intent: str | None = None
+    tts_index: int = 0
     timing: dict = field(default_factory=dict)
     sentences_timing: dict = field(default_factory=dict)
     finished_logged: bool = False
@@ -117,11 +120,14 @@ class LogicalSession:
         # 最近一批，既挡住重复入缓冲，又不随会话无限增长。
         self.seen_segments = deque(maxlen=64)
         self.voice = None
+        self.role = "psyche"
+        self.tts_degraded = False
         # 一条消息对应一句助手文本；extended 一轮就有 6–12 句。240 条能覆盖
         # 两次摘要刷新之间的 10 个长回合，避免中途把用户刚说的目标挤掉。
         self.history = deque(maxlen=240)
         self.turn_seq = 0
         self.audio_seq = -1
+        self.audio_epoch = 0
         self.vision_seq = -1
         self.vision_revoked_ms = -1
         self.vision_model_ms = -1
@@ -186,7 +192,8 @@ class LogicalSession:
             self.affect_state = state = None
         return {
             "user_id": self.user_id, "session_id": self.id, "turn_id": turn_id,
-            "input_id": input_id, "background": {}, "history": list(self.history),
+            "input_id": input_id, "role": self.role,
+            "background": {}, "history": list(self.history),
             "archive_enabled": self.archive_enabled, "decision_trace_sink": [],
             "turn_seq": self.turn_seq,
             "affect_state": deepcopy(state),
@@ -400,6 +407,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         # old clients that did not opt into session.ready.streaming=true.
         if logical.active is not turn or turn.cancelled.is_set():
             return
+        turn.intent = reply.get("intent")
         if can_archive(turn, reply):
             turn.archived = archive("archive_turn", turn.id, turn.text)
         for sentence in reply["sentences"]:
@@ -424,6 +432,13 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             turn.audio_wait.extend(turn.pending)
             turn.audio_deadline = monotonic() + AUDIO_DEADLINE_SECONDS
             rate = service.speech_rate_factor(turn.ctx, turn.text)
+            plan_context = {
+                "reply_id": turn.id, "role": logical.role,
+                "scene_id": turn.ctx.get("scene_id", logical.client_scene),
+                "intent": reply.get("intent"), "voice_style": reply["voice_style"],
+                "speech_rate": rate, "streaming": turn.streaming,
+                "voice_id": turn.voice_id or logical.voice,
+            }
             turn.audio_future = registry.submit(
                 synthesize_reply, media.synthesize, tuple(turn.pending.items()),
                 reply["voice_style"], rate, turn.cancelled.is_set,
@@ -431,6 +446,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 media.cloud_voice(logical.voice),
                 trim_silence=media.trim_silence,
                 voice_id=turn.voice_id or None,
+                plan_context=plan_context, position=0,
+                total_hint=len(turn.pending),
             )
             if turn.audio_future is None:
                 while turn.audio_wait:
@@ -445,8 +462,6 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             return
         if not turn.delta_started:
             turn.delta_started = True
-            if text:
-                timing_mark(turn, "modelFirstTokenAt")
             state(turn.id, "streaming", "model_stream")
         send("reply.delta", turn_id=turn.id, seq=turn.delta_seq, text=text, is_final=False)
         turn.delta_seq += 1
@@ -476,12 +491,28 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         rate = service.speech_rate_factor(turn.ctx, turn.text)
         voice_param = media.cloud_voice(logical.voice)
         cancelled_audio = lambda: turn.cancelled.is_set() or turn.audio_failed
+        index = turn.tts_index
+        turn.tts_index += 1
+        # 生成尚未结束时至少保留“后面还有一句”的整轮位置，避免第一句被
+        # 误当成 total==1 的孤立首句；流结束后按队列剩余数给出准确 total。
+        if turn.generation_done:
+            total_hint = index + 1 + len(turn.tts_queue)
+        else:
+            total_hint = index + 1 + max(1, len(turn.tts_queue))
+        plan_context = {
+            "reply_id": turn.id, "role": logical.role,
+            "scene_id": turn.ctx.get("scene_id", logical.client_scene),
+            "intent": turn.intent or "pending", "voice_style": turn.voice_style,
+            "speech_rate": rate, "streaming": turn.streaming,
+            "voice_id": turn.voice_id or logical.voice,
+        }
         turn.tts_future = registry.submit(
             synthesize_reply, media.synthesize, ((sentence_id, text),),
             turn.voice_style, rate, cancelled_audio,
             partial(enqueue_audio, turn.audio, cancelled_audio),
             voice_param, trim_silence=media.trim_silence,
             voice_id=turn.voice_id or None,
+            plan_context=plan_context, position=index, total_hint=total_hint,
         )
         if turn.tts_future is None:
             turn.tts_active = False
@@ -505,7 +536,6 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         timing_sentence(turn, sentence_id, "sentenceReadyAt", len(text))
         if audio_output and media.synthesize is not None and not turn.audio_failed:
             turn.tts_queue.append((sentence_id, text))
-            pump_tts(turn)
 
     def drain_stream(turn):
         if turn is None or not turn.streaming:
@@ -517,11 +547,15 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 break
             if logical.active is not turn or turn.cancelled.is_set():
                 continue
-            if item[0] == "delta":
+            if item[0] == "model_token":
+                timing_mark(turn, "modelFirstTokenAt")
+            elif item[0] == "delta":
                 emit_delta(turn, item[1])
             elif item[0] == "sentence":
                 _, sentence_id, text, voice_style = item
                 deliver_sentence(turn, sentence_id, text, voice_style)
+        if logical.active is turn and not turn.cancelled.is_set():
+            pump_tts(turn)
 
     def deliver_stream():
         turn = logical.active
@@ -549,6 +583,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if can_archive(turn, reply):
             turn.archived = archive("archive_turn", turn.id, turn.text)
         voice_style = reply.get("voice_style", "neutral")
+        turn.intent = reply.get("intent")
+        turn.generation_done = True
         already = list(turn.stream_sentences)
         matched = 0
         for sentence in reply["sentences"]:
@@ -556,11 +592,11 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 matched += 1
                 continue
             deliver_sentence(turn, uuid4().hex, sentence, voice_style)
+        pump_tts(turn)
         trace = turn.ctx["decision_trace_sink"]
         if trace:
             logger.info("对话审计 session_id=%s turn_id=%s decision=%s sentence_ids=%s",
                         logical.id, turn.id, trace[-1]["outcome"], ",".join(turn.sentence_ids))
-        turn.generation_done = True
         finish_delta(turn)
         if not turn.pending and not turn.tts_active and not turn.tts_queue:
             logical.stop_turn()
@@ -579,6 +615,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if turn.audio_failed:
             return
         turn.audio_failed = True
+        turn.ctx["tts_degraded"] = True
+        logical.tts_degraded = True
         if turn.timing:
             turn.timing["errorCode"] = "TTS_UNAVAILABLE"
             if reason:
@@ -624,6 +662,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             if sentence in turn.pending:
                 send(kind, turn_id=turn.id, **fields)
                 if kind == "reply.audio":
+                    logical.tts_degraded = False
                     timing_mark(turn, "firstAudioAt")
                     timing_sentence(turn, sentence, "firstAudioAt")
             if fields.get("is_last"):
@@ -669,6 +708,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         turn.ctx["discovered_objects"] = list(logical.discovered)
         turn.ctx["object_id"] = logical.object_id or None
         turn.ctx["environment"] = logical.environment or None
+        turn.ctx["audio_output"] = audio_output
+        turn.ctx["tts_degraded"] = bool(logical.tts_degraded)
         init_timing(turn, "greeting")
         state(turn.id, "preparing", "greeting")
         reply = service.opening(turn.ctx)
@@ -703,14 +744,27 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         turn.ctx["discovered_objects"] = list(logical.discovered)
         turn.ctx["object_id"] = logical.object_id or None
         turn.ctx["environment"] = logical.environment or None
+        turn.ctx["audio_output"] = audio_output
+        turn.ctx["tts_degraded"] = bool(logical.tts_degraded)
         turn.text = text
         init_timing(turn, reason)
         if turn.streaming:
+            observed_model_token = {"seen": False}
+            def push_model_delta(fragment, target=turn, seen=observed_model_token):
+                # Timing-only observation of the raw model stream; the fragment
+                # itself is never forwarded before independent review approves it.
+                if not seen["seen"]:
+                    seen["seen"] = True
+                    target.stream_events.put(("model_token",))
             def push_delta(fragment, target=turn):
                 target.stream_events.put(("delta", fragment))
             def push_sentence(sentence, style, target=turn):
                 target.stream_events.put(("sentence", uuid4().hex, sentence, style))
-            turn.ctx["_stream_hooks"] = {"delta": push_delta, "sentence": push_sentence}
+            turn.ctx["_stream_hooks"] = {
+                "model_delta": push_model_delta,
+                "delta": push_delta,
+                "sentence": push_sentence,
+            }
         seconds = (EXTENDED_TURN_SECONDS
                    if service.reply_mode(text) == service.EXTENDED else TURN_SECONDS)
         turn.deadline = monotonic() + seconds
@@ -823,8 +877,38 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     def enqueue_asr_error(code, message, retryable):
         asr_events.put(("error", (code, message, retryable)))
 
+    def reset_audio_ingest():
+        nonlocal asr, asr_failed, legacy_asr, voice_anchor, last_segment_voice_ms
+        nonlocal speech_active, speech_onset_ms
+        old = asr
+        asr = None
+        legacy_asr = False
+        asr_failed = False
+        utterance.clear()
+        pending_asr.clear()
+        speech_active = False
+        speech_onset_ms = -1
+        voice_anchor = None
+        last_segment_voice_ms = None
+        # Drop any queued callbacks/transcripts from the previous audio epoch.
+        while not asr_events.empty():
+            try:
+                asr_events.get_nowait()
+            except Empty:
+                break
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                logger.exception("关闭旧 ASR 流失败，已忽略")
+
     def audio_input(frame):
         nonlocal asr, asr_failed, legacy_asr, voice_anchor
+        epoch = frame.get("epoch", 0)
+        if epoch != logical.audio_epoch:
+            logical.audio_epoch = epoch
+            logical.audio_seq = -1
+            reset_audio_ingest()
         if frame["seq"] <= logical.audio_seq:
             return
         logical.audio_seq = frame["seq"]
@@ -832,7 +916,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         voice_anchor = (monotonic(), frame["t_ms"])
         if media.open_asr is None or asr_failed:
             if not asr_failed:
-                error("ASR_UNAVAILABLE", "语音识别暂不可用，请继续使用文字。")
+                error("ASR_UNAVAILABLE", "语音识别暂不可用，请稍后重试或检查麦克风权限。")
                 asr_failed = True
             return
         if asr is None:
@@ -850,11 +934,11 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                                          on_error=enqueue_asr_error)
                     legacy_asr = True
                 except Exception:
-                    error("ASR_UNAVAILABLE", "语音识别暂不可用，请继续使用文字。")
+                    error("ASR_UNAVAILABLE", "语音识别暂不可用，请稍后重试或检查麦克风权限。")
                     asr_failed = True
                     return
             except Exception:
-                error("ASR_UNAVAILABLE", "语音识别暂不可用，请继续使用文字。")
+                error("ASR_UNAVAILABLE", "语音识别暂不可用，请稍后重试或检查麦克风权限。")
                 asr_failed = True
                 return
         asr.feed(b64decode(frame["data"], validate=True), frame["seq"], frame["t_ms"])
@@ -1049,13 +1133,48 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         ) else "waiting"
         state(utterance.turn_id, name, "voice_active" if name == "listening" else "silence")
 
-    def select_voice(voice_id):
-        if voice_id is None:
+    def apply_ready(frame):
+        """原子校验角色与音色；非法组合不改变当前角色/音色。"""
+        nonlocal audio_output, streaming_mode
+        requested_role = frame["role"] if "role" in frame else logical.role
+        role = normalize_role(requested_role)
+        if role is None:
+            error("INVALID_ROLE", "未知角色。")
             return
-        if not isinstance(voice_id, str) or voice_id not in voice_ids:
-            error("INVALID_EVENT", "未知音色。")
-            return
+        requested_voice = frame.get("voice")
+        voice_id = requested_voice if requested_voice is not None else logical.voice
+        if requested_voice is not None:
+            if not isinstance(requested_voice, str) or requested_voice not in voice_ids:
+                if requested_voice in VOICE_ROLE_GROUP:
+                    error("VOICE_NOT_AVAILABLE", "这个音色当前未部署或未通过服务端自检。",
+                          voice=requested_voice)
+                else:
+                    error("INVALID_EVENT", "未知音色。")
+                return
+            if not role_allows_voice(role, requested_voice):
+                error("VOICE_NOT_ALLOWED", "当前角色不能使用这个音色。",
+                      role=role, voice=requested_voice)
+                return
+        if voice_id is not None and voice_id not in voice_ids:
+            voice_id = None
+        if requested_voice is None and voice_id is not None and not role_allows_voice(role, voice_id):
+            # 切换角色不静默换声：旧音色与新角色不兼容时清空，等待前端显式选择。
+            voice_id = None
+        wants_audio = bool(frame["audio_output"] and media.synthesize is not None)
+        if wants_audio and voice_ids:
+            effective_voice = voice_id or media.default_voice
+            if effective_voice is None or not role_allows_voice(role, effective_voice):
+                fields = {"role": role}
+                if requested_voice:
+                    fields["voice"] = requested_voice
+                error("VOICE_NOT_ALLOWED", "当前角色没有已部署的可用音色，无法开启语音。",
+                      **fields)
+                return
+        logical.role = role
         logical.voice = voice_id
+        audio_output = wants_audio
+        streaming_mode = bool(frame.get("streaming"))
+        remember_context(frame)
 
     def handle(frame):
         nonlocal audio_output, streaming_mode
@@ -1070,10 +1189,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         elif kind == "reply.playback":
             playback(frame)
         elif kind == "session.ready":
-            audio_output = frame["audio_output"] and media.synthesize is not None
-            streaming_mode = bool(frame.get("streaming"))
-            remember_context(frame)
-            select_voice(frame.get("voice"))
+            apply_ready(frame)
         elif kind == "input.audio":
             audio_input(frame)
         elif kind == "vision.event" and vision_enabled and frame["seq"] > logical.vision_seq:
@@ -1136,10 +1252,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             return
         with logical.lock:
             if logical.owner is owner:
-                audio_output = frame["audio_output"] and media.synthesize is not None
-                streaming_mode = bool(frame.get("streaming"))
-                remember_context(frame)
-                select_voice(frame.get("voice"))
+                apply_ready(frame)
                 begin()
         while True:
             raw = ws.receive(timeout=0.05)

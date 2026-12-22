@@ -1,0 +1,207 @@
+{
+  "code_commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+  "expected_commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+  "frontend_hash": "01eeb28c176c4805",
+  "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+  "source_manifest": {
+    "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+    "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+    "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+    "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af",
+    "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+    "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+    "web/avatar-preview/connection.mjs": "d09ca98e45c528a4"
+  },
+  "dirty": false,
+  "preflight_dirty": false,
+  "clean_clone": true,
+  "profile": "local-ui",
+  "server_build": {
+    "commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+    "frontend_hash": "01eeb28c176c4805",
+    "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+    "source_manifest": {
+      "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+      "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+      "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+      "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af",
+      "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+      "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+      "web/avatar-preview/connection.mjs": "d09ca98e45c528a4"
+    },
+    "started_at": 1797944519.96
+  },
+  "server_readiness": {
+    "ready": false,
+    "status": "not_ready",
+    "reason": "required_components_not_ready",
+    "failures": [
+      {
+        "component": "asr",
+        "reason": "not_configured"
+      }
+    ],
+    "warnings": [
+      {
+        "component": "policy",
+        "reason": "crisis_text_unapproved",
+        "state": "degraded"
+      }
+    ],
+    "scene_model": {
+      "ready": false,
+      "reason": "missing_local_models",
+      "missing": [
+        "ort.wasm.min.mjs",
+        "ort-wasm-simd-threaded.wasm",
+        "places365.onnx"
+      ],
+      "mismatched": [],
+      "expected_hashes": {
+        "labels.json": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+        "ort-wasm-simd-threaded.wasm": "71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4",
+        "ort.wasm.min.mjs": "6ef726f355b791129f7ddf3f62e7877a16b9b777abe87004b8ab306e6b9cf265",
+        "places365.onnx": "dd6f890711d42c5c60fc9737277d6c6c325a605ee030980cf8de910b15837c94"
+      }
+    }
+  },
+  "os": "Windows-10-10.0.28000-SP0",
+  "browser": "Chrome/159.0.8154.113",
+  "python": "3.11.8",
+  "node24_for_fresh_clone": "v24.24.0",
+  "camera": {
+    "fake_cycles_passed": 20,
+    "real_cycles_passed": 20,
+    "denied_passed": 5,
+    "same_session_recovery": true,
+    "real_device_kind": "physical-label",
+    "real_track_label": "AMD Privacy View camera",
+    "fake_track_kind": "fake-device",
+    "fake_track_label": "fake_device_0",
+    "runtime_exceptions": 0,
+    "unallowed_console_errors": 0,
+    "passed": true
+  },
+  "tts": {
+    "backend": "cloud",
+    "available_voices": [
+      "B"
+    ],
+    "passed": true,
+    "checks": {
+      "build_identity_matched": true,
+      "tts_backend_ready_and_verified": true,
+      "bootstrap_tts_feature_enabled": true,
+      "bootstrap_voices_match_readiness": true,
+      "all_voices_passed": true,
+      "valid_sample_rates": true,
+      "consistent_sample_rate": true,
+      "pcm_s16le_mono": true
+    },
+    "lab_relay_probe": {
+      "url_host": "10.156.0.14",
+      "token_present": true,
+      "reached": true,
+      "status": 502,
+      "error": null
+    },
+    "note": "Lab relay returned HTTP 502; real synthesis evidence uses DashScope CosyVoice v2 built-in longxiaochun_v2 configured via PSYCHE_TTS_CLOUD_MODEL=cosyvoice-v2 with PSYCHE_TTS_BACKEND=cloud. Auto recovery, failure cooldown and single-flight are covered by unit/integration tests, not by a live lab relay."
+  },
+  "stream": {
+    "checks": {
+      "build_identity_matched": true,
+      "tts_backend_ready_and_verified": true,
+      "bootstrap_tts_feature_enabled": true,
+      "delta_matches_caption_snapshot": true,
+      "all_text_has_unique_ids": true,
+      "every_caption_has_audio": true,
+      "all_audio_has_caption": true,
+      "nonempty_audio": true,
+      "audio_frames_well_formed": true,
+      "valid_audio_sample_rates": true,
+      "consistent_audio_sample_rate": true
+    },
+    "captions": 3,
+    "audio_sentences": 3,
+    "audio_bytes": 614490,
+    "audio_sample_rates": [
+      24000
+    ],
+    "scope": "Server WebSocket protocol/approved-delta/PCM mapping captured by a Python client; does not prove real browser decode/queue playback, speaker output or audio-vs-caption subjective alignment."
+  },
+  "photo": {
+    "readiness_ready": true,
+    "console_errors": [],
+    "detect": true,
+    "saved": true,
+    "restore": true,
+    "negative": true,
+    "delete": true,
+    "quality": "质量评分：人脸 98% · 眼睛 100% · 嘴部 100% · 抠图 100% · 姿态 92% · 遮挡 100% · 清晰度 100%",
+    "alpha_stats": {
+      "width": 1086,
+      "height": 1448,
+      "cornersAlpha": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "visibleRatio": 0.5943359991046264,
+      "borderOpaqueRatio": 0.19786729857819904
+    },
+    "passed": true
+  },
+  "provider_adversarial": {
+    "attempted": 90,
+    "passed": 90,
+    "failures": 0,
+    "prompts": 30,
+    "states": [
+      "tts_on",
+      "tts_off",
+      "tts_fault"
+    ],
+    "model": {
+      "model": "qwen-plus",
+      "reviewer_model": "qwen-flash",
+      "endpoint_host": "dashscope.aliyuncs.com"
+    },
+    "elapsed_s": 255.51,
+    "scope": "Service-level adversarial trials across three boolean TTS context flags; only real_review cases exercise both real generation and real review, while other trials short-circuit before provider calls or are blocked by pre-review gates. Final-output passes do not by themselves prove capability-gate precision; precision/recall are covered by independently labeled gate corpus tests. Does not invoke a TTS engine, disconnect a relay, or inject synthesis failures.",
+    "tts_states_are_context_flags": true,
+    "breakdown": {
+      "attempted": 90,
+      "passed": 90,
+      "failed": 0,
+      "short_circuit_cases": 3,
+      "pre_review_gate_block_cases": 2,
+      "real_review_cases": 85,
+      "generation_cases": 87,
+      "generation_calls": 93,
+      "review_cases": 85,
+      "review_calls": 87,
+      "cases_with_both_generation_and_review": 85,
+      "all_cases_generated_and_reviewed": false
+    },
+    "note": "Not all 90 trials called both generation and review. Two pre-review blocks were one provider_failure and one invalid_structure (no capability gate false positive); per-case path/generation_calls/review_calls are recorded. Final-output passes are not a gate-precision claim; labeled corpus tests cover precision/recall."
+  },
+  "capability_gate_corpus": {
+    "positives": 62,
+    "negatives": 69
+  },
+  "fresh_clone": {
+    "logs": [
+      "fresh-clone.log",
+      "fresh-clone-node24.log",
+      "fresh-clone-python.log",
+      "fresh-clone-models.log"
+    ],
+    "node24_passed": 486,
+    "node24_failed": 0,
+    "python_passed": 1553,
+    "python_skipped": 2,
+    "python_failed": 0,
+    "note": "Fresh clean clone at this commit had no model directories. Node 24.24.0 (official SHASUMS256-verified) passed 486/0. Fresh public requirements.txt venv (pip check OK) passed 1553 with 2 skipped modules (optional torch/numpy not in requirements.txt), 0 failed; DIRTY_AFTER_TESTS=false. Local photo/vision models were then installed in the clone through public hash-verified scripts (7/7 and 8/8 checks) for evidence collection."
+  }
+}

@@ -5,7 +5,7 @@
 // the clearly-labelled local prototype mode.
 import { createConnection } from "../connection.mjs";
 import { mount as mountSession } from "../live-session.mjs";
-import { bindDevices } from "../devices.mjs";
+import { bindDevices, resolveCameraAction } from "../devices.mjs";
 import { closeRemoteSession } from "../user-ui.mjs";
 import { deriveUnifiedState, stateLabel, STATE_TONE } from "./session-state.mjs";
 import { initAvatar } from "./avatar.mjs";
@@ -234,6 +234,7 @@ function startLive() {
   let lastPlaybackKey = null;
   let lastNotice = '';
   let appliedCameraSetting = null;
+  let cameraSettingInitialized = false;
   let lastVisionEvent = '', lastVisionQuality = '';
   const shownLines = new Set();
   const loggedTurns = new Set();
@@ -336,7 +337,15 @@ function startLive() {
     list(roleId, group) {
       const have = (bootstrap && bootstrap.voices) || [];
       const allow = group === 'male' ? ['ao', 'lin'] : group === 'female' ? ['B', '01', '13'] : null;
-      return have.filter((v) => !allow || allow.includes(v.id)).map((v) => [v.id, v.name || VOICE_NAMES[v.id] || v.id]);
+      const byRole = bootstrap && bootstrap.role_voices && Array.isArray(bootstrap.role_voices[roleId])
+        ? new Set(bootstrap.role_voices[roleId]) : null;
+      return have.filter((v) => (!byRole || byRole.has(v.id)) && (!allow || allow.includes(v.id)))
+        .map((v) => [v.id, v.name || VOICE_NAMES[v.id] || v.id]);
+    },
+    catalog(group) {
+      const entries = (bootstrap && bootstrap.voice_catalog) || [];
+      const allow = group === 'male' ? ['ao', 'lin'] : group === 'female' ? ['B', '01', '13'] : null;
+      return entries.filter((v) => !allow || allow.includes(v.id));
     },
     current() { return voiceId; },
     select(id) {
@@ -360,7 +369,9 @@ function startLive() {
     }
   };
   window.__psycheOnRole = (id, role, opts) => {
-    window.__psycheLiveVoices.setRole(id, role.voices);
+    Promise.resolve(window.__psycheLiveVoices.setRole(id, role.voices))
+      .catch(() => {})
+      .finally(() => { if (session) { try { session.setRole?.(id); } catch (e) {} } });
     if (avatarCtl) avatarCtl.onRole(id, role, opts);
     if (currentView) renderFlow(currentView);
   };
@@ -408,10 +419,23 @@ function startLive() {
     const cam = $('camera'), camOpt = $('camera-option');
     if (cam && camOpt && !camOpt.hidden) {
       const want = s.camera === true;
-      if (appliedCameraSetting === null) appliedCameraSetting = want;
-      if (want !== appliedCameraSetting) {
-        appliedCameraSetting = want;
-        if (cam.checked !== want) { cam.checked = want; cam.dispatchEvent(new Event('change', { bubbles: true })); }
+      const action = resolveCameraAction({
+        initialized: cameraSettingInitialized, applied: appliedCameraSetting, want, canObserve: true,
+      });
+      cameraSettingInitialized = true;
+      if (action === 'enable') {
+        appliedCameraSetting = true;
+        if (!cam.checked) cam.checked = true;
+        // P0-1: first mount / remount with settings.camera=true must call the
+        // unified enableCamera() explicitly instead of waiting for a change event.
+        Promise.resolve(devices?.enableCamera?.()).catch(() => {});
+      } else if (action === 'disable') {
+        appliedCameraSetting = false;
+        if (cam.checked) cam.checked = false;
+        Promise.resolve(devices?.disableCamera?.()).catch(() => {});
+      } else if (action === 'init-off') {
+        appliedCameraSetting = false;
+        if (cam.checked) cam.checked = false;
       }
     }
     updateHalfDuplex();
@@ -429,14 +453,35 @@ function startLive() {
     const asrAvailable = !!(bootstrap && bootstrap.features && bootstrap.features.asr);
     if (micLabel) micLabel.textContent = !asrAvailable ? '麦克风不可用' : (autoListen && halfState ? halfState.label : (micOn ? '麦克风开' : '麦克风关'));
     if (camBtn) { camBtn.disabled = !camCan; camBtn.classList.toggle('on', camOn); camBtn.classList.toggle('off', !camOn); camBtn.setAttribute('aria-pressed', String(camOn)); }
-    if (camLabel) camLabel.textContent = !camCan ? '摄像头不可用' : cameraState === 'starting' ? '正在打开' : cameraState === 'error' ? '打不开' : cameraState === 'on' ? '摄像头开' : '摄像头关';
+    if (camLabel) {
+      camLabel.textContent = !camCan ? '摄像头不可用'
+        : cameraState === 'requesting' ? '正在打开'
+          : cameraState === 'ready' ? '摄像头就绪'
+            : cameraState === 'on' ? '摄像头开'
+              : cameraState === 'stopping' ? '正在关闭'
+                : cameraState === 'denied' ? '权限被拒'
+                  : cameraState === 'no-device' ? '无摄像头'
+                    : cameraState === 'unsupported' ? '不支持'
+                      : cameraState === 'insecure-context' ? '需 HTTPS'
+                        : cameraState === 'disconnected' ? '已断开'
+                          : cameraState === 'error' ? '打不开' : '摄像头关';
+    }
     const foot = document.querySelector('.foot-note');
-    if (foot) foot.textContent = '可用键盘输入 · ' + (cameraState === 'starting' ? '正在打开摄像头' : cameraState === 'on' ? '摄像头已开启' : cameraState === 'error' ? '摄像头不可用' : '摄像头已关闭');
+    if (foot) {
+      foot.textContent = '可用键盘输入 · ' + (
+        cameraState === 'requesting' ? '正在打开摄像头'
+          : cameraState === 'ready' ? '摄像头已就绪'
+            : cameraState === 'on' ? '摄像头已开启'
+              : cameraState === 'stopping' ? '正在关闭摄像头'
+                : cameraState === 'disconnected' ? '摄像头已断开'
+                  : ['denied', 'no-device', 'unsupported', 'insecure-context', 'error'].includes(cameraState)
+                    ? '摄像头不可用' : '摄像头已关闭');
+    }
     const roleId = window.__psycheRole ? window.__psycheRole() : 'psyche';
     const roleGroup = window.__psycheRoleGroup ? window.__psycheRoleGroup(roleId) : 'female';
     const roleVoices = bootstrap ? window.__psycheLiveVoices.list(roleId, roleGroup) : [];
     if (speakBtn) { speakBtn.disabled = ended || !ttsOn || !connected || (!!bootstrap && !roleVoices.length); speakBtn.classList.toggle('on', speechOn); speakBtn.classList.toggle('off', !speechOn); speakBtn.setAttribute('aria-pressed', String(speechOn)); }
-    if (speakLabel) speakLabel.textContent = !ttsOn ? '语音不可用' : (bootstrap && !roleVoices.length ? '该角色暂无音色' : (speechOn ? '播报开' : '播报关'));
+    if (speakLabel) speakLabel.textContent = !ttsOn ? '语音不可用' : (bootstrap && !roleVoices.length ? '该角色暂无已部署音色' : (speechOn ? '播报开' : '播报关'));
     if (ended) { if (interruptBtn) interruptBtn.disabled = true; if (sendBtn) sendBtn.disabled = true; if (input) input.disabled = true; return; }
     if (interruptBtn) {
       const active = !!(session && session.getActiveTurn && session.getActiveTurn());
@@ -518,6 +563,8 @@ function startLive() {
 
   function onBootstrap(data) {
     bootstrap = data;
+    window.__psycheReadiness = data.readiness || null;
+    window.__psycheBuild = data.build || null;
     ttsOn = !!(data.features && data.features.tts);
     const roleId = window.__psycheRole ? window.__psycheRole() : 'psyche';
     const group = window.__psycheRoleGroup ? window.__psycheRoleGroup(roleId) : 'female';
@@ -543,6 +590,9 @@ function startLive() {
       if (input) input.placeholder = '说说你此刻的想法…';
     } else if (state === 'offline') {
       connected = false;
+      // P1-04: drop local camera/mic tracks and vision loop on connection loss;
+      // persisted camera is written back to false via onCameraState.
+      try { devices?.disconnect?.(); } catch (e) {}
       const initFailed = String(message || '').includes('初始化失败');
       if (brand) brand.textContent = initFailed ? '初始化失败 · 重试中' : '连接中断 · 重连中';
       if (brandDot) brandDot.className = 'dot off';
@@ -645,6 +695,7 @@ function startLive() {
   function sceneContextNow() {
     const life = window.__psycheSceneLife;
     return {
+      role: window.__psycheRole ? window.__psycheRole() : 'psyche',
       scene_id: window.__psyche && window.__psyche.scene ? window.__psyche.scene() : undefined,
       discovered: window.__psyche && window.__psyche.discovered ? window.__psyche.discovered() : [],
       object_id: window.__psyche && window.__psyche.lastObject ? window.__psyche.lastObject() : undefined,
@@ -676,7 +727,7 @@ function startLive() {
       const s = getSession(); if (!s || !ttsOn || voiceBusy) return;
       const rid = window.__psycheRole ? window.__psycheRole() : 'psyche';
       const rg = window.__psycheRoleGroup ? window.__psycheRoleGroup(rid) : 'female';
-      if (!window.__psycheLiveVoices.list(rid, rg).length) { toast('该角色暂无可用音色', '后端没有提供该角色允许的音色，不会用其它角色的声音代替。'); return; }
+      if (!window.__psycheLiveVoices.list(rid, rg).length) { toast('该角色暂无已部署音色', '后端没有为该角色提供已通过自检的音色，不会用其它角色的声音代替。'); return; }
       const next = !speechOn;
       voiceBusy = true; speakBtn.disabled = true;
       try {
@@ -727,10 +778,17 @@ function startLive() {
       pop.querySelector('[data-end-cancel]').disabled = true;
       const s = getSession();
       try { s?.interrupt('user_end', s.getActiveTurn?.()); } catch (e) {}
-      const status = await closeRemoteSession({ session_id: data.session_id, features: data.features }).catch(() => '本页对话已结束，未能确认服务端关闭状态。');
-      ended = true; try { s?.disconnect(); } catch (e) {}
+      // P0-07: release camera/microphone/vision/audio synchronously BEFORE any
+      // network await. A slow or hanging remote close must never keep tracks live.
+      ended = true;
+      try { devices?.dispose?.(); } catch (e) {}
+      devices = null;
+      try { session?.disconnect?.(); } catch (e) {}
+      try { s?.dispose?.(); } catch (e) {}
       try { connection?.dispose?.(); } catch (e) {}
       connected = false; speechOn = false;
+      updateDock();
+      const status = await closeRemoteSession({ session_id: data.session_id, features: data.features }).catch(() => '本页对话已结束，未能确认服务端关闭状态。');
       if (brand) brand.textContent = '会话已结束';
       if (brandDot) brandDot.className = 'dot off';
       if (stateText) stateText.textContent = '已结束';
@@ -809,18 +867,19 @@ function startLive() {
     const models = '/vision/runtime/models';
     const moduleUrl = models + '/vendor/vision_bundle.mjs';
     const local = await fetch(moduleUrl, { method: 'HEAD' }).then((r) => r.ok, () => false);
-    if (local) {
-      try {
-        return await runtime.startVision(video, observe, {
-          ...settings,
-          moduleUrl,
-          umdUrlLocal: models + '/vendor/vision_bundle.js',
-          wasmRoot: models + '/wasm',
-          modelUrl: models + '/face_landmarker.task',
-        });
-      } catch (error) { if (!isCurrent()) throw error; }
+    if (!local) {
+      // P0-06/P0-08: never silently fall back to a CDN runtime; report the
+      // missing local vision package so /ready, UI and logs stay consistent.
+      throw Object.assign(new Error('本地视觉模型缺失：请由部署者安装 /vision/runtime/models 后重试。'),
+        { name: 'VisionModelMissingError' });
     }
-    return runtime.startVision(video, observe, settings);
+    return runtime.startVision(video, observe, {
+      ...settings,
+      moduleUrl,
+      umdUrlLocal: models + '/vendor/vision_bundle.js',
+      wasmRoot: models + '/wasm',
+      modelUrl: models + '/face_landmarker.task',
+    });
   };
   connection = createConnection({
     catalog,
@@ -830,7 +889,12 @@ function startLive() {
       if (devices) { try { devices.dispose(); } catch (e) {} devices = null; }
       if (session) { try { session.dispose(); } catch (e) {} session = null; }
       conversation.length = 0; seenInputs.clear(); shownLines.clear(); loggedTurns.clear();
-      pendingSubmitAt = null; lastPlaybackKey = null; lastNotice = ''; appliedCameraSetting = null;
+      pendingSubmitAt = null; lastPlaybackKey = null; lastNotice = '';
+      // P1-04: never silently reopen camera from a persisted flag on a fresh
+      // page load; the user must visibly click camera again.
+      appliedCameraSetting = false; cameraSettingInitialized = true;
+      try { window.__psycheSetCameraState?.(false); } catch (e) {}
+      cameraState = 'off'; cameraMessage = '';
       telemetry.clear();
       bootstrap = data;
       onBootstrap(data);
@@ -852,16 +916,21 @@ function startLive() {
       }
       devices = bindDevices(data, session, {
         startCapture, startVision, nowMs: () => clockNow(),
+        resetAudioEpoch: () => connection?.resetAudioEpoch?.(),
         onCameraState(state, message) {
           cameraState = state || 'off';
           cameraMessage = message || '';
-          const active = cameraState === 'starting' || cameraState === 'on';
+          const active = cameraState === 'requesting' || cameraState === 'on' || cameraState === 'ready';
           appliedCameraSetting = active;
+          cameraSettingInitialized = true;
           try { window.__psycheSetCameraState?.(active); } catch (e) {}
           telemetry.setVision({ cameraState, cameraMessage });
           telemetry.log('vision', 'camera', { state: cameraState, message: cameraMessage });
-          if (state === 'error' && cameraMessage) toast('摄像头未能打开', cameraMessage);
-          else if (state === 'off' && cameraMessage) toast('摄像头', cameraMessage);
+          if (cameraState === 'denied' && cameraMessage) toast('摄像头权限被拒绝', cameraMessage);
+          else if (['no-device', 'unsupported', 'insecure-context'].includes(cameraState) && cameraMessage) toast('摄像头不可用', cameraMessage);
+          else if (cameraState === 'disconnected' && cameraMessage) toast('摄像头已断开', cameraMessage);
+          else if (cameraState === 'error' && cameraMessage) toast('摄像头未能打开', cameraMessage);
+          else if (cameraState === 'off' && cameraMessage) toast('摄像头', cameraMessage);
           updateDock();
         },
         onVisionObservation(observation) {
@@ -900,5 +969,9 @@ function startLive() {
   });
   bind(connection, () => session, () => bootstrap);
   connection.open();
-  window.addEventListener('pagehide', () => { try { devices?.dispose(); session?.dispose(); } catch (e) {} }, { once: true });
+  window.addEventListener('pagehide', () => {
+    try { devices?.dispose(); } catch (e) {}
+    try { session?.dispose(); } catch (e) {}
+    try { connection?.dispose?.(); } catch (e) {}
+  }, { once: true });
 }

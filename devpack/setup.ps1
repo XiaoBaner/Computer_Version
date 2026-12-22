@@ -55,7 +55,7 @@ if (-not (Test-Python311 -Command $venvPy)) {
 }
 
 if ($CheckOnly) {
-    & $venvPy "devpack\check_env.py"
+    & $venvPy "devpack\check_env.py" --profile local-ui
     exit $LASTEXITCODE
 }
 
@@ -80,14 +80,17 @@ if ($WithAsr) {
     }
 }
 
-& $venvPy "devpack\check_env.py"
+& $venvPy "devpack\check_env.py" --profile local-ui
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
 Write-Host ""
 Write-Host "Setup complete. Next steps:"
-Write-Host "  1. Copy devpack\lab-tts.env.example to devpack\lab-tts.env and edit it locally (never commit it)."
-Write-Host "  2. Probe voice:  .\.venv\Scripts\python.exe devpack\check_env.py --probe-tts"
-Write-Host "  3. Start:        .\start-psyche.cmd"
+Write-Host "  Local UI demo (no credentials needed):"
+Write-Host "    .\.venv\Scripts\python.exe start-psyche.py --profile local-ui --no-creds"
+Write-Host "  Full voice-defense profile (requires provider/DashScope credentials, real ASR deps and TTS):"
+Write-Host "    1. Copy devpack\lab-tts.env.example to devpack\lab-tts.env and edit it locally (never commit it)."
+Write-Host "    2. Self-check:  .\.venv\Scripts\python.exe devpack\check_env.py --profile full --probe-tts"
+Write-Host "    3. Start:       .\.venv\Scripts\python.exe start-psyche.py --profile full"
 Write-Host "See docs\lab-tts-final-guide.md for full Windows/macOS instructions."

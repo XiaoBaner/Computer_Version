@@ -1191,3 +1191,475 @@ def test_local_text_reply_without_camera_or_provider(app, origin, failure):
         assert "expression" not in receive(ws, sid, "turn.state")
         assert receive(ws, sid, "reply.text")["text"]
     assert reasons == ["provider_failure" if failure == "network_unreachable" else "fixture"]
+
+
+def test_audio_epoch_resets_sequence_without_audio_gap(app, origin, media):
+    def open_fixture(*args, **kwargs):
+        backend = FixtureBackend([
+            Utterance(("我想说",), "第一段音频。"),
+            Utterance(("我想说",), "第二段音频。"),
+        ], partial_every_blocks=1)
+        return open_stream(*args, backend=backend, **kwargs)
+
+    media.open_asr = partial(
+        open_fixture, vad_threshold=0, min_speech_ms=20, pre_roll_ms=20,
+        max_segment_ms=20, end_silence_ms=20,
+    )
+    client = app.test_client()
+    client.get("/")
+    sid = bootstrap(client)
+    silence = b64encode(bytes(640)).decode("ascii")
+
+    def drain_until_final(ws, count):
+        seen = []
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            raw = ws.receive(timeout=max(0.05, deadline - time.time()))
+            if raw is None:
+                continue
+            message = json.loads(raw)
+            validate_message("server", message, CATALOG)
+            seen.append(message)
+            if sum(1 for m in seen if m["type"] == "transcript" and m["is_final"]) >= count:
+                return seen
+        raise AssertionError(seen)
+
+    with connect(client, origin) as ws:
+        ready(ws, sid)
+        # Settle the greeting turn before sending voice audio.
+        for _ in range(2):
+            greeting_reply = receive_matching(ws, sid, "reply.text")
+            shown(ws, sid, greeting_reply)
+        receive_matching(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+
+        for seq in range(2):
+            send(ws, sid, "input.audio", seq=seq, epoch=1, t_ms=seq * 20,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+        first = drain_until_final(ws, 1)
+        assert not any(m["type"] == "session.error" and m.get("code") == "AUDIO_GAP" for m in first)
+        assert any(m["type"] == "transcript" and m["is_final"] and m["text"] == "第一段音频。" for m in first), [m for m in first if m["type"] == "transcript"]
+
+        # Epoch 2 (mic reopened / reconnect / resume): sequence restarts at 0 and
+        # stale previous ASR state is dropped without an AUDIO_GAP error.
+        for seq in range(2):
+            send(ws, sid, "input.audio", seq=seq, epoch=2, t_ms=200 + seq * 20,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+        second = drain_until_final(ws, 1)
+        assert not any(m["type"] == "session.error" and m.get("code") == "AUDIO_GAP" for m in second)
+        assert any(m["type"] == "transcript" and m["is_final"] and m["text"] == "第一段音频。" for m in second), [m for m in second if m["type"] == "transcript"]
+
+
+def test_bootstrap_voice_catalog_only_advertises_health_verified_voices(app, media, monkeypatch):
+    media.synthesize = lambda *a, **k: iter(())
+    media.voices = (
+        {"id": "B", "name": "小红"},
+        {"id": "01", "name": "小卡"},
+        {"id": "13", "name": "小优"},
+    )
+    media.default_voice = "B"
+    media.voice_catalog = (
+        {"id": "B", "name": "小红", "voice": "B", "model": "base", "backend": "base",
+         "ref": "B_cat4.wav", "deployed": True, "available": True,
+         "role_group": "female", "health": "ready", "reason": None},
+        {"id": "01", "name": "小卡", "voice": "01", "model": "lora01", "backend": "lora01",
+         "ref": "01_cat2.wav", "deployed": True, "available": True,
+         "role_group": "female", "health": "ready", "reason": None},
+        {"id": "13", "name": "小优", "voice": "13", "model": "base", "backend": "base",
+         "ref": "13_cat2.wav", "deployed": True, "available": True,
+         "role_group": "female", "health": "ready", "reason": None},
+        {"id": "ao", "name": "小奥", "voice": "ao", "model": None, "backend": None,
+         "ref": None, "deployed": False, "available": False,
+         "role_group": "male", "health": "degraded", "reason": "not_deployed"},
+        {"id": "lin", "name": "小林", "voice": "lin", "model": None, "backend": None,
+         "ref": None, "deployed": False, "available": False,
+         "role_group": "male", "health": "degraded", "reason": "not_deployed"},
+    )
+    media.tts_status = {"backend": "lab", "status": "ready", "reason": None,
+                        "loaded": True, "worker_alive": True,
+                        "available_voices": ["B", "01", "13"]}
+    monkeypatch.setattr("app.lab.health", lambda timeout_s=2.0: {
+        "ok": True, "loaded": True, "models": ["base", "lora01"],
+        "queue": {"worker_alive": True},
+        "voices": {k: {"name": v, "backend": "lora01" if k == "01" else "base"}
+                   for k, v in {"B": "小红", "01": "小卡", "13": "小优"}.items()},
+    })
+    client = app.test_client()
+    client.get("/")
+    data = client.get("/api/session/bootstrap", headers={"X-Page-ID": "page-voices"}).json
+    assert [entry["id"] for entry in data["voices"]] == ["B", "01", "13"]
+    assert data["features"]["tts"] is True
+    assert data["role_voices"]["psyche"] == ["B", "01", "13"]
+    assert data["role_voices"]["tang"] == ["B", "01", "13"]
+    assert data["role_voices"]["lin"] == []
+    assert data["role_voices"]["he"] == ["B", "01", "13"]
+    assert data["role_voices"]["custom"] == ["B", "01", "13"]
+    catalog = {entry["id"]: entry for entry in data["voice_catalog"]}
+    assert catalog["ao"]["available"] is False and catalog["ao"]["reason"] == "not_deployed"
+    assert catalog["lin"]["available"] is False and catalog["lin"]["reason"] == "not_deployed"
+    assert catalog["B"]["available"] is True and catalog["B"]["role_group"] == "female"
+    assert data["build"]["commit"] and data["build"]["frontend_hash"]
+    assert data["readiness"]["components"]["tts"]["ready"] is True
+    assert data["readiness"]["components"]["tts"]["available_voices"] == ["B", "01", "13"]
+
+
+def test_every_bootstrap_available_voice_previews_successfully(app, media, monkeypatch):
+    calls = []
+
+    def synth(text, style, cancelled, *, speech_rate, voice=None, extra=""):
+        calls.append(voice)
+        yield b"\x01\x00" * 32, 24000
+
+    media.synthesize = synth
+    media.voices = ({"id": "B", "name": "小红"}, {"id": "13", "name": "小优"})
+    media.default_voice = "B"
+    media.voice_catalog = (
+        {"id": "B", "name": "小红", "voice": "B", "model": "base", "backend": "base",
+         "deployed": True, "available": True, "role_group": "female",
+         "health": "ready", "reason": None},
+        {"id": "13", "name": "小优", "voice": "13", "model": "base", "backend": "base",
+         "deployed": True, "available": True, "role_group": "female",
+         "health": "ready", "reason": None},
+        {"id": "ao", "name": "小奥", "voice": "ao", "model": None, "backend": None,
+         "deployed": False, "available": False, "role_group": "male",
+         "health": "degraded", "reason": "not_deployed"},
+        {"id": "lin", "name": "小林", "voice": "lin", "model": None, "backend": None,
+         "deployed": False, "available": False, "role_group": "male",
+         "health": "degraded", "reason": "not_deployed"},
+    )
+    media.tts_status = {"backend": "lab", "status": "ready", "available_voices": ["B", "13"]}
+    monkeypatch.setattr("app.lab.health", lambda timeout_s=2.0: {
+        "ok": True, "loaded": True, "models": ["base"],
+        "queue": {"worker_alive": True},
+        "voices": {"B": {"name": "小红", "backend": "base"},
+                   "13": {"name": "小优", "backend": "base"}},
+    })
+    client = app.test_client()
+    client.get("/")
+    data = client.get("/api/session/bootstrap", headers={"X-Page-ID": "page-preview"}).json
+    available = [v["id"] for v in data["voices"]]
+    assert available == ["B", "13"]
+    for voice_id in available:
+        response = client.post(f"/api/voices/{voice_id}/preview",
+                               headers={"Origin": "http://localhost"})
+        assert response.status_code == 200, voice_id
+        assert response.headers["X-Voice-ID"] == voice_id
+        assert response.data[:4] == b"RIFF"
+    assert calls == available
+    # 未部署的男声音色不能出现在 UI，也不能被预览接口偷偷合成。
+    for unavailable in ("ao", "lin"):
+        response = client.post(f"/api/voices/{unavailable}/preview",
+                               headers={"Origin": "http://localhost"})
+        assert response.status_code == 404
+        assert response.json["error"]["code"] == "VOICE_NOT_FOUND"
+    assert calls == available
+
+
+def test_ready_reports_dependency_failure_while_health_stays_liveness_only(app, media):
+    media.synthesize = None
+    media.voices = ()
+    media.tts_status = {"backend": "lab", "status": "unavailable",
+                        "reason": "server_unhealthy", "available_voices": []}
+    media.open_asr = None
+    media.asr_status = {"backend": "funasr", "status": "unavailable",
+                        "reason": "ConnectionError"}
+    client = app.test_client()
+    client.get("/")
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json == {"status": "ok", "v": 1}
+    ready = client.get("/ready")
+    assert ready.status_code == 503
+    body = ready.json
+    assert body["ready"] is False and body["status"] == "not_ready"
+    assert body["components"]["tts"]["ready"] is False
+    assert body["components"]["tts"]["reason"] == "server_unhealthy"
+    assert body["components"]["asr"]["ready"] is False
+    assert body["components"]["dialogue"]["ready"] is False
+    assert body["components"]["policy"]["crisis_text_approved"] is False
+    assert "photo_avatar" in body["components"]
+    assert set(body["components"]["photo_avatar"]) >= {"ready", "missing", "mode"}
+    response = client.get("/api/session/bootstrap", headers={"X-Page-ID": "page-not-ready"})
+    assert response.status_code == 200, response.data[:500]
+    data = response.json
+    assert data["features"]["tts"] is False and data["voices"] == []
+    assert data["readiness"]["ready"] is False
+
+
+def test_forged_role_voice_combinations_are_rejected_atomically(app, origin, media):
+    heard = []
+
+    def synth(text, style, cancelled, *, speech_rate, voice=None, extra=""):
+        heard.append(voice)
+        yield b"\x01\x00" * 8, 24000
+
+    media.synthesize = synth
+    media.voices = ({"id": "B", "name": "小红"}, {"id": "13", "name": "小优"})
+    media.default_voice = "B"
+    media.voice_catalog = (
+        {"id": "B", "name": "小红", "voice": "B", "role_group": "female",
+         "deployed": True, "available": True, "health": "ready", "reason": None},
+        {"id": "13", "name": "小优", "voice": "13", "role_group": "female",
+         "deployed": True, "available": True, "health": "ready", "reason": None},
+        {"id": "ao", "name": "小奥", "voice": "ao", "role_group": "male",
+         "deployed": False, "available": False, "health": "degraded",
+         "reason": "not_deployed"},
+        {"id": "lin", "name": "小林", "voice": "lin", "role_group": "male",
+         "deployed": False, "available": False, "health": "degraded",
+         "reason": "not_deployed"},
+    )
+    media.tts_status = {"backend": "lab", "status": "ready", "available_voices": ["B", "13"]}
+    client = app.test_client()
+    client.get("/")
+    sid = bootstrap(client, "page-roles")
+    with connect(client, origin) as ws:
+        send(ws, sid, "session.ready", audio_output=False, role="psyche", voice="B")
+        receive(ws, sid, "turn.state")
+        for _ in range(2):
+            shown(ws, sid, receive(ws, sid, "reply.text"))
+        assert receive(ws, sid, "turn.state")["state"] == "ready"
+        send(ws, sid, "session.ready", audio_output=True, role="psyche", voice="B")
+        heard.clear()
+
+        # 男角色 + 女声：服务端必须拒绝且不能改动当前音色。
+        send(ws, sid, "session.ready", audio_output=False, role="lin", voice="B")
+        assert receive(ws, sid, "session.error")["code"] == "VOICE_NOT_ALLOWED"
+        # 未部署的男声：即使角色匹配也必须报不可用，而不是 400/静默换声。
+        send(ws, sid, "session.ready", audio_output=False, role="lin", voice="ao")
+        assert receive(ws, sid, "session.error")["code"] == "VOICE_NOT_AVAILABLE"
+        # 伪造未知角色：即使绕过前端，协议层也会直接拒绝。
+        ws.send(json.dumps({"v": 1, "type": "session.ready", "session_id": sid,
+                            "audio_output": False, "role": "nobody", "voice": "B"}))
+        assert receive(ws, sid, "session.error")["code"] == "INVALID_EVENT"
+        # 男角色没有已部署音色时不能强行开启语音。
+        send(ws, sid, "session.ready", audio_output=True, role="lin")
+        assert receive(ws, sid, "session.error")["code"] == "VOICE_NOT_ALLOWED"
+
+        # 之前的非法请求都未改动状态：正式回复仍用原音色 B。
+        send(ws, sid, "input.text", input_id="role-guard-1", text="你好")
+        receive_matching(ws, sid, "reply.text")
+        audio = receive_matching(ws, sid, "reply.audio")
+        assert audio["voice_id"] == "B"
+        assert heard and set(heard) == {"B"}
+
+        # 女角色配男声也拒绝；合法女角色组合可以原子切换。
+        send(ws, sid, "session.ready", audio_output=True, role="tang", voice="B")
+        send(ws, sid, "session.ready", audio_output=True, role="psyche", voice="13")
+        send(ws, sid, "input.text", input_id="role-guard-2", text="你好")
+        audio = receive_matching(ws, sid, "reply.audio",
+                                 lambda m: m.get("turn_id") != audio.get("turn_id"))
+        assert audio["voice_id"] == "13"
+        # 自定义角色是服务端白名单里的角色，不是任意布尔值；可使用已部署女声。
+        send(ws, sid, "session.ready", audio_output=False, role="custom", voice="13")
+        time.sleep(0.15)
+        trailing = []
+        while True:
+            raw = ws.receive(timeout=0.05)
+            if raw is None:
+                break
+            trailing.append(json.loads(raw))
+        assert not [m for m in trailing if m["type"] == "session.error"]
+
+
+def test_unapproved_policy_is_degraded_warning_not_default_startup_blocker(app, media):
+    class VerifiedProvider:
+        def verify(self):
+            return {"configured": True, "verified": True, "ready": True,
+                    "mode": "provider", "probed_at": 1.0, "error": None}
+        def generate(self, _ctx):
+            return {"intent": "listen", "voice_style": "gentle",
+                    "sentences": ["我在听。"], "memory_draft": None}
+        def review(self, _ctx, _cand):
+            return True
+        def generate_stream(self, _ctx):
+            yield "我在听。"
+
+    provider = VerifiedProvider()
+    media.open_asr = lambda *a, **k: None
+    media.synthesize = lambda *a, **k: iter(())
+    media.tts_status = {}
+    media.asr_status = {}
+    service.configure(store=app.extensions["psyche_memory"],
+                      generator=provider.generate, reviewer=provider.review,
+                      stream_generator=provider.generate_stream)
+    client = app.test_client()
+    client.get("/")
+    ready = client.get("/ready")
+    assert ready.status_code == 200
+    body = ready.json
+    assert body["ready"] is True
+    assert body["status"] == "degraded"
+    assert "policy" not in body["required"]
+    assert body["components"]["policy"]["ready"] is False
+    assert body["components"]["policy"]["blocking"] is False
+    assert {"component": "policy", "state": "degraded",
+            "reason": "crisis_text_unapproved"} in body["warnings"]
+    assert all(item["component"] != "policy" or item["reason"] == "crisis_text_unapproved"
+               for item in body["warnings"])
+    data = client.get("/api/session/bootstrap", headers={"X-Page-ID": "policy-warn"}).json
+    assert data["features"]["tts"] is True and data["features"]["asr"] is True
+    assert data["readiness"]["status"] == "degraded"
+
+
+def test_ready_reflects_auto_tts_lab_cloud_lab_transitions(app, media, monkeypatch):
+    import types
+    import app.media as media_module
+
+    for key in ("PSYCHE_TTS_BACKEND", "PSYCHE_TTS_URL", "PSYCHE_TTS_TOKEN",
+                "DASHSCOPE_API_KEY", "DASHSCOPE_API_HOST", "PSYCHE_TTS_CLOUD_MODEL",
+                "PSYCHE_TTS_VOICE", "PSYCHE_TTS_TRIM_SILENCE", "PSYCHE_TTS_VOICES_STATE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PSYCHE_TTS_BACKEND", "auto")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "x")
+    monkeypatch.setenv("DASHSCOPE_API_HOST", "x")
+    monkeypatch.setattr(media_module, "find_spec", lambda name: object())
+    state = {"up": True}
+
+    def health(timeout_s=1.0):
+        if not state["up"]:
+            raise OSError("lab offline")
+        return {
+            "ok": True, "loaded": True, "models": ["base", "lora01"],
+            "queue": {"worker_alive": True},
+            "voices": {vid: {"name": name, "backend": "lora01" if vid == "01" else "base"}
+                       for vid, name in media_module.lab.VOICES.items()},
+        }
+
+    def lab_synth(text, style, cancelled, **kwargs):
+        yield b"\x01\x00", 22050
+
+    def cloud_synth(text, style, cancelled, **kwargs):
+        yield b"\x02\x00", 24000
+
+    monkeypatch.setattr(media_module.lab, "health", health)
+    monkeypatch.setattr(media_module.lab, "synthesize", lab_synth)
+    monkeypatch.setattr(media_module.tts, "synthesize", cloud_synth)
+    monkeypatch.setattr(media_module.tts, "voices", lambda: [
+        {"id": "B", "name": "小红", "voice": "cloud-B"},
+        {"id": "13", "name": "小优", "voice": "cloud-13"},
+    ])
+    clock = {"now": 70_000.0}
+    monkeypatch.setattr(media_module, "time", lambda: clock["now"])
+    built = media_module.Media.from_environment(
+        types.SimpleNamespace(warning=lambda *a, **k: None))
+    built.asr_status = {"backend": "stub", "status": "ready", "configured": True,
+                        "verified": True, "ready": True, "reason": None}
+    media.__dict__.update(built.__dict__)
+    client = app.test_client()
+    client.get("/")
+
+    lab_body = client.get("/ready").json
+    assert lab_body["components"]["tts"]["backend"] == "lab"
+    assert lab_body["components"]["tts"]["ready"] is True
+    assert [v["id"] for v in lab_body["voices"]] == ["B", "01", "13", "ao", "lin"]
+    assert [v["id"] for v in lab_body["voice_catalog"]] == ["B", "01", "13", "ao", "lin"]
+    assert all(v["available"] for v in lab_body["voice_catalog"])
+
+    state["up"] = False
+    cloud_body = client.get("/ready").json
+    assert cloud_body["components"]["tts"]["backend"] == "cloud"
+    assert cloud_body["components"]["tts"]["ready"] is True
+    assert [v["id"] for v in cloud_body["voices"]] == ["B", "13"]
+    assert [v["id"] for v in cloud_body["voice_catalog"]] == ["B", "13"]
+    assert all(v["backend"] == "cloud" and v["available"] for v in cloud_body["voice_catalog"])
+    assert media.cloud_voice("B") == "cloud-B"
+
+    state["up"] = True
+    # The failure cache cools down; /ready after the cooldown re-probes lab.
+    clock["now"] += media_module._TTS_FAILURE_COOLDOWN_S + 0.01
+    recovered = client.get("/ready").json
+    assert recovered["components"]["tts"]["backend"] == "lab"
+    assert recovered["components"]["tts"]["ready"] is True
+    assert [v["id"] for v in recovered["voices"]] == ["B", "01", "13", "ao", "lin"]
+    assert [v["id"] for v in recovered["voice_catalog"]] == ["B", "01", "13", "ao", "lin"]
+    assert all(v["available"] and v["backend"] != "cloud"
+               for v in recovered["voice_catalog"])
+
+
+def test_ready_returns_503_when_provider_probe_gate_fails(app, media):
+    from io import BytesIO
+    from conversation.provider import ChatProvider
+
+    def fake(req, *, timeout):
+        body = json.loads(req.data)
+        payload = ({"intent": "listen", "sentences": [], "voice_style": "gentle",
+                    "memory_draft": None}
+                   if body["max_tokens"] == 600 else {"allow": True})
+        return BytesIO(json.dumps({"choices": [{"message": {
+            "content": json.dumps(payload)}}]}).encode())
+
+    provider = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                            reviewer_model="reviewer", transport=fake)
+    service.configure(store=app.extensions["psyche_memory"],
+                      generator=provider.generate, reviewer=provider.review,
+                      stream_generator=provider.generate_stream)
+    client = app.test_client()
+    client.get("/")
+    response = client.get("/ready")
+    assert response.status_code == 503
+    body = response.json
+    dialogue_state = body["components"]["dialogue"]
+    assert dialogue_state["configured"] is True
+    assert dialogue_state["verified"] is False and dialogue_state["ready"] is False
+    assert dialogue_state["reason"] == "provider_probe_failed"
+    assert body["ready"] is False
+
+
+def test_corrupted_model_file_returns_503_model_hash_mismatch(app, media, tmp_path, monkeypatch):
+    import app as app_module
+    import hashlib
+    model_root = tmp_path / "photo"
+    model_root.mkdir()
+    (model_root / "face_landmarker.task").write_bytes(b"not-a-real-model")
+    monkeypatch.setitem(app_module.PHOTO_MODEL_HASHES, "face_landmarker.task",
+                        hashlib.sha256(b"expected-model").hexdigest())
+    app.config["PHOTO_MODEL_ROOT"] = model_root
+    client = app.test_client()
+    client.get("/")
+    response = client.get("/ready")
+    assert response.status_code == 503
+    body = response.json
+    assert body["ready"] is False
+    assert body["reason"] == "model_hash_mismatch"
+    assert body["integrity"]["ready"] is False
+    assert body["components"]["photo_avatar"]["ready"] is False
+    assert body["components"]["photo_avatar"]["reason"] == "model_hash_mismatch"
+    assert body["components"]["photo_avatar"]["mismatched"] == ["face_landmarker.task"]
+    assert any(item.get("reason") == "model_hash_mismatch" for item in body["failures"])
+
+
+def test_corrupted_scene_model_file_returns_503_model_hash_mismatch(app, media, tmp_path):
+    scene_root = tmp_path / "scene"
+    scene_root.mkdir()
+    (scene_root / "places365.onnx").write_bytes(b"not-the-real-places-model")
+    app.config["SCENE_MODEL_ROOT"] = scene_root
+    client = app.test_client()
+    client.get("/")
+    response = client.get("/ready")
+    assert response.status_code == 503
+    body = response.json
+    assert body["ready"] is False
+    assert body["reason"] == "model_hash_mismatch"
+    assert body["integrity"]["ready"] is False
+    assert body["integrity"]["mismatched"]["scene_model"] == ["places365.onnx"]
+    scene = body["components"]["scene_model"]
+    assert scene["ready"] is False
+    assert scene["reason"] == "model_hash_mismatch"
+    assert scene["mismatched"] == ["places365.onnx"]
+    assert all(isinstance(value, str) for value in scene["expected_hashes"].values())
+    assert any(item.get("component") == "scene_model"
+               and item.get("reason") == "model_hash_mismatch" for item in body["failures"])
+
+
+def test_ready_marks_fixture_asr_test_only_not_ready(app, media):
+    media.open_asr = lambda *a, **k: None
+    media.asr_status = {"backend": "fixture", "status": "test_only", "test_only": True,
+                        "configured": True, "verified": False, "ready": False,
+                        "reason": "test_only_backend"}
+    client = app.test_client()
+    client.get("/")
+    body = client.get("/ready").json
+    assert body["ready"] is False
+    assert body["components"]["asr"]["ready"] is False
+    assert body["components"]["asr"]["state"] == "test_only"
+    assert body["components"]["asr"]["test_only"] is True
+    assert "asr" in [item["component"] for item in body["failures"]]

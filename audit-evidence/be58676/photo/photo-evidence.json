@@ -1,0 +1,446 @@
+{
+  "date": "2026-12-22T13:02:30.488974+00:00",
+  "url": "http://127.0.0.1:8424/web/avatar-preview/v4/index.html?live=1&ui=user",
+  "scope": "Real Chrome upload/detection/alpha gate/IndexedDB save/reload restore/delete and no-face negative using repo fictional portrait asset.",
+  "server_build": {
+    "commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+    "frontend_hash": "01eeb28c176c4805",
+    "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+    "source_manifest": {
+      "web/avatar-preview/connection.mjs": "d09ca98e45c528a4",
+      "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+      "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+      "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+      "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+      "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+      "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af"
+    },
+    "started_at": 1797944519.96
+  },
+  "identity": {
+    "expected_commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+    "source_manifest": {
+      "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+      "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+      "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+      "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af",
+      "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+      "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+      "web/avatar-preview/connection.mjs": "d09ca98e45c528a4"
+    },
+    "frontend_hash": "01eeb28c176c4805",
+    "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+    "dirty": false,
+    "dirty_files": []
+  },
+  "buildBinding": {
+    "matched": true,
+    "error": null
+  },
+  "readiness": {
+    "ready": false,
+    "status": "not_ready",
+    "components": {
+      "app": {
+        "commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+        "configured": true,
+        "frontend_hash": "01eeb28c176c4805",
+        "ready": true,
+        "started_at": 1797944519.96,
+        "state": "ready",
+        "verified": true
+      },
+      "asr": {
+        "backend": null,
+        "configured": false,
+        "probed_at": 1797944552.381,
+        "ready": false,
+        "reason": "not_configured",
+        "state": "unavailable",
+        "status": "unavailable",
+        "test_only": false,
+        "verified": false
+      },
+      "dialogue": {
+        "allowed": true,
+        "configured": true,
+        "error": null,
+        "generator_configured": true,
+        "mode": "provider",
+        "model": "qwen-plus",
+        "probed_at": 1797944519.963,
+        "ready": true,
+        "reason": null,
+        "reviewer_configured": true,
+        "reviewer_model": "qwen-flash",
+        "state": "ready",
+        "stream_generator_configured": true,
+        "verified": true
+      },
+      "memory": {
+        "configured": true,
+        "probed_at": 1797944552.381,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "verified": true
+      },
+      "photo_avatar": {
+        "configured": true,
+        "expected_hashes": {
+          "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+          "selfie_segmenter.tflite": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
+          "vision_bundle.mjs": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+          "wasm/vision_wasm_internal.js": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+          "wasm/vision_wasm_internal.wasm": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+          "wasm/vision_wasm_nosimd_internal.js": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+          "wasm/vision_wasm_nosimd_internal.wasm": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4"
+        },
+        "files": {
+          "face_landmarker.task": {
+            "expected_sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+            "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+            "size": 3758596
+          },
+          "selfie_segmenter.tflite": {
+            "expected_sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
+            "sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
+            "size": 249537
+          },
+          "vision_bundle.mjs": {
+            "expected_sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+            "sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+            "size": 137809
+          },
+          "wasm/vision_wasm_internal.js": {
+            "expected_sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+            "sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+            "size": 204284
+          },
+          "wasm/vision_wasm_internal.wasm": {
+            "expected_sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+            "sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+            "size": 9574032
+          },
+          "wasm/vision_wasm_nosimd_internal.js": {
+            "expected_sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+            "sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+            "size": 204137
+          },
+          "wasm/vision_wasm_nosimd_internal.wasm": {
+            "expected_sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+            "sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+            "size": 9448638
+          }
+        },
+        "mismatched": [],
+        "missing": [],
+        "mode": "local-mediapipe",
+        "probed_at": 1797944552.381,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "verified": true
+      },
+      "policy": {
+        "blocking": false,
+        "crisis_text_approved": false,
+        "early_safety_notice_enabled": false,
+        "probed_at": 1797944552.381,
+        "ready": false,
+        "reason": "crisis_text_unapproved",
+        "state": "degraded",
+        "version": "weekend-v1"
+      },
+      "scene_model": {
+        "configured": true,
+        "expected_hashes": {
+          "labels.json": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+          "ort-wasm-simd-threaded.wasm": "71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4",
+          "ort.wasm.min.mjs": "6ef726f355b791129f7ddf3f62e7877a16b9b777abe87004b8ab306e6b9cf265",
+          "places365.onnx": "dd6f890711d42c5c60fc9737277d6c6c325a605ee030980cf8de910b15837c94"
+        },
+        "files": {
+          "labels.json": {
+            "expected_sha256": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+            "sha256": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+            "size": 8608
+          }
+        },
+        "mismatched": [],
+        "missing": [
+          "ort.wasm.min.mjs",
+          "ort-wasm-simd-threaded.wasm",
+          "places365.onnx"
+        ],
+        "mode": "manual_only",
+        "probed_at": 1797944552.381,
+        "ready": false,
+        "reason": "missing_local_models",
+        "state": "unavailable",
+        "verified": false
+      },
+      "tts": {
+        "available_voices": [
+          "B"
+        ],
+        "backend": "cloud",
+        "configured": true,
+        "loaded": null,
+        "probed_at": 1797944523.993,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "status": "ready",
+        "verified": true,
+        "worker_alive": null
+      },
+      "vision": {
+        "configured": true,
+        "enabled": true,
+        "probed_at": 1797944552.381,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "verified": true
+      },
+      "vision_models": {
+        "configured": true,
+        "expected_hashes": {
+          "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+          "vendor/vision_bundle.cjs": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1",
+          "vendor/vision_bundle.js": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a",
+          "vendor/vision_bundle.mjs": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+          "wasm/vision_wasm_internal.js": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+          "wasm/vision_wasm_internal.wasm": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+          "wasm/vision_wasm_nosimd_internal.js": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+          "wasm/vision_wasm_nosimd_internal.wasm": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4"
+        },
+        "files": {
+          "face_landmarker.task": {
+            "expected_sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+            "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+            "size": 3758596
+          },
+          "vendor/vision_bundle.cjs": {
+            "expected_sha256": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1",
+            "sha256": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1",
+            "size": 137969
+          },
+          "vendor/vision_bundle.js": {
+            "expected_sha256": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a",
+            "sha256": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a",
+            "size": 138021
+          },
+          "vendor/vision_bundle.mjs": {
+            "expected_sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+            "sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+            "size": 137809
+          },
+          "wasm/vision_wasm_internal.js": {
+            "expected_sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+            "sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+            "size": 204284
+          },
+          "wasm/vision_wasm_internal.wasm": {
+            "expected_sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+            "sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+            "size": 9574032
+          },
+          "wasm/vision_wasm_nosimd_internal.js": {
+            "expected_sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+            "sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+            "size": 204137
+          },
+          "wasm/vision_wasm_nosimd_internal.wasm": {
+            "expected_sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+            "sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+            "size": 9448638
+          }
+        },
+        "mismatched": [],
+        "missing": [],
+        "mode": "local-mediapipe",
+        "probed_at": 1797944552.381,
+        "ready": true,
+        "reason": null,
+        "state": "ready",
+        "verified": true
+      }
+    }
+  },
+  "detect": {
+    "file": "neutral.png",
+    "file_sha256": "db4c8bc0f4041d03812d5c6d5b6aed44e1b7a72d8afa085e600f2e928b67d1df",
+    "model_status": "本地视觉模型已就绪（人脸 + 前景分割，哈希校验通过，本机运行）",
+    "start_disabled_after_consent": false,
+    "result_title": "检测完成",
+    "result_message": "人物与口型绑定完成。",
+    "result_error": "false",
+    "quality": "质量评分：人脸 98% · 眼睛 100% · 嘴部 100% · 抠图 100% · 姿态 92% · 遮挡 100% · 清晰度 100%",
+    "steps": [
+      "人物与画质通过人物与画质通过",
+      "单人照校验通过单人照",
+      "眼睛状态通过双眼睁开",
+      "嘴部状态通过嘴唇自然合拢",
+      "透明边缘 / 抠图通过抠图覆盖 59% · 边缘 100%",
+      "口型与表情绑定通过眼神、表情与口型绑定完成",
+      "RigManifest 生成通过RigManifest v2 已生成"
+    ],
+    "apply_hidden": false,
+    "calibrate_button_present": false,
+    "manual_panel_visible": false
+  },
+  "detect_passed": true,
+  "saved": {
+    "db": true,
+    "count": 1,
+    "avatarId": "local-photo-mxyprma7-c8fzn",
+    "source": "photo",
+    "rigManifestType": "pr65-webgl2",
+    "detection": {
+      "manual": false,
+      "checks": {
+        "person": true,
+        "single": true,
+        "eyes": true,
+        "mouth": true,
+        "pose": true,
+        "resolution": true,
+        "matteEdge": true,
+        "mouthRig": true
+      },
+      "issues": []
+    },
+    "quality": {
+      "faceConfidence": 0.9837880453294653,
+      "eyesScore": 1,
+      "mouthScore": 1,
+      "matteScore": 1,
+      "poseScore": 0.918940226647326,
+      "occlusionScore": 1,
+      "resolutionScore": 1
+    },
+    "transparent_len": 3065230,
+    "transparent_sha256": "76ecb6a1864741abff03cd1f9ce32a526b836a0aa732f7cb1fe17ac084d3012d",
+    "alpha_stats": {
+      "width": 1086,
+      "height": 1448,
+      "cornersAlpha": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "visibleRatio": 0.5943359991046264,
+      "borderOpaqueRatio": 0.19786729857819904
+    },
+    "current": "local-photo-mxyprma7-c8fzn",
+    "canvas_look": "photo",
+    "role": "custom",
+    "saved_cards": 1,
+    "transparent_png": "photo-transparent.png",
+    "transparent_png_bytes": 2298904
+  },
+  "saved_passed": true,
+  "restored": {
+    "db": true,
+    "count": 1,
+    "avatarId": "local-photo-mxyprma7-c8fzn",
+    "source": "photo",
+    "rigManifestType": "pr65-webgl2",
+    "detection": {
+      "manual": false,
+      "checks": {
+        "person": true,
+        "single": true,
+        "eyes": true,
+        "mouth": true,
+        "pose": true,
+        "resolution": true,
+        "matteEdge": true,
+        "mouthRig": true
+      },
+      "issues": []
+    },
+    "quality": {
+      "faceConfidence": 0.9837880453294653,
+      "eyesScore": 1,
+      "mouthScore": 1,
+      "matteScore": 1,
+      "poseScore": 0.918940226647326,
+      "occlusionScore": 1,
+      "resolutionScore": 1
+    },
+    "transparent_len": 3065230,
+    "transparent_sha256": "76ecb6a1864741abff03cd1f9ce32a526b836a0aa732f7cb1fe17ac084d3012d",
+    "alpha_stats": {
+      "width": 1086,
+      "height": 1448,
+      "cornersAlpha": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "visibleRatio": 0.5943359991046264,
+      "borderOpaqueRatio": 0.19786729857819904
+    },
+    "current": "local-photo-mxyprma7-c8fzn",
+    "canvas_look": "photo",
+    "role": "custom",
+    "saved_cards": 1
+  },
+  "restore_passed": true,
+  "negative": {
+    "file": "lake.jpg",
+    "file_sha256": "f64cfa93a50a6701ae488cf9ecc54b83450de08c8524db20a1dab0f9c6418861",
+    "model_status": "本地视觉模型已就绪（人脸 + 前景分割，哈希校验通过，本机运行）",
+    "start_disabled_after_consent": false,
+    "result_title": "自动检测未通过",
+    "result_message": "没看清脸部，请换一张清晰、光线均匀的正面照。 未完成自动五官定位或前景分割，不能保存为照片数字人。",
+    "result_error": "true",
+    "quality": "",
+    "steps": [
+      "人物与画质未通过未检测到人物",
+      "单人照校验未通过检测到 0 张人脸",
+      "眼睛状态未通过眼睛闭合或遮挡",
+      "嘴部状态未通过嘴部张开过大",
+      "透明边缘 / 抠图待检测",
+      "口型与表情绑定待检测",
+      "RigManifest 生成待检测"
+    ],
+    "apply_hidden": true,
+    "calibrate_button_present": false,
+    "manual_panel_visible": false
+  },
+  "negative_passed": true,
+  "delete_click": "clicked",
+  "after_delete": {
+    "db": true,
+    "count": 0
+  },
+  "after_delete_reload": {
+    "db": true,
+    "count": 0
+  },
+  "delete_passed": true,
+  "exceptions": [],
+  "console_error_logs": [
+    {
+      "type": "error",
+      "text": "INFO: Created TensorFlow Lite XNNPACK delegate for CPU."
+    },
+    {
+      "type": "error",
+      "text": "INFO: Created TensorFlow Lite XNNPACK delegate for CPU."
+    },
+    {
+      "type": "error",
+      "text": "INFO: Created TensorFlow Lite XNNPACK delegate for CPU."
+    }
+  ],
+  "console_errors": [],
+  "photo_readiness_ready": true,
+  "passed": true
+}

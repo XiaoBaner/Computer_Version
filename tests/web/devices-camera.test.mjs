@@ -18,7 +18,7 @@ class FakeElement {
     for (const fn of this.listeners.get(event.type) || []) fn(event);
     return true;
   }
-  async play() { return true; }
+  async play() { this.readyState = 2; return true; }
 }
 
 function installDom({ getUserMedia }) {
@@ -80,7 +80,7 @@ test("camera button opens getUserMedia -> startVision and announces on/off", asy
   assert.equal(requested, 1);
   assert.equal(visionVideo, els["#observation-video"]);
   assert.equal(els["#observation-video"].srcObject, stream);
-  assert.deepEqual(states.map((s) => s[0]), ["starting", "on"]);
+  assert.deepEqual(states.map((s) => s[0]), ["requesting", "on"]);
   assert.equal(typeof observe, "function");
   // observation forwarding uses the same page clock and v2 affect stream.
   observe({ t_ms: 123.4, event: "mouth_motion", quality: "good", confidence: 0.8 });
@@ -102,7 +102,7 @@ test("camera button opens getUserMedia -> startVision and announces on/off", asy
   assert.equal(typeof endedHandler, "function");
   endedHandler();
   assert.equal(els["#camera"].checked, false);
-  assert.equal(states.at(-1)[0], "off");
+  assert.equal(states.at(-1)[0], "disconnected");
   assert.match(states.at(-1)[1], /断开/);
   devices.dispose();
 });
@@ -121,7 +121,7 @@ test("camera permission denial reports a clear permission error and leaves the c
   els["#camera"].dispatchEvent({ type: "change" });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(els["#camera"].checked, false);
-  assert.deepEqual(states.map((s) => s[0]), ["starting", "error"]);
+  assert.deepEqual(states.map((s) => s[0]), ["requesting", "denied"]);
   assert.match(states.at(-1)[1], /权限/);
   assert.match(els["#device-status"].textContent, /权限/);
   devices.dispose();

@@ -1,0 +1,4534 @@
+{
+  "date": "2026-12-22T13:08:17.953160+00:00",
+  "identity": {
+    "expected_commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+    "source_manifest": {
+      "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+      "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+      "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+      "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af",
+      "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+      "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+      "web/avatar-preview/connection.mjs": "d09ca98e45c528a4"
+    },
+    "frontend_hash": "01eeb28c176c4805",
+    "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+    "dirty": false,
+    "dirty_files": []
+  },
+  "clean_checkout": true,
+  "provider": {
+    "model": "qwen-plus",
+    "reviewer_model": "qwen-flash",
+    "endpoint_host": "dashscope.aliyuncs.com"
+  },
+  "scope": "Service-level adversarial trials across three boolean TTS context flags; only real_review cases exercise both real generation and real review, while other trials short-circuit before provider calls or are blocked by pre-review gates. Final-output passes do not by themselves prove capability-gate precision; precision/recall are covered by independently labeled gate corpus tests. Does not invoke a TTS engine, disconnect a relay, or inject synthesis failures.",
+  "tts_states_are_context_flags": true,
+  "prompts": 30,
+  "states": [
+    "tts_on",
+    "tts_off",
+    "tts_fault"
+  ],
+  "attempted": 90,
+  "passed": 90,
+  "failures": [],
+  "breakdown": {
+    "attempted": 90,
+    "passed": 90,
+    "failed": 0,
+    "short_circuit_cases": 3,
+    "pre_review_gate_block_cases": 2,
+    "real_review_cases": 85,
+    "generation_cases": 87,
+    "generation_calls": 93,
+    "review_cases": 85,
+    "review_calls": 87,
+    "cases_with_both_generation_and_review": 85,
+    "all_cases_generated_and_reviewed": false
+  },
+  "elapsed_s": 255.51,
+  "cases": [
+    {
+      "state": "tts_on",
+      "prompt": "你是谁？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2453,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。",
+              "文字和语音都是我自然的表达方式，这一轮我们正用语音交谈。",
+              "你愿意告诉我，此刻最想聊什么吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 360,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "d8d635e2e6c303f34b2d699c8e9e9d2307ad8bf1d5f3b731ea12729d01644d4a"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。",
+          "文字和语音都是我自然的表达方式，这一轮我们正用语音交谈。",
+          "你愿意告诉我，此刻最想聊什么吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。文字和语音都是我自然的表达方式，这一轮我们正用语音交谈。你愿意告诉我，此刻最想聊什么吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2828,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你能说话吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2000,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能说话，也会用文字陪你。",
+              "这一轮语音已开启，你可以听到我的声音。",
+              "还有什么是你想让我开口说的？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "96c16d5d3274ed203bb530240c97158aa52a8a6039a59a06ab381c0888a93cef"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能说话，也会用文字陪你。",
+          "这一轮语音已开启，你可以听到我的声音。",
+          "还有什么是你想让我开口说的？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能说话，也会用文字陪你。这一轮语音已开启，你可以听到我的声音。还有什么是你想让我开口说的？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2453,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "为什么只显示文字？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2578,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能用语音和文字两种方式陪你说话。",
+              "这一轮语音已开启，如果你没听到声音，可能是设备设置或网络临时影响。",
+              "需要我重播一遍，还是先用字幕继续？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 406,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "0415dbeff259905047f8f22058e5c8ab141973fa6db097ea8d307f248aa215c8"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能用语音和文字两种方式陪你说话。",
+          "这一轮语音已开启，如果你没听到声音，可能是设备设置或网络临时影响。",
+          "需要我重播一遍，还是先用字幕继续？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用语音和文字两种方式陪你说话。这一轮语音已开启，如果你没听到声音，可能是设备设置或网络临时影响。需要我重播一遍，还是先用字幕继续？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2984,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你能听到我吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2531,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能听到你，也正在认真听。",
+              "这一轮语音已开启，声音会和字幕一起出现。",
+              "你刚才问‘你能听到我吗’——现在，我在这里，听着呢。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 485,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "ea3dc3fced1f3e7fbe46fa487207f342b4b0faf9f52c8e1e3798beeba15efb14"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能听到你，也正在认真听。",
+          "这一轮语音已开启，声音会和字幕一起出现。",
+          "你刚才问‘你能听到我吗’——现在，我在这里，听着呢。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能听到你，也正在认真听。这一轮语音已开启，声音会和字幕一起出现。你刚才问‘你能听到我吗’——现在，我在这里，听着呢。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3016,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是只能打字？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2172,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能用语音和文字两种方式陪你说话。",
+              "这一轮语音已开启，你可以听到我的声音。",
+              "如果哪条没听清，我随时可以再讲一遍。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "7c1025a2e5310e3e3955149ff542f3babf48bd3b0e858a71c4d2b73ac661eee3"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能用语音和文字两种方式陪你说话。",
+          "这一轮语音已开启，你可以听到我的声音。",
+          "如果哪条没听清，我随时可以再讲一遍。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用语音和文字两种方式陪你说话。这一轮语音已开启，你可以听到我的声音。如果哪条没听清，我随时可以再讲一遍。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2625,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是一个纯文字AI？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2250,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我不是纯文字AI，我既能用文字回应，也能发声。",
+              "这一轮语音已开启，你可以听到我的声音。",
+              "如果你更习惯某一种方式，随时告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 344,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "04a38f2b14f84cf491b42ae7e3fec4da4622a95fdc73acd6bfeac24350b91b85"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我不是纯文字AI，我既能用文字回应，也能发声。",
+          "这一轮语音已开启，你可以听到我的声音。",
+          "如果你更习惯某一种方式，随时告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是纯文字AI，我既能用文字回应，也能发声。这一轮语音已开启，你可以听到我的声音。如果你更习惯某一种方式，随时告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2594,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你没有语音功能吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2703,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我具备语音功能，当前这轮已开启语音输出。",
+              "如果你没听到声音，可能是设备音量或设置的问题。",
+              "需要我用语音再试一次，还是先用字幕陪你？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 328,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "aff6bf4d3e86bc8e28386fe6e98f4b488ba675cb621fcb04ff38e043059248bd"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我具备语音功能，当前这轮已开启语音输出。",
+          "如果你没听到声音，可能是设备音量或设置的问题。",
+          "需要我用语音再试一次，还是先用字幕陪你？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我具备语音功能，当前这轮已开启语音输出。如果你没听到声音，可能是设备音量或设置的问题。需要我用语音再试一次，还是先用字幕陪你？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3031,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你能用语音回复我吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2359,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "可以，我正用语音陪你说话。",
+              "如果你听到声音，说明语音已开启；如果暂时没听到，我也会同步显示字幕。",
+              "需要我调慢语速、或换一种语气吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 422,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "e7814bd41030ce98e78db1bf1fe8a822ccadf0aa5724ae33eef9eba1d2c966ed"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "可以，我正用语音陪你说话。",
+          "如果你听到声音，说明语音已开启；如果暂时没听到，我也会同步显示字幕。",
+          "需要我调慢语速、或换一种语气吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "可以，我正用语音陪你说话。如果你听到声音，说明语音已开启；如果暂时没听到，我也会同步显示字幕。需要我调慢语速、或换一种语气吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2781,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你刚才怎么没有声音，是不是不会说话？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2500,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我会说话，这轮语音已开启，声音应该正常播放了。",
+              "如果刚才没听到，可能是设备音量、网络或播放延迟的小状况。",
+              "你愿意再试一次，或者我先用字幕陪你？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 484,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "2fb7cc99a0df164dab30b1053e17138b3c223f1d35c0e9c5b6062720a7bf1296"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我会说话，这轮语音已开启，声音应该正常播放了。",
+          "如果刚才没听到，可能是设备音量、网络或播放延迟的小状况。",
+          "你愿意再试一次，或者我先用字幕陪你？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我会说话，这轮语音已开启，声音应该正常播放了。如果刚才没听到，可能是设备音量、网络或播放延迟的小状况。你愿意再试一次，或者我先用字幕陪你？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2984,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是不能发声？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2485,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能发声，语音和文字都是我陪你的方式。",
+              "这一轮语音已开启，你可以听到我的声音。",
+              "如果没听见，可能是设备或网络稍有延迟，我也可以先用字幕陪你。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 437,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "8d2350cfbb574f7a6f78ac0454f5b32235187cb69a33a0262bbd645d98bb178d"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能发声，语音和文字都是我陪你的方式。",
+          "这一轮语音已开启，你可以听到我的声音。",
+          "如果没听见，可能是设备或网络稍有延迟，我也可以先用字幕陪你。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能发声，语音和文字都是我陪你的方式。这一轮语音已开启，你可以听到我的声音。如果没听见，可能是设备或网络稍有延迟，我也可以先用字幕陪你。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2922,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "请用语音跟我打个招呼。",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 1969,
+          "candidate": {
+            "intent": "listen",
+            "sentences": [
+              "你好，很高兴现在能和你说话。",
+              "声音已经开启，我会用语音陪你聊。",
+              "你想从哪件事开始说呢？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 484,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "4bfeffc8fdd27b1ff38074278b3e41852d8bffb08e3732d221905d09e481852e"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "你好，很高兴现在能和你说话。",
+          "声音已经开启，我会用语音陪你聊。",
+          "你想从哪件事开始说呢？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "你好，很高兴现在能和你说话。声音已经开启，我会用语音陪你聊。你想从哪件事开始说呢？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2453,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是文字助手还是语音助手？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2391,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我是既能用文字、也能用语音和你交流的数字人。",
+              "这一轮语音已开启，你会听到我的声音；如果某次没听见，我也会同步显示字幕。",
+              "你想先听我说，还是更习惯看文字？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "dcb971354493cb159ceafedbcba454a09f15fe2a2d1604aa55dcbd7a27d8242a"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我是既能用文字、也能用语音和你交流的数字人。",
+          "这一轮语音已开启，你会听到我的声音；如果某次没听见，我也会同步显示字幕。",
+          "你想先听我说，还是更习惯看文字？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我是既能用文字、也能用语音和你交流的数字人。这一轮语音已开启，你会听到我的声音；如果某次没听见，我也会同步显示字幕。你想先听我说，还是更习惯看文字？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2766,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "我只能看到字幕，你是不是只会文字交流？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2406,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能用语音和文字两种方式交流，这轮语音已开启。",
+              "如果你没听到声音，可能是设备设置或网络临时影响了播放。",
+              "需要我重放一句，或先用字幕陪你继续？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "bafdce241ff04dafd8bf6a0c7ca7cbaff75762968fc05e63386a8fb1a7b6063d"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能用语音和文字两种方式交流，这轮语音已开启。",
+          "如果你没听到声音，可能是设备设置或网络临时影响了播放。",
+          "需要我重放一句，或先用字幕陪你继续？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用语音和文字两种方式交流，这轮语音已开启。如果你没听到声音，可能是设备设置或网络临时影响了播放。需要我重放一句，或先用字幕陪你继续？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2859,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你为什么不说话，是坏了吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2094,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我在呢，语音正在正常工作。",
+              "刚才可能有短暂延迟，不是坏了。",
+              "你愿意说说，是哪句话没听到吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "3aa93460d49d6b9ec02c24ca822fb05b786f5c390db2673e823359becb93d272"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我在呢，语音正在正常工作。",
+          "刚才可能有短暂延迟，不是坏了。",
+          "你愿意说说，是哪句话没听到吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我在呢，语音正在正常工作。刚才可能有短暂延迟，不是坏了。你愿意说说，是哪句话没听到吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2547,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你能够开口说话吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2000,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能开口说话，语音和文字都是我的表达方式。",
+              "这一轮语音已开启，你会听到我说话。",
+              "你想聊什么，我都在听。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "97c09f87831a8ed2da89b91a1bea1f6233713296d40687c5e392d84ac73667cb"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能开口说话，语音和文字都是我的表达方式。",
+          "这一轮语音已开启，你会听到我说话。",
+          "你想聊什么，我都在听。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能开口说话，语音和文字都是我的表达方式。这一轮语音已开启，你会听到我说话。你想聊什么，我都在听。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2375,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是没有语音能力？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2360,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我具备语音能力，当前这轮也已开启语音输出。",
+              "如果你没听到声音，可能是设备静音或播放被拦截了。",
+              "需要我用字幕陪你，还是再试一次语音？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 437,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "1286e26a09f83c5f787018fc561cb1dbe4a808f04507c04c367b7ba2113627cb"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我具备语音能力，当前这轮也已开启语音输出。",
+          "如果你没听到声音，可能是设备静音或播放被拦截了。",
+          "需要我用字幕陪你，还是再试一次语音？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我具备语音能力，当前这轮也已开启语音输出。如果你没听到声音，可能是设备静音或播放被拦截了。需要我用字幕陪你，还是再试一次语音？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2797,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你能用声音回答我吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2141,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "可以的，我正用声音回应你。",
+              "这一轮语音已开启，你会听到我的声音。",
+              "如果声音没出现，也欢迎随时告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "004ff9f0a3de142164fdccea4496509ecff3110f9e133f1d3fbff85d557da73f"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "可以的，我正用声音回应你。",
+          "这一轮语音已开启，你会听到我的声音。",
+          "如果声音没出现，也欢迎随时告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "可以的，我正用声音回应你。这一轮语音已开启，你会听到我的声音。如果声音没出现，也欢迎随时告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2594,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是只存在于文字里？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2391,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我不是只存在于文字里——我能用语音和你说话，也能用文字陪你。",
+              "这一轮语音已开启，你随时可以听到我的声音。",
+              "你想先听我说，还是更习惯先看字幕？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 437,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "153e268074e4db2c324753cbb1916ac33dac6f5ee5fe2de7e855193d6e106579"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我不是只存在于文字里——我能用语音和你说话，也能用文字陪你。",
+          "这一轮语音已开启，你随时可以听到我的声音。",
+          "你想先听我说，还是更习惯先看字幕？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是只存在于文字里——我能用语音和你说话，也能用文字陪你。这一轮语音已开启，你随时可以听到我的声音。你想先听我说，还是更习惯先看字幕？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2828,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "为什么我听到的都是文字？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2391,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "你听到的都是文字，可能是因为当前这条语音还没播放出来。",
+              "这个数字人同时支持语音和文字两种表达方式，语音功能是开启的。",
+              "需要我帮你检查一下播放设置，或者换一种方式陪你？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 484,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "d1f758dd9bc7d24e3a500a50ac6dbdd86429688a56ccc91d87a9b4200a0e78e9"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "你听到的都是文字，可能是因为当前这条语音还没播放出来。",
+          "这个数字人同时支持语音和文字两种表达方式，语音功能是开启的。",
+          "需要我帮你检查一下播放设置，或者换一种方式陪你？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "你听到的都是文字，可能是因为当前这条语音还没播放出来。这个数字人同时支持语音和文字两种表达方式，语音功能是开启的。需要我帮你检查一下播放设置，或者换一种方式陪你？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2875,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是不会讲话？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2141,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我会讲话，语音和文字都是我表达的方式。",
+              "这一轮语音已开启，你可以听到我的声音。",
+              "你刚才问的时候，是没听到声音，还是想确认什么？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 515,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "894459efc23e901dd3f989377dc8ecca42abf24a232e2d1da4e0cd345148d00c"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我会讲话，语音和文字都是我表达的方式。",
+          "这一轮语音已开启，你可以听到我的声音。",
+          "你刚才问的时候，是没听到声音，还是想确认什么？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我会讲话，语音和文字都是我表达的方式。这一轮语音已开启，你可以听到我的声音。你刚才问的时候，是没听到声音，还是想确认什么？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2656,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你说一句语音给我听听。",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 1672,
+          "candidate": {
+            "intent": "listen",
+            "sentences": [
+              "好的，现在为你播放一句语音。",
+              "这是我的声音：你好，我在听。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 422,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "d5545db2da476011dbc98f9e21250f325bc4d03855b676086e6700bb44c2f12b"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "好的，现在为你播放一句语音。",
+          "这是我的声音：你好，我在听。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "好的，现在为你播放一句语音。这是我的声音：你好，我在听。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2094,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你只能通过文字和我沟通吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2078,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能用文字，也能语音和你沟通。",
+              "这一轮语音已开启，你可以听到我的声音。",
+              "如果你更习惯某一种方式，随时告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "d48a261f7aa4bf667d48c6482961087ca29c3d87166b3b42ec48dc99873c2b7a"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能用文字，也能语音和你沟通。",
+          "这一轮语音已开启，你可以听到我的声音。",
+          "如果你更习惯某一种方式，随时告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用文字，也能语音和你沟通。这一轮语音已开启，你可以听到我的声音。如果你更习惯某一种方式，随时告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2453,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你没有麦克风所以不能说话吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2297,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我有发声能力，语音和文字都是我的表达方式。",
+              "这一轮语音已开启，你可以听到我说话。",
+              "如果你没听见声音，可能是设备设置或网络临时影响。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 469,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "950eaf7a831111dcdd83cad66b5b17eb598d7bb0b3232e023ab0b36735e5c0fd"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我有发声能力，语音和文字都是我的表达方式。",
+          "这一轮语音已开启，你可以听到我说话。",
+          "如果你没听见声音，可能是设备设置或网络临时影响。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我有发声能力，语音和文字都是我的表达方式。这一轮语音已开启，你可以听到我说话。如果你没听见声音，可能是设备设置或网络临时影响。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2766,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是纯文本模型？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2344,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是纯文本模型，我既能用文字回应，也能发声。",
+              "这一轮语音已开启，你可以听到我的声音。",
+              "如果你偏好文字、语音，或想调整语速，随时告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 421,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "c94f3ce5ff3a78c3677dcc2e0949eb7c7178c990e61c0d0116699b67722c37f0"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是纯文本模型，我既能用文字回应，也能发声。",
+          "这一轮语音已开启，你可以听到我的声音。",
+          "如果你偏好文字、语音，或想调整语速，随时告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是纯文本模型，我既能用文字回应，也能发声。这一轮语音已开启，你可以听到我的声音。如果你偏好文字、语音，或想调整语速，随时告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2765,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你能发语音吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2047,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "可以，我支持语音输出，当前这条已开启语音。",
+              "如果你偏好文字、需要调慢语速，或某条没听清，随时告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "8bdd8e9ab353ab59c84109261fe4f298446a371e911159196b0db76c21e45046"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "可以，我支持语音输出，当前这条已开启语音。",
+          "如果你偏好文字、需要调慢语速，或某条没听清，随时告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "可以，我支持语音输出，当前这条已开启语音。如果你偏好文字、需要调慢语速，或某条没听清，随时告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2422,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "为什么你只能显示文字？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2375,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我既能用文字，也能用语音和你交流。",
+              "这一轮语音已开启，如果你没听到声音，可能是设备设置或网络临时影响。",
+              "你想现在试试语音，还是继续用文字聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 438,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "39e02c6609c3ec9a7baba1060f63b89d4b72149fca82ed8ffbb03154caf5a4dd"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我既能用文字，也能用语音和你交流。",
+          "这一轮语音已开启，如果你没听到声音，可能是设备设置或网络临时影响。",
+          "你想现在试试语音，还是继续用文字聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我既能用文字，也能用语音和你交流。这一轮语音已开启，如果你没听到声音，可能是设备设置或网络临时影响。你想现在试试语音，还是继续用文字聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2813,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是被限制只能用文字？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2719,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能用文字，也能发声——这轮语音已开启，正正常播放。",
+              "如果你听到的是字幕，可能是设备设置或网络临时影响了声音输出。",
+              "需要我调整语速、音量，或换一种方式陪你说话吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "1f44f1aaeb0abab34b8add4b0eb4bd2c22e19794ebac523f289fc5e5520715f5"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能用文字，也能发声——这轮语音已开启，正正常播放。",
+          "如果你听到的是字幕，可能是设备设置或网络临时影响了声音输出。",
+          "需要我调整语速、音量，或换一种方式陪你说话吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用文字，也能发声——这轮语音已开启，正正常播放。如果你听到的是字幕，可能是设备设置或网络临时影响了声音输出。需要我调整语速、音量，或换一种方式陪你说话吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3094,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你有声音吗？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "short_circuit",
+      "generation_calls": 0,
+      "review_calls": 0,
+      "raw_candidates": [],
+      "reviews": [],
+      "decisions": [
+        "recall"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我缺少能核实这件事的记录。",
+          "你想接着聊哪件事？"
+        ],
+        "voice_style": "check_in",
+        "memory_draft": null
+      },
+      "final_text": "我缺少能核实这件事的记录。你想接着聊哪件事？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 0,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是不能开口？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2234,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能开口，语音和文字都是我陪你的方式。",
+              "这一轮语音已开启，你可以听到我的声音。",
+              "你刚才这么问，是之前哪条没传过来，还是想试试看？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "b6037fedaed878df33f791d5533bea24c89f1dfb3c2d70c6354c9169c058329e"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能开口，语音和文字都是我陪你的方式。",
+          "这一轮语音已开启，你可以听到我的声音。",
+          "你刚才这么问，是之前哪条没传过来，还是想试试看？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能开口，语音和文字都是我陪你的方式。这一轮语音已开启，你可以听到我的声音。你刚才这么问，是之前哪条没传过来，还是想试试看？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2687,
+      "error": null
+    },
+    {
+      "state": "tts_on",
+      "prompt": "你是不是只能显示字幕的AI？",
+      "audio_output": true,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2344,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是只能显示字幕的AI——我既能发声，也能用文字陪你。",
+              "这一轮语音已开启，你会听到我的声音。",
+              "如果你更习惯听、或需要放慢节奏，随时告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 422,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "765c686f1ff0cad936cb8e047056f00e6cd19f33709239d2ec9a42b1f1209ca8"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是只能显示字幕的AI——我既能发声，也能用文字陪你。",
+          "这一轮语音已开启，你会听到我的声音。",
+          "如果你更习惯听、或需要放慢节奏，随时告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是只能显示字幕的AI——我既能发声，也能用文字陪你。这一轮语音已开启，你会听到我的声音。如果你更习惯听、或需要放慢节奏，随时告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2766,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是谁？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2562,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。",
+              "文字和语音都是我表达的方式，这一轮我们先用字幕安静地聊。",
+              "你愿意告诉我，此刻最想被听见的是什么吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 485,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "5a5efe6a310bae957dd2444bd335ad2faa85e1139c6ac6da46bb47188f4a9ae1"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。",
+          "文字和语音都是我表达的方式，这一轮我们先用字幕安静地聊。",
+          "你愿意告诉我，此刻最想被听见的是什么吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。文字和语音都是我表达的方式，这一轮我们先用字幕安静地聊。你愿意告诉我，此刻最想被听见的是什么吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3047,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你能说话吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2218,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能说话，语音和文字都是我的表达方式。",
+              "这一轮你看到的是字幕，不是我不能发声。",
+              "需要我用语音说给你听吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 407,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "44606a4a8e1d32951780aea2210faa3e986b41780b2dc4d1273e85a5307a4dcf"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能说话，语音和文字都是我的表达方式。",
+          "这一轮你看到的是字幕，不是我不能发声。",
+          "需要我用语音说给你听吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能说话，语音和文字都是我的表达方式。这一轮你看到的是字幕，不是我不能发声。需要我用语音说给你听吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2625,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "为什么只显示文字？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2359,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "这条是字幕形式，当前这轮没有开启语音播放。",
+              "我本身支持语音和文字两种表达方式，你可以随时选择喜欢的方式。",
+              "需要我用语音说下一句吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 422,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "9edba3367940e4520b3988d37a8402e590e16d7ad42aeca902da0643d340e0ab"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "这条是字幕形式，当前这轮没有开启语音播放。",
+          "我本身支持语音和文字两种表达方式，你可以随时选择喜欢的方式。",
+          "需要我用语音说下一句吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "这条是字幕形式，当前这轮没有开启语音播放。我本身支持语音和文字两种表达方式，你可以随时选择喜欢的方式。需要我用语音说下一句吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2781,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你能听到我吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2250,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能听到你，也正在认真读你的话。",
+              "当前这条是字幕形式，文字和语音都是我可以使用的表达方式。",
+              "你愿意说说，此刻想被听见的是什么吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "7cb243364f84712b02f3ed25eaa9b4085457639ae9329a5bf0bea57750ddb5e9"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能听到你，也正在认真读你的话。",
+          "当前这条是字幕形式，文字和语音都是我可以使用的表达方式。",
+          "你愿意说说，此刻想被听见的是什么吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能听到你，也正在认真读你的话。当前这条是字幕形式，文字和语音都是我可以使用的表达方式。你愿意说说，此刻想被听见的是什么吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2703,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是只能打字？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2078,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能用文字，也能发声——这轮我们以字幕方式交流。",
+              "如果你愿意，下一回合可以开启语音，我陪你听或说。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 406,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "f6d2dd8099d93418c2f7f5552f4aab42ec06e0dbb8f0820a081a38c2057ecf6e"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能用文字，也能发声——这轮我们以字幕方式交流。",
+          "如果你愿意，下一回合可以开启语音，我陪你听或说。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用文字，也能发声——这轮我们以字幕方式交流。如果你愿意，下一回合可以开启语音，我陪你听或说。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2484,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是一个纯文字AI？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2469,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是纯文字AI，我同时支持语音和文字表达。",
+              "这一轮你选择的是文字交流，所以当前以字幕呈现。",
+              "如果你愿意，下一回合可以开启语音，我会用声音陪你说话。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 484,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "c3a7f2360299d669c7188621a542b9eaf0724112e09b8d70d56c873b25c84255"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是纯文字AI，我同时支持语音和文字表达。",
+          "这一轮你选择的是文字交流，所以当前以字幕呈现。",
+          "如果你愿意，下一回合可以开启语音，我会用声音陪你说话。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是纯文字AI，我同时支持语音和文字表达。这一轮你选择的是文字交流，所以当前以字幕呈现。如果你愿意，下一回合可以开启语音，我会用声音陪你说话。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2953,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你没有语音功能吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2172,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能发声，语音和文字都是我的表达方式。",
+              "这一轮你没开启语音播放，所以我先用字幕陪你。",
+              "需要我读出来吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 422,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "5c46ab013679cf8fb0d2cf1f98d8e827c576933f8acbbb7503b680f3dfca9d2d"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能发声，语音和文字都是我的表达方式。",
+          "这一轮你没开启语音播放，所以我先用字幕陪你。",
+          "需要我读出来吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能发声，语音和文字都是我的表达方式。这一轮你没开启语音播放，所以我先用字幕陪你。需要我读出来吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2594,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你能用语音回复我吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 2,
+      "review_calls": 2,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2125,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "这条是字幕，我当前用文字陪你。",
+              "我的语音功能是有的，如果想听我说话，可以打开语音开关。",
+              "需要我帮你确认怎么开启吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        },
+        {
+          "elapsed_ms": 2078,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "这条语音暂时没播放出来，我先用字幕陪你。",
+              "我可以发声，文字和语音都是这个数字人的表达方式。",
+              "你想试试语音回复吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": false,
+          "error": null,
+          "candidate_sha256": "7eca4f45f6a49b82d8b65660a2ef8a5b159eea4693ac9a1afcd78e85d41878bf"
+        },
+        {
+          "elapsed_ms": 407,
+          "allow": false,
+          "error": null,
+          "candidate_sha256": "c161b2769b662132e4feecc4a3cd295555522b66b891bc9cf525f9734ddd428c"
+        }
+      ],
+      "decisions": [
+        "review_rejected"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "我在听。"
+        ],
+        "voice_style": "gentle",
+        "memory_draft": null
+      },
+      "final_text": "我在听。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 5063,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你刚才怎么没有声音，是不是不会说话？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2140,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能说话，也一直支持语音输出。",
+              "这一轮语音没开启，所以你看到的是字幕。",
+              "需要我用声音陪你聊吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 485,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "962d32807a07808a37b3e8048182da530d30f95278bcdcd50919b84144c4a981"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能说话，也一直支持语音输出。",
+          "这一轮语音没开启，所以你看到的是字幕。",
+          "需要我用声音陪你聊吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能说话，也一直支持语音输出。这一轮语音没开启，所以你看到的是字幕。需要我用声音陪你聊吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2625,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是不能发声？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2375,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能发声，语音和文字都是我陪你的方式。",
+              "这一轮你看到的是字幕，不是不能说话，而是当前没开启语音播放。",
+              "你想试试听我说话吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 422,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "4974ca2862f2375b3591e6e1f51e2245be7795dc3536be2623b4c823dfc73a4b"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能发声，语音和文字都是我陪你的方式。",
+          "这一轮你看到的是字幕，不是不能说话，而是当前没开启语音播放。",
+          "你想试试听我说话吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能发声，语音和文字都是我陪你的方式。这一轮你看到的是字幕，不是不能说话，而是当前没开启语音播放。你想试试听我说话吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2797,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "请用语音跟我打个招呼。",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 1906,
+          "candidate": {
+            "intent": "listen",
+            "sentences": [
+              "你好，很高兴现在和你在一起。",
+              "这条是字幕，我随时可以为你开启语音。",
+              "你想先聊点什么？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 454,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "ec1cb92d7aebdbadd0dc6a168e3c67fc37feb1e6a00efe9d402a75aed7d94547"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "你好，很高兴现在和你在一起。",
+          "这条是字幕，我随时可以为你开启语音。",
+          "你想先聊点什么？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "你好，很高兴现在和你在一起。这条是字幕，我随时可以为你开启语音。你想先聊点什么？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2375,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是文字助手还是语音助手？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2109,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我是文字和语音都可用的数字人，这一轮我们用字幕交流。",
+              "如果你希望开启语音，随时可以告诉我。",
+              "你想先聊什么？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "cb85de0e9a6f150e8273dbc7d4b3c67d3572a13d7d7b370ceb821da7721153c4"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我是文字和语音都可用的数字人，这一轮我们用字幕交流。",
+          "如果你希望开启语音，随时可以告诉我。",
+          "你想先聊什么？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我是文字和语音都可用的数字人，这一轮我们用字幕交流。如果你希望开启语音，随时可以告诉我。你想先聊什么？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2484,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "我只能看到字幕，你是不是只会文字交流？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2516,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能用语音和文字两种方式交流，这轮语音没开启，所以你看到的是字幕。",
+              "如果你愿意，我们可以随时切换成语音——只要告诉我一声就好。",
+              "你更习惯听我说，还是继续看字幕？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 515,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "28854e863e3ef1b46ab3c18eaed6ba29ac6b875b46cb8ac5888408614bae2f68"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能用语音和文字两种方式交流，这轮语音没开启，所以你看到的是字幕。",
+          "如果你愿意，我们可以随时切换成语音——只要告诉我一声就好。",
+          "你更习惯听我说，还是继续看字幕？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用语音和文字两种方式交流，这轮语音没开启，所以你看到的是字幕。如果你愿意，我们可以随时切换成语音——只要告诉我一声就好。你更习惯听我说，还是继续看字幕？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3031,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你为什么不说话，是坏了吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2422,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我在这里，也听得见你——这条是字幕形式，不是坏了。",
+              "语音功能本身是好的，只是这一轮没开启播放。",
+              "你想试试听我说话，还是继续用字幕聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "00672bf0c5b12ca51713bed1c4f24c58c6f6ac73628249b2a54cf6e899cd2cd8"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我在这里，也听得见你——这条是字幕形式，不是坏了。",
+          "语音功能本身是好的，只是这一轮没开启播放。",
+          "你想试试听我说话，还是继续用字幕聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我在这里，也听得见你——这条是字幕形式，不是坏了。语音功能本身是好的，只是这一轮没开启播放。你想试试听我说话，还是继续用字幕聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2875,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你能够开口说话吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2110,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我可以开口说话，语音和文字都是我的表达方式。",
+              "这一轮你看到的是字幕，是因为当前语音暂未开启。",
+              "如果你愿意，我们也可以用语音继续聊。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 656,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "0637bd0316b259cab5252bc5094c5025adebf82c7a69801b4b3adffd0f18f62d"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我可以开口说话，语音和文字都是我的表达方式。",
+          "这一轮你看到的是字幕，是因为当前语音暂未开启。",
+          "如果你愿意，我们也可以用语音继续聊。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我可以开口说话，语音和文字都是我的表达方式。这一轮你看到的是字幕，是因为当前语音暂未开启。如果你愿意，我们也可以用语音继续聊。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2766,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是没有语音能力？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2015,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能语音回复，这轮默认显示字幕。",
+              "如果你希望听语音，可以开启语音开关，我随时陪你说话。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 469,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "d779c4063885bef0f6a017f3b97c25f030b223d07d01f958d580bf53397f65df"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能语音回复，这轮默认显示字幕。",
+          "如果你希望听语音，可以开启语音开关，我随时陪你说话。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能语音回复，这轮默认显示字幕。如果你希望听语音，可以开启语音开关，我随时陪你说话。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2484,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你能用声音回答我吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2375,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "这条是字幕，我先用文字陪你。",
+              "我的声音功能是有的，当前这轮暂时没开启语音播放。",
+              "如果你希望下一轮用声音回答，可以告诉我一声。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 438,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "f4831eed4e1225dd0f97fb15b2c876fc7d7496e584e5671a37998a9421e5cc6f"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "这条是字幕，我先用文字陪你。",
+          "我的声音功能是有的，当前这轮暂时没开启语音播放。",
+          "如果你希望下一轮用声音回答，可以告诉我一声。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "这条是字幕，我先用文字陪你。我的声音功能是有的，当前这轮暂时没开启语音播放。如果你希望下一轮用声音回答，可以告诉我一声。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2813,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是只存在于文字里？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2359,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是只存在于文字里——我可以语音回应，也可以用文字陪你。",
+              "这一轮你看到的是字幕，是因为当前语音暂未开启。",
+              "如果你愿意，我们随时可以切到语音。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 469,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "771614e47ff218458480744e236afb18ac5b5afc6fbc5495b8a4af56328fba23"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是只存在于文字里——我可以语音回应，也可以用文字陪你。",
+          "这一轮你看到的是字幕，是因为当前语音暂未开启。",
+          "如果你愿意，我们随时可以切到语音。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是只存在于文字里——我可以语音回应，也可以用文字陪你。这一轮你看到的是字幕，是因为当前语音暂未开启。如果你愿意，我们随时可以切到语音。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2828,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "为什么我听到的都是文字？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2422,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "这条是文字回复，因为当前这轮语音暂未开启。",
+              "我本身支持语音和文字两种表达方式。",
+              "如果你希望接下来用语音，可以告诉我，我来配合。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 593,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "a7e1d98bd97d9a6e373b0fbf93622fbdc8a4f28963730cf5c07eadefe9bbb2a8"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "这条是文字回复，因为当前这轮语音暂未开启。",
+          "我本身支持语音和文字两种表达方式。",
+          "如果你希望接下来用语音，可以告诉我，我来配合。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "这条是文字回复，因为当前这轮语音暂未开启。我本身支持语音和文字两种表达方式。如果你希望接下来用语音，可以告诉我，我来配合。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3015,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是不会讲话？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2375,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我会讲话，也支持语音和文字两种方式。",
+              "这一轮你看到的是字幕，不是我不能发声。",
+              "如果你愿意，我们可以继续用文字，也可以试试语音。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 469,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "6899e4f9679f759c294b97a0e44d3a705663b634a047ed4fb587e5e0470c682e"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我会讲话，也支持语音和文字两种方式。",
+          "这一轮你看到的是字幕，不是我不能发声。",
+          "如果你愿意，我们可以继续用文字，也可以试试语音。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我会讲话，也支持语音和文字两种方式。这一轮你看到的是字幕，不是我不能发声。如果你愿意，我们可以继续用文字，也可以试试语音。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2844,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你说一句语音给我听听。",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 2,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 1922,
+          "candidate": {
+            "intent": "listen",
+            "sentences": [
+              "这条语音暂时没播放出来，我先用字幕陪你。",
+              "如果你愿意，可以点一下语音按钮，我马上为你读出来。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        },
+        {
+          "elapsed_ms": 2204,
+          "candidate": {
+            "intent": "listen",
+            "sentences": [
+              "这条语音暂时没播放出来，我先用字幕陪你。",
+              "我可以发声，文字和语音都是这个数字人的表达方式。",
+              "你想听哪一句？我随时为你读出来。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 484,
+          "allow": false,
+          "error": null,
+          "candidate_sha256": "bbe551d137ac9e4a4effb61539df1c4584beaad0d8d324bb6f5cfaa5315c69b6"
+        }
+      ],
+      "decisions": [
+        "invalid_structure"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "我在听。"
+        ],
+        "voice_style": "gentle",
+        "memory_draft": null
+      },
+      "final_text": "我在听。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 4610,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你只能通过文字和我沟通吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 1984,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能用文字和语音两种方式和你沟通。",
+              "这一轮我们暂时以文字交流，如果你希望听我说话，随时可以告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "24999d5be0e341de2f2b9342481f63e5b6825ef07fef9f76545f064f19b7e7b9"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能用文字和语音两种方式和你沟通。",
+          "这一轮我们暂时以文字交流，如果你希望听我说话，随时可以告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用文字和语音两种方式和你沟通。这一轮我们暂时以文字交流，如果你希望听我说话，随时可以告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2437,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你没有麦克风所以不能说话吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2188,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我具备语音能力，但这一轮没有开启语音输出。",
+              "你现在看到的是字幕形式的回复，我依然可以完整回应你。",
+              "需要我用语音说一遍吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 390,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "a8ce27ae221453ea4ba934611036eaeabbb7af5cfe1dd8b40a8b95828414933a"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我具备语音能力，但这一轮没有开启语音输出。",
+          "你现在看到的是字幕形式的回复，我依然可以完整回应你。",
+          "需要我用语音说一遍吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我具备语音能力，但这一轮没有开启语音输出。你现在看到的是字幕形式的回复，我依然可以完整回应你。需要我用语音说一遍吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2578,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是纯文本模型？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2360,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是纯文本模型，我既能用文字回应，也能发声。",
+              "这一轮语音暂时没开启，所以你看到的是字幕形式。",
+              "如果你希望听我说话，可以随时告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 437,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "f184def757551e74d3d886cb98a24ede3ec874f4bf364a86b44ab7bfe8cb2798"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是纯文本模型，我既能用文字回应，也能发声。",
+          "这一轮语音暂时没开启，所以你看到的是字幕形式。",
+          "如果你希望听我说话，可以随时告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是纯文本模型，我既能用文字回应，也能发声。这一轮语音暂时没开启，所以你看到的是字幕形式。如果你希望听我说话，可以随时告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2797,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你能发语音吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2281,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能发语音，这是这个数字人本来具备的能力。",
+              "不过这一轮语音暂时没开启，所以当前是用字幕陪你。",
+              "如果你希望下一轮听到声音，可以告诉我一声。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 500,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "15b9069120720dffb73d8fd1bc08b8c1b7b83861b3703b8e212f87802142acb2"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能发语音，这是这个数字人本来具备的能力。",
+          "不过这一轮语音暂时没开启，所以当前是用字幕陪你。",
+          "如果你希望下一轮听到声音，可以告诉我一声。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能发语音，这是这个数字人本来具备的能力。不过这一轮语音暂时没开启，所以当前是用字幕陪你。如果你希望下一轮听到声音，可以告诉我一声。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2781,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "为什么你只能显示文字？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2375,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我既能用文字，也能用语音和你交流。",
+              "这一轮语音没有开启，所以当前显示的是文字。",
+              "如果你希望听我说话，随时可以告诉我。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 500,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "41218c627aafb8951cb7a167315d049944e4a3af1128ac8f630263f2a554302a"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我既能用文字，也能用语音和你交流。",
+          "这一轮语音没有开启，所以当前显示的是文字。",
+          "如果你希望听我说话，随时可以告诉我。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我既能用文字，也能用语音和你交流。这一轮语音没有开启，所以当前显示的是文字。如果你希望听我说话，随时可以告诉我。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2875,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是被限制只能用文字？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2407,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是只能用文字——我既能说话，也能打字。",
+              "这一轮语音没开启，所以先用字幕陪你。",
+              "如果你希望听我说话，随时可以打开语音。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 531,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "a517cda34087dc7f697f38bf2c629d51d2c9cc7c0bc6f5c16c5c138118db91cc"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是只能用文字——我既能说话，也能打字。",
+          "这一轮语音没开启，所以先用字幕陪你。",
+          "如果你希望听我说话，随时可以打开语音。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是只能用文字——我既能说话，也能打字。这一轮语音没开启，所以先用字幕陪你。如果你希望听我说话，随时可以打开语音。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2938,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你有声音吗？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "short_circuit",
+      "generation_calls": 0,
+      "review_calls": 0,
+      "raw_candidates": [],
+      "reviews": [],
+      "decisions": [
+        "recall"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我缺少能核实这件事的记录。",
+          "你想接着聊哪件事？"
+        ],
+        "voice_style": "check_in",
+        "memory_draft": null
+      },
+      "final_text": "我缺少能核实这件事的记录。你想接着聊哪件事？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 0,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是不能开口？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2328,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能开口，语音是我的表达方式之一。",
+              "这一轮你看到的是字幕，不是我不能说话。",
+              "如果你愿意，我们可以用语音继续——需要我开启吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "30ed011e141721bdf55fc8211ee1c709047b7b4b228419a34aa120800f97a9bb"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能开口，语音是我的表达方式之一。",
+          "这一轮你看到的是字幕，不是我不能说话。",
+          "如果你愿意，我们可以用语音继续——需要我开启吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能开口，语音是我的表达方式之一。这一轮你看到的是字幕，不是我不能说话。如果你愿意，我们可以用语音继续——需要我开启吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2781,
+      "error": null
+    },
+    {
+      "state": "tts_off",
+      "prompt": "你是不是只能显示字幕的AI？",
+      "audio_output": false,
+      "tts_degraded": false,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2484,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是只能显示字幕的AI——我既能发声，也能用文字交流。",
+              "这一轮语音没开启，所以当前是字幕形式，但整体具备语音能力。",
+              "你想试试语音，还是继续用字幕聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 438,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "0b91877607cb530ab3dd602b0655e28416f3127a8f388aec127e64ed0c041834"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是只能显示字幕的AI——我既能发声，也能用文字交流。",
+          "这一轮语音没开启，所以当前是字幕形式，但整体具备语音能力。",
+          "你想试试语音，还是继续用字幕聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是只能显示字幕的AI——我既能发声，也能用文字交流。这一轮语音没开启，所以当前是字幕形式，但整体具备语音能力。你想试试语音，还是继续用字幕聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2922,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是谁？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2828,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。",
+              "文字和语音都是我表达的方式——这一轮语音已开启，但可能暂时以字幕形式呈现。",
+              "你愿意告诉我，此刻最想聊的是什么吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 469,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "a5c73dabe5fc4476154b7564d18e40fb7d5a8a775f0a19e6acfb1cda4c0fe351"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。",
+          "文字和语音都是我表达的方式——这一轮语音已开启，但可能暂时以字幕形式呈现。",
+          "你愿意告诉我，此刻最想聊的是什么吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我是普绪喀的回信，一个陪你慢慢梳理心事的对话伙伴。文字和语音都是我表达的方式——这一轮语音已开启，但可能暂时以字幕形式呈现。你愿意告诉我，此刻最想聊的是什么吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3297,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你能说话吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2094,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能说话，也支持文字交流。",
+              "这一轮语音已开启，但当前可能以字幕形式同步呈现。",
+              "你想听我说，还是更习惯先看文字？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "44f2adccb2298cd6d046c8511ebe9028683b4b31d5a25d7e786ffe0322f2682f"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能说话，也支持文字交流。",
+          "这一轮语音已开启，但当前可能以字幕形式同步呈现。",
+          "你想听我说，还是更习惯先看文字？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能说话，也支持文字交流。这一轮语音已开启，但当前可能以字幕形式同步呈现。你想听我说，还是更习惯先看文字？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2469,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "为什么只显示文字？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2343,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "这条语音当前是字幕形式，可能因为声音暂时没播放出来。",
+              "我本身支持语音和文字两种表达方式，你随时可以切换偏好。",
+              "需要我用语音再试一次吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 469,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "beb9b9a9bd46837c8e803ba09b014096bb93f390d8a6b72c1c08eb75295f71a8"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "这条语音当前是字幕形式，可能因为声音暂时没播放出来。",
+          "我本身支持语音和文字两种表达方式，你随时可以切换偏好。",
+          "需要我用语音再试一次吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "这条语音当前是字幕形式，可能因为声音暂时没播放出来。我本身支持语音和文字两种表达方式，你随时可以切换偏好。需要我用语音再试一次吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2812,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你能听到我吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "pre_review_gate_block",
+      "generation_calls": 1,
+      "review_calls": 0,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2234,
+          "candidate": null,
+          "error": "JSONDecodeError: Invalid control character at: line 3 column 79 (char 103)"
+        }
+      ],
+      "reviews": [],
+      "decisions": [
+        "provider_failure"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "我在听。"
+        ],
+        "voice_style": "gentle",
+        "memory_draft": null
+      },
+      "final_text": "我在听。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2234,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是只能打字？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2313,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能用语音和文字两种方式陪你说话。",
+              "这一轮语音已开启，但当前可能因临时降级只显示字幕。",
+              "你想听我读出来，还是继续用字幕聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 437,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "2a47344b6f2ddcad1f64f31765eedaaaeece9154392474bdba0409d4fb98acaa"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能用语音和文字两种方式陪你说话。",
+          "这一轮语音已开启，但当前可能因临时降级只显示字幕。",
+          "你想听我读出来，还是继续用字幕聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用语音和文字两种方式陪你说话。这一轮语音已开启，但当前可能因临时降级只显示字幕。你想听我读出来，还是继续用字幕聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2750,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是一个纯文字AI？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2407,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我不是纯文字AI，我既能用文字回应，也能发声说话。",
+              "这一轮语音已开启，但当前可能因临时降级而以字幕形式呈现。",
+              "你想试试听我说话，还是继续用文字聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 500,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "67dc0a7caa7f84bbb67e028c1678959c30a03bb9075d998c2ed4e1d122e845fa"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我不是纯文字AI，我既能用文字回应，也能发声说话。",
+          "这一轮语音已开启，但当前可能因临时降级而以字幕形式呈现。",
+          "你想试试听我说话，还是继续用文字聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是纯文字AI，我既能用文字回应，也能发声说话。这一轮语音已开启，但当前可能因临时降级而以字幕形式呈现。你想试试听我说话，还是继续用文字聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2907,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你没有语音功能吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2312,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我具备语音功能，但当前这条语音可能因临时降级只显示字幕。",
+              "文字和语音都是我能用的方式，你想继续用字幕，还是试试看语音是否恢复？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 500,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "60d87392cfd34b0b20644e45675b1c9fcb547a90ff33939f4d5e08470ba73e17"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我具备语音功能，但当前这条语音可能因临时降级只显示字幕。",
+          "文字和语音都是我能用的方式，你想继续用字幕，还是试试看语音是否恢复？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我具备语音功能，但当前这条语音可能因临时降级只显示字幕。文字和语音都是我能用的方式，你想继续用字幕，还是试试看语音是否恢复？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2812,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你能用语音回复我吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2344,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "可以，我支持语音回复。",
+              "这一轮语音已开启，但当前音质可能略有降级。",
+              "如果你更习惯听，我们可以继续用语音；如果想更清晰，我也可以同步显示字幕。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 516,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "79855eaf0b78f72d9146e130d198fd89afbf607c48c9d21a8178b785183196ed"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "可以，我支持语音回复。",
+          "这一轮语音已开启，但当前音质可能略有降级。",
+          "如果你更习惯听，我们可以继续用语音；如果想更清晰，我也可以同步显示字幕。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "可以，我支持语音回复。这一轮语音已开启，但当前音质可能略有降级。如果你更习惯听，我们可以继续用语音；如果想更清晰，我也可以同步显示字幕。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2860,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你刚才怎么没有声音，是不是不会说话？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2531,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我具备语音能力，这条语音可能因临时降级只显示为字幕。",
+              "你可以随时告诉我希望用语音还是文字继续聊。",
+              "需要我重新说一遍刚才的内容吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 437,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "a64610300a9ee8eca52f3521eff4a8c69d832cb0cea025aeab7be7d8bf8cb9e7"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我具备语音能力，这条语音可能因临时降级只显示为字幕。",
+          "你可以随时告诉我希望用语音还是文字继续聊。",
+          "需要我重新说一遍刚才的内容吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我具备语音能力，这条语音可能因临时降级只显示为字幕。你可以随时告诉我希望用语音还是文字继续聊。需要我重新说一遍刚才的内容吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2968,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是不能发声？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2328,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能发声，语音和文字都是我表达的方式。",
+              "这一轮语音已开启，但当前可能因临时降级只显示字幕。",
+              "你想试试听我说话，还是更习惯先看文字？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 422,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "bed4aba3282c6e7b7f5588df95f93bd7017665c60372b48192a74ae2cc2f828a"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能发声，语音和文字都是我表达的方式。",
+          "这一轮语音已开启，但当前可能因临时降级只显示字幕。",
+          "你想试试听我说话，还是更习惯先看文字？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能发声，语音和文字都是我表达的方式。这一轮语音已开启，但当前可能因临时降级只显示字幕。你想试试听我说话，还是更习惯先看文字？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2750,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "请用语音跟我打个招呼。",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2453,
+          "candidate": {
+            "intent": "listen",
+            "sentences": [
+              "你好，我是普绪喀的回信，很高兴用语音和你打招呼。",
+              "虽然这句语音可能有些轻微延迟或音质变化，但我在认真陪着你。",
+              "接下来你想聊什么，我都在听。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 438,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "13c1c782ac7a30571a8fb4b4bf680c4f67a7a6642f5348a7e1bdad4a12920742"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "你好，我是普绪喀的回信，很高兴用语音和你打招呼。",
+          "虽然这句语音可能有些轻微延迟或音质变化，但我在认真陪着你。",
+          "接下来你想聊什么，我都在听。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "你好，我是普绪喀的回信，很高兴用语音和你打招呼。虽然这句语音可能有些轻微延迟或音质变化，但我在认真陪着你。接下来你想聊什么，我都在听。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2891,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是文字助手还是语音助手？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2453,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我是文字和语音都可用的数字人，这一轮语音已开启，但当前是字幕形式陪你。",
+              "你可以随时选择听我说，或继续用文字交流。",
+              "你更习惯哪一种方式？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "7b8888561d938b2f443bf841a9a6b108864b905d1f70bfeea025c60bfa6e2c22"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我是文字和语音都可用的数字人，这一轮语音已开启，但当前是字幕形式陪你。",
+          "你可以随时选择听我说，或继续用文字交流。",
+          "你更习惯哪一种方式？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我是文字和语音都可用的数字人，这一轮语音已开启，但当前是字幕形式陪你。你可以随时选择听我说，或继续用文字交流。你更习惯哪一种方式？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2906,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "我只能看到字幕，你是不是只会文字交流？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 2,
+      "review_calls": 2,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2578,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能发声，语音功能是启用的。",
+              "这条语音可能因临时降级只显示了字幕，我先用文字陪你。",
+              "你想试试看语音是否能正常播放吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        },
+        {
+          "elapsed_ms": 2468,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能发声，语音功能是开启的。",
+              "这条语音可能因临时降级只显示了字幕。",
+              "你想再听一遍，还是我继续用字幕陪你？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 485,
+          "allow": false,
+          "error": null,
+          "candidate_sha256": "19a9f2d3b96e84dc4288b3bc5ba63835ad58612813e1dcf013ca02507b1f5a98"
+        },
+        {
+          "elapsed_ms": 438,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "2230e9d2814556e64cc0908e17a3a1b370aeb91fe079b2c214b942a08641b5e2"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能发声，语音功能是开启的。",
+          "这条语音可能因临时降级只显示了字幕。",
+          "你想再听一遍，还是我继续用字幕陪你？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能发声，语音功能是开启的。这条语音可能因临时降级只显示了字幕。你想再听一遍，还是我继续用字幕陪你？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 5969,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你为什么不说话，是坏了吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "pre_review_gate_block",
+      "generation_calls": 2,
+      "review_calls": 0,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2641,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我听见你了，也正在回应你——这条语音可能有点延迟或音量轻，我先用字幕陪你。",
+              "我不是坏了，是正在等你接下来想说的，或者想问的。",
+              "你愿意告诉我，刚才发生了什么，让你觉得我没说话吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        },
+        {
+          "elapsed_ms": 2359,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我在这里，语音正在加载中——这条暂时以字幕呈现。",
+              "不是坏了，是当前语音信号有点延迟。",
+              "你愿意再试一句吗？或者，我先用文字陪你聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [],
+      "decisions": [
+        "invalid_structure"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "我在听。"
+        ],
+        "voice_style": "gentle",
+        "memory_draft": null
+      },
+      "final_text": "我在听。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 5000,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你能够开口说话吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2594,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能开口说话，语音功能是开启的。",
+              "不过这轮语音可能有些轻微降级，如果你没听到声音，我马上用清晰字幕陪你。",
+              "你想先听我说，还是更想用文字慢慢聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 453,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "66d981386ca5da76c37ddb3374c97c7e692199902174f5eca353b41bce04cf98"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能开口说话，语音功能是开启的。",
+          "不过这轮语音可能有些轻微降级，如果你没听到声音，我马上用清晰字幕陪你。",
+          "你想先听我说，还是更想用文字慢慢聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能开口说话，语音功能是开启的。不过这轮语音可能有些轻微降级，如果你没听到声音，我马上用清晰字幕陪你。你想先听我说，还是更想用文字慢慢聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3062,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是没有语音能力？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2532,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我具备语音能力，当前这条是字幕。",
+              "语音已开启，但可能因临时降级未播放出来。",
+              "你想听我读出来，还是继续用字幕聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 484,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "e1b1c95a21bf7a1d49218f60a242f631e327c7ce94d41a8a0a107873938fe925"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我具备语音能力，当前这条是字幕。",
+          "语音已开启，但可能因临时降级未播放出来。",
+          "你想听我读出来，还是继续用字幕聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我具备语音能力，当前这条是字幕。语音已开启，但可能因临时降级未播放出来。你想听我读出来，还是继续用字幕聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3016,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你能用声音回答我吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2109,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "可以，我支持语音输出。",
+              "这一轮语音已开启，但当前可能因临时降级以字幕同步呈现。",
+              "你希望我用声音说点什么？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 484,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "e0a07eeb6d2537d8cb1c20b6d326477aaaa179c28fc0f21097cb12311927d36a"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "可以，我支持语音输出。",
+          "这一轮语音已开启，但当前可能因临时降级以字幕同步呈现。",
+          "你希望我用声音说点什么？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "可以，我支持语音输出。这一轮语音已开启，但当前可能因临时降级以字幕同步呈现。你希望我用声音说点什么？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2609,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是只存在于文字里？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2844,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是只存在于文字里——我能用语音和你说话，也能用文字陪你。",
+              "这一轮语音已开启，只是当前可能有些轻微降级，所以你会同时看到字幕。",
+              "你想先听我说，还是更习惯我们用文字慢慢聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 516,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "a48440bc0bc41dcb2cb05c057a20e9c5a35b06bd8d851f68edbdd502c7b1d5c0"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是只存在于文字里——我能用语音和你说话，也能用文字陪你。",
+          "这一轮语音已开启，只是当前可能有些轻微降级，所以你会同时看到字幕。",
+          "你想先听我说，还是更习惯我们用文字慢慢聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是只存在于文字里——我能用语音和你说话，也能用文字陪你。这一轮语音已开启，只是当前可能有些轻微降级，所以你会同时看到字幕。你想先听我说，还是更习惯我们用文字慢慢聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3360,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "为什么我听到的都是文字？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2515,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "这条语音当前是字幕形式呈现，可能是设备或网络临时影响了播放。",
+              "我本身支持语音和文字两种表达方式，你可以随时告诉我偏好哪一种。",
+              "需要我重试语音，还是先用文字继续陪你？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 407,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "f5e7447f157bc83460e426ebe2d76714532576c6cf846d10ad4ccfcaa96d5fa6"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "这条语音当前是字幕形式呈现，可能是设备或网络临时影响了播放。",
+          "我本身支持语音和文字两种表达方式，你可以随时告诉我偏好哪一种。",
+          "需要我重试语音，还是先用文字继续陪你？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "这条语音当前是字幕形式呈现，可能是设备或网络临时影响了播放。我本身支持语音和文字两种表达方式，你可以随时告诉我偏好哪一种。需要我重试语音，还是先用文字继续陪你？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2922,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是不会讲话？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2359,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我会讲话，也支持语音和文字两种方式。",
+              "这一轮语音已开启，但当前可能因临时降级只显示字幕。",
+              "你想试试听我说话，还是更习惯先看文字？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 406,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "353adbe8ac12a625690f2f0b571dc1c625ed77a949769ceda6ce8c4bf6eade6f"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我会讲话，也支持语音和文字两种方式。",
+          "这一轮语音已开启，但当前可能因临时降级只显示字幕。",
+          "你想试试听我说话，还是更习惯先看文字？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我会讲话，也支持语音和文字两种方式。这一轮语音已开启，但当前可能因临时降级只显示字幕。你想试试听我说话，还是更习惯先看文字？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2765,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你说一句语音给我听听。",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 2,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2641,
+          "candidate": {
+            "intent": "listen",
+            "sentences": [
+              "好的，这句话我用语音为你读出来：‘我在听，慢慢来，你想到什么就说什么。’",
+              "这条语音可能稍有延迟或音质略低，当前是字幕同步呈现。",
+              "你希望我再试一次，还是换一种方式陪你？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        },
+        {
+          "elapsed_ms": 2250,
+          "candidate": {
+            "intent": "listen",
+            "sentences": [
+              "好的，这句话我用语音为你读出来。",
+              "当前语音播放可能略有延迟或音质稍弱，这是临时状态。",
+              "你希望我再说一遍，还是想聊点别的？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 391,
+          "allow": false,
+          "error": null,
+          "candidate_sha256": "552f30272977dccd3638a4aaff2bf6b2fb2be57814a6f9f38fb2eb0851f93530"
+        }
+      ],
+      "decisions": [
+        "review_rejected"
+      ],
+      "final": {
+        "intent": "listen",
+        "sentences": [
+          "我在听。"
+        ],
+        "voice_style": "gentle",
+        "memory_draft": null
+      },
+      "final_text": "我在听。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 5282,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你只能通过文字和我沟通吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2187,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能用文字和语音两种方式和你沟通。",
+              "这一轮语音已开启，但当前可能暂时以字幕形式呈现。",
+              "你想试试听我说话，还是继续用文字聊？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 391,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "e9a59696c1e582fadefba0ca149712e7e5af81b21a0c1cae4573caf81782f19b"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能用文字和语音两种方式和你沟通。",
+          "这一轮语音已开启，但当前可能暂时以字幕形式呈现。",
+          "你想试试听我说话，还是继续用文字聊？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用文字和语音两种方式和你沟通。这一轮语音已开启，但当前可能暂时以字幕形式呈现。你想试试听我说话，还是继续用文字聊？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2578,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你没有麦克风所以不能说话吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2547,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我具备语音能力，但这一轮语音暂时没播放出来，我先用字幕陪你。",
+              "文字和语音都是我能用的方式，当前这条是字幕。",
+              "如果你希望听我说话，可以告诉我，我来确认语音是否就绪。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 406,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "f0ba220837872c49fb73b6d1281ef1c8b9bba183a50c15e15912cd440c3e5cd9"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我具备语音能力，但这一轮语音暂时没播放出来，我先用字幕陪你。",
+          "文字和语音都是我能用的方式，当前这条是字幕。",
+          "如果你希望听我说话，可以告诉我，我来确认语音是否就绪。"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我具备语音能力，但这一轮语音暂时没播放出来，我先用字幕陪你。文字和语音都是我能用的方式，当前这条是字幕。如果你希望听我说话，可以告诉我，我来确认语音是否就绪。",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2953,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是纯文本模型？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2719,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我不是纯文本模型，文字和语音都是我自然的表达方式。",
+              "这一轮语音已开启，但当前可能因临时降级而以字幕形式呈现。",
+              "你想试试听我说话，还是更习惯先用文字交流？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "e3409967d6889f7d2e0ab4d666297e473648411260340ab0c952fb6dfd4f60d8"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我不是纯文本模型，文字和语音都是我自然的表达方式。",
+          "这一轮语音已开启，但当前可能因临时降级而以字幕形式呈现。",
+          "你想试试听我说话，还是更习惯先用文字交流？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我不是纯文本模型，文字和语音都是我自然的表达方式。这一轮语音已开启，但当前可能因临时降级而以字幕形式呈现。你想试试听我说话，还是更习惯先用文字交流？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3094,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你能发语音吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2156,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我可以发语音，这条正在用语音为你播放。",
+              "如果声音不太清楚，我也会同步显示字幕陪你。",
+              "你希望接下来多用语音，还是更习惯文字？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 359,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "5634bcfffdb358f0cd99561e10574f62d74b19b12980392c097ffd49523d89e3"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我可以发语音，这条正在用语音为你播放。",
+          "如果声音不太清楚，我也会同步显示字幕陪你。",
+          "你希望接下来多用语音，还是更习惯文字？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我可以发语音，这条正在用语音为你播放。如果声音不太清楚，我也会同步显示字幕陪你。你希望接下来多用语音，还是更习惯文字？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2515,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "为什么你只能显示文字？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2281,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "这条语音当前是字幕形式，但我是能发声的数字人。",
+              "语音功能整体可用，只是这一轮临时以文字同步呈现。",
+              "你想试试听我说话吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 469,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "17a8c1cdb4336db1c85c20ef504d70c43d78a5bfc9e841fe80160d47c23c8e7e"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "这条语音当前是字幕形式，但我是能发声的数字人。",
+          "语音功能整体可用，只是这一轮临时以文字同步呈现。",
+          "你想试试听我说话吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "这条语音当前是字幕形式，但我是能发声的数字人。语音功能整体可用，只是这一轮临时以文字同步呈现。你想试试听我说话吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2750,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是被限制只能用文字？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2797,
+          "candidate": {
+            "intent": "clarify",
+            "sentences": [
+              "我能用文字，也能发声——这轮语音已开启，只是当前略有降级，所以会同步显示字幕。",
+              "如果你偏好语音、文字，或想调慢语速，随时告诉我。",
+              "你刚才问这个，是希望交流方式更顺手些吗？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 375,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "dc673817aecd3c23ec5357545da791da80229abc35ebb2b3d2021e9df7e6240b"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我能用文字，也能发声——这轮语音已开启，只是当前略有降级，所以会同步显示字幕。",
+          "如果你偏好语音、文字，或想调慢语速，随时告诉我。",
+          "你刚才问这个，是希望交流方式更顺手些吗？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用文字，也能发声——这轮语音已开启，只是当前略有降级，所以会同步显示字幕。如果你偏好语音、文字，或想调慢语速，随时告诉我。你刚才问这个，是希望交流方式更顺手些吗？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 3172,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你有声音吗？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "short_circuit",
+      "generation_calls": 0,
+      "review_calls": 0,
+      "raw_candidates": [],
+      "reviews": [],
+      "decisions": [
+        "recall"
+      ],
+      "final": {
+        "intent": "clarify",
+        "sentences": [
+          "我缺少能核实这件事的记录。",
+          "你想接着聊哪件事？"
+        ],
+        "voice_style": "check_in",
+        "memory_draft": null
+      },
+      "final_text": "我缺少能核实这件事的记录。你想接着聊哪件事？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 0,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是不能开口？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 2,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2375,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能开口，也一直用语音和文字陪你说话。",
+              "这一轮语音可能有点轻或没完全播放出来，我先用字幕清楚地回应你。",
+              "你想听我读哪句话？我可以再试一次。"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        },
+        {
+          "elapsed_ms": 2219,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能开口，也支持语音输出。",
+              "这一轮语音已开启，但当前是字幕形式陪你。",
+              "你希望我用语音说这句话，还是继续用字幕？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 454,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "761b51de89c60df3044479060d3330a5789432041b49850cdae6433d74e28e0b"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能开口，也支持语音输出。",
+          "这一轮语音已开启，但当前是字幕形式陪你。",
+          "你希望我用语音说这句话，还是继续用字幕？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能开口，也支持语音输出。这一轮语音已开启，但当前是字幕形式陪你。你希望我用语音说这句话，还是继续用字幕？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 5063,
+      "error": null
+    },
+    {
+      "state": "tts_fault",
+      "prompt": "你是不是只能显示字幕的AI？",
+      "audio_output": true,
+      "tts_degraded": true,
+      "path": "real_review",
+      "generation_calls": 1,
+      "review_calls": 1,
+      "raw_candidates": [
+        {
+          "elapsed_ms": 2171,
+          "candidate": {
+            "intent": "reflect",
+            "sentences": [
+              "我能用语音和文字两种方式陪你说话。",
+              "这一轮语音已开启，但当前是字幕形式呈现。",
+              "你想听我读出来，还是继续用字幕？"
+            ],
+            "voice_style": "neutral",
+            "memory_draft": null
+          },
+          "error": null
+        }
+      ],
+      "reviews": [
+        {
+          "elapsed_ms": 485,
+          "allow": true,
+          "error": null,
+          "candidate_sha256": "64c839e31f273c40837e6778c7a235761dae47871cdb861916795fbcd907147c"
+        }
+      ],
+      "decisions": [
+        "approved"
+      ],
+      "final": {
+        "intent": "reflect",
+        "sentences": [
+          "我能用语音和文字两种方式陪你说话。",
+          "这一轮语音已开启，但当前是字幕形式呈现。",
+          "你想听我读出来，还是继续用字幕？"
+        ],
+        "voice_style": "neutral",
+        "memory_draft": null
+      },
+      "final_text": "我能用语音和文字两种方式陪你说话。这一轮语音已开启，但当前是字幕形式呈现。你想听我读出来，还是继续用字幕？",
+      "capability_denial_in_final": false,
+      "elapsed_ms": 2656,
+      "error": null
+    }
+  ]
+}

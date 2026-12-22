@@ -1,0 +1,308 @@
+{
+  "workdir": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\Computer_Version\\.claude\\worktrees\\dreamy-tu-2b561d\\.audit-tmp\\clean-be58676",
+  "root": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\Computer_Version\\.claude\\worktrees\\dreamy-tu-2b561d\\.audit-tmp\\clean-be58676",
+  "head": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+  "expected_commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+  "dirty": false,
+  "dirty_files": [],
+  "pid": 42884,
+  "host": "127.0.0.1",
+  "port": 8424,
+  "url": "http://127.0.0.1:8424/user",
+  "offline": false,
+  "profile": "local-ui",
+  "browser": {
+    "version": null,
+    "device_labels": [],
+    "note": "browser/device labels are collected by browser verification evidence"
+  },
+  "build": {
+    "commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+    "frontend_hash": "01eeb28c176c4805",
+    "frontend_hash_algorithm": "sha256-lf-normalized-first16",
+    "source_manifest": {
+      "web/avatar-preview/v4/live.mjs": "a33265c951382b0d",
+      "web/avatar-preview/v4/app.js": "407eb1f76b8d9fde",
+      "web/avatar-preview/v4/index.html": "dab2e6e26cf8917f",
+      "web/avatar-preview/v4/v4.css": "f9a7fd1d5095c1af",
+      "web/avatar-preview/live-session.mjs": "9b510273a3bf277a",
+      "web/avatar-preview/devices.mjs": "609c69b689d9196d",
+      "web/avatar-preview/connection.mjs": "d09ca98e45c528a4"
+    },
+    "started_at": 1797944519.96
+  },
+  "ready": false,
+  "status": "not_ready",
+  "required": [
+    "dialogue",
+    "tts",
+    "asr",
+    "memory"
+  ],
+  "warnings": [
+    {
+      "component": "policy",
+      "state": "degraded",
+      "reason": "crisis_text_unapproved"
+    }
+  ],
+  "components": {
+    "app": {
+      "ready": true,
+      "state": "ready",
+      "configured": true,
+      "verified": true,
+      "commit": "be586766ef4b0931656bd2ca1b097f388ed0c0ee",
+      "frontend_hash": "01eeb28c176c4805",
+      "started_at": 1797944519.96
+    },
+    "photo_avatar": {
+      "ready": true,
+      "state": "ready",
+      "configured": true,
+      "verified": true,
+      "reason": null,
+      "missing": [],
+      "mismatched": [],
+      "files": {
+        "vision_bundle.mjs": {
+          "size": 137809,
+          "sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+          "expected_sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9"
+        },
+        "wasm/vision_wasm_internal.js": {
+          "size": 204284,
+          "sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+          "expected_sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb"
+        },
+        "wasm/vision_wasm_internal.wasm": {
+          "size": 9574032,
+          "sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+          "expected_sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7"
+        },
+        "wasm/vision_wasm_nosimd_internal.js": {
+          "size": 204137,
+          "sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+          "expected_sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f"
+        },
+        "wasm/vision_wasm_nosimd_internal.wasm": {
+          "size": 9448638,
+          "sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+          "expected_sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4"
+        },
+        "face_landmarker.task": {
+          "size": 3758596,
+          "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+          "expected_sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+        },
+        "selfie_segmenter.tflite": {
+          "size": 249537,
+          "sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
+          "expected_sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b"
+        }
+      },
+      "expected_hashes": {
+        "vision_bundle.mjs": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+        "wasm/vision_wasm_internal.js": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+        "wasm/vision_wasm_internal.wasm": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+        "wasm/vision_wasm_nosimd_internal.js": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+        "wasm/vision_wasm_nosimd_internal.wasm": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+        "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+        "selfie_segmenter.tflite": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b"
+      },
+      "mode": "local-mediapipe",
+      "probed_at": 1797944523.993
+    },
+    "vision_models": {
+      "ready": true,
+      "state": "ready",
+      "configured": true,
+      "verified": true,
+      "reason": null,
+      "missing": [],
+      "mismatched": [],
+      "files": {
+        "vendor/vision_bundle.mjs": {
+          "size": 137809,
+          "sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+          "expected_sha256": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9"
+        },
+        "vendor/vision_bundle.cjs": {
+          "size": 137969,
+          "sha256": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1",
+          "expected_sha256": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1"
+        },
+        "vendor/vision_bundle.js": {
+          "size": 138021,
+          "sha256": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a",
+          "expected_sha256": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a"
+        },
+        "wasm/vision_wasm_internal.js": {
+          "size": 204284,
+          "sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+          "expected_sha256": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb"
+        },
+        "wasm/vision_wasm_internal.wasm": {
+          "size": 9574032,
+          "sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+          "expected_sha256": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7"
+        },
+        "wasm/vision_wasm_nosimd_internal.js": {
+          "size": 204137,
+          "sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+          "expected_sha256": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f"
+        },
+        "wasm/vision_wasm_nosimd_internal.wasm": {
+          "size": 9448638,
+          "sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+          "expected_sha256": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4"
+        },
+        "face_landmarker.task": {
+          "size": 3758596,
+          "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+          "expected_sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+        }
+      },
+      "expected_hashes": {
+        "vendor/vision_bundle.mjs": "3252b10e0fd26c4095e4b6ee545c1c898120b3a3813388ecd4876abe6f1399a9",
+        "vendor/vision_bundle.cjs": "ea86a96c1f61c4ff97e4b7ba764cd0a61a78d30ccebe766daa0f8f15f79049d1",
+        "vendor/vision_bundle.js": "853a3aee2e0d6562a13296f863cf177c40758ea97c74e37ec2e2270eb1d1176a",
+        "wasm/vision_wasm_internal.js": "4a97e2520ba506c680ecd6ba6acfb146888afa0e2746d57f205352bc6ebb82eb",
+        "wasm/vision_wasm_internal.wasm": "f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7",
+        "wasm/vision_wasm_nosimd_internal.js": "927def7b465c51b86e4b3060f93646aca4e27121f4b8fc0483786e407ea9cf1f",
+        "wasm/vision_wasm_nosimd_internal.wasm": "3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4",
+        "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+      },
+      "mode": "local-mediapipe",
+      "probed_at": 1797944523.993
+    },
+    "scene_model": {
+      "ready": false,
+      "state": "unavailable",
+      "configured": true,
+      "verified": false,
+      "reason": "missing_local_models",
+      "missing": [
+        "ort.wasm.min.mjs",
+        "ort-wasm-simd-threaded.wasm",
+        "places365.onnx"
+      ],
+      "mismatched": [],
+      "files": {
+        "labels.json": {
+          "size": 8608,
+          "sha256": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d",
+          "expected_sha256": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d"
+        }
+      },
+      "expected_hashes": {
+        "ort.wasm.min.mjs": "6ef726f355b791129f7ddf3f62e7877a16b9b777abe87004b8ab306e6b9cf265",
+        "ort-wasm-simd-threaded.wasm": "71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4",
+        "places365.onnx": "dd6f890711d42c5c60fc9737277d6c6c325a605ee030980cf8de910b15837c94",
+        "labels.json": "8bf347117af8546f1dfec1b2c4de02d122f110e21a2599e0576c4adf26bee45d"
+      },
+      "mode": "manual_only",
+      "probed_at": 1797944523.993
+    },
+    "dialogue": {
+      "generator_configured": true,
+      "reviewer_configured": true,
+      "stream_generator_configured": true,
+      "configured": true,
+      "verified": true,
+      "ready": true,
+      "mode": "provider",
+      "model": "qwen-plus",
+      "reviewer_model": "qwen-flash",
+      "probed_at": 1797944519.963,
+      "allowed": true,
+      "error": null,
+      "reason": null,
+      "state": "ready"
+    },
+    "tts": {
+      "ready": true,
+      "state": "ready",
+      "configured": true,
+      "verified": true,
+      "backend": "cloud",
+      "status": "ready",
+      "reason": null,
+      "loaded": null,
+      "worker_alive": null,
+      "available_voices": [
+        "B"
+      ],
+      "probed_at": 1797944523.993
+    },
+    "asr": {
+      "ready": false,
+      "state": "unavailable",
+      "configured": false,
+      "verified": false,
+      "test_only": false,
+      "backend": null,
+      "status": "unavailable",
+      "reason": "not_configured",
+      "probed_at": 1797944523.993
+    },
+    "vision": {
+      "ready": true,
+      "state": "ready",
+      "configured": true,
+      "verified": true,
+      "enabled": true,
+      "reason": null,
+      "probed_at": 1797944523.993
+    },
+    "memory": {
+      "ready": true,
+      "state": "ready",
+      "configured": true,
+      "verified": true,
+      "reason": null,
+      "probed_at": 1797944523.993
+    },
+    "policy": {
+      "ready": false,
+      "state": "degraded",
+      "reason": "crisis_text_unapproved",
+      "blocking": false,
+      "early_safety_notice_enabled": false,
+      "version": "weekend-v1",
+      "crisis_text_approved": false,
+      "probed_at": 1797944523.993
+    }
+  },
+  "voices": [
+    {
+      "id": "B",
+      "name": "小红"
+    }
+  ],
+  "voice_catalog": [
+    {
+      "id": "B",
+      "name": "小红",
+      "voice": "B",
+      "model": "longxiaochun_v2",
+      "backend": "cloud",
+      "ref": null,
+      "deployed": true,
+      "available": true,
+      "role_group": "female",
+      "health": "configured",
+      "reason": null,
+      "state": "ready",
+      "probed_at": 1797944523.993
+    }
+  ],
+  "transport": {
+    "scheme": "http",
+    "host": "127.0.0.1",
+    "loopback": true,
+    "secure_context_likely": true,
+    "media_requires_secure_context": true,
+    "reason": null
+  }
+}

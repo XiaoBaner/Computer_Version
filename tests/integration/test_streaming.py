@@ -537,3 +537,159 @@ def test_websocket_input_forwards_object_and_environment_context(origin_app):
         send(ws, sid, "reply.playback", turn_id=reply["turn_id"],
              sentence_id=reply["sentence_id"], state="shown", t_ms=2)
         wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+
+
+def test_unreviewed_delta_never_reaches_websocket_client(origin_app):
+    app, media, origin = origin_app
+    media.synthesize = None
+
+    def stream(_context):
+        yield "第一句。"
+        time.sleep(0.05)
+        yield "绝对不应的第二句。"
+
+    def review(_context, candidate):
+        return len(candidate["sentences"]) == 1
+
+    service.configure(store=app.extensions["psyche_memory"], generator=lambda _c: None,
+                      reviewer=review, stream_generator=stream)
+    client = app.test_client()
+    client.get("/")
+    sid = bootstrap(client)
+    with connect(client, origin) as ws:
+        send(ws, sid, "session.ready", audio_output=False, streaming=True)
+        wait_for(ws, sid, "turn.state", lambda m: m["reason"] == "greeting")
+        for _ in range(2):
+            reply = wait_for(ws, sid, "reply.text")
+            send(ws, sid, "reply.playback", turn_id=reply["turn_id"],
+                 sentence_id=reply["sentence_id"], state="shown", t_ms=1)
+        wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+
+        collected = []
+        send(ws, sid, "input.text", input_id="p0-03", text="我想聊聊今天。")
+        first = wait_for(ws, sid, "reply.text", collected=collected)
+        send(ws, sid, "reply.playback", turn_id=first["turn_id"],
+             sentence_id=first["sentence_id"], state="shown", t_ms=2)
+        wait_for(ws, sid, "turn.state",
+                 lambda m: m["turn_id"] == first["turn_id"] and m["state"] == "ready",
+                 collected=collected)
+        visible = [m for m in collected if m["type"] in ("reply.delta", "reply.text", "reply.audio")]
+        assert all("绝对不应" not in json.dumps(m, ensure_ascii=False) for m in visible)
+        deltas = "".join(m["text"] for m in collected
+                         if m["type"] == "reply.delta" and not m["is_final"])
+        assert deltas == "第一句。"
+
+
+def test_tts_degraded_state_propagates_to_next_turn_context(origin_app):
+    app, media, origin = origin_app
+    contexts = []
+
+    def synthesize(text, style, cancelled, speech_rate=None, voice=None, extra=""):
+        if "失败" in text:
+            raise TimeoutError("首包超时")
+        yield b"\x01\x00", 24000
+
+    media.synthesize = synthesize
+
+    def stream(context):
+        contexts.append(dict(context.get("capabilities") or {}))
+        index = len(contexts)
+        yield "第一轮语音失败。" if index == 1 else ("第二轮语音正常。" if index == 2 else "第三轮恢复确认。")
+
+    service.configure(store=app.extensions["psyche_memory"], generator=lambda _c: None,
+                      reviewer=lambda _c, _cand: True, stream_generator=stream)
+    client = app.test_client()
+    client.get("/")
+    sid = bootstrap(client, "tts-degraded")
+    with connect(client, origin) as ws:
+        send(ws, sid, "session.ready", audio_output=False, streaming=True)
+        wait_for(ws, sid, "turn.state", lambda m: m["reason"] == "greeting")
+        greeting = []
+        while len(greeting) < 2:
+            m = recv(ws, sid)
+            if m["type"] == "reply.text":
+                greeting.append(m)
+        for item in greeting:
+            send(ws, sid, "reply.playback", turn_id=item["turn_id"],
+                 sentence_id=item["sentence_id"], state="shown", t_ms=1)
+        wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+        send(ws, sid, "session.ready", audio_output=True, streaming=True, voice="B")
+
+        # Turn 1: TTS fails -> session stays flagged degraded.
+        send(ws, sid, "input.text", input_id="deg-1", text="第一轮。")
+        text1 = wait_for(ws, sid, "reply.text", lambda m: m["text"] == "第一轮语音失败。")
+        wait_for(ws, sid, "session.error", lambda m: m.get("code") == "TTS_UNAVAILABLE")
+        send(ws, sid, "reply.playback", turn_id=text1["turn_id"],
+             sentence_id=text1["sentence_id"], state="shown", t_ms=1)
+        wait_for(ws, sid, "turn.state",
+                 lambda m: m["turn_id"] == text1["turn_id"] and m["state"] == "ready")
+
+        # Turn 2: prompt context sees degraded=true; successful audio clears it.
+        send(ws, sid, "input.text", input_id="deg-2", text="第二轮。")
+        text2 = wait_for(ws, sid, "reply.text", lambda m: m["text"] == "第二轮语音正常。")
+        wait_for(ws, sid, "reply.audio", lambda m: m["sentence_id"] == text2["sentence_id"] and m.get("is_last"))
+        send(ws, sid, "reply.playback", turn_id=text2["turn_id"],
+             sentence_id=text2["sentence_id"], state="ended", t_ms=2)
+        wait_for(ws, sid, "turn.state",
+                 lambda m: m["turn_id"] == text2["turn_id"] and m["state"] == "ready")
+
+        # Turn 3: after successful audio, degraded is false again.
+        send(ws, sid, "input.text", input_id="deg-3", text="第三轮。")
+        text3 = wait_for(ws, sid, "reply.text", lambda m: m["text"] == "第三轮恢复确认。")
+        send(ws, sid, "reply.playback", turn_id=text3["turn_id"],
+             sentence_id=text3["sentence_id"], state="shown", t_ms=1)
+
+    assert [c["current_turn_voice_degraded"] for c in contexts] == [False, True, False]
+
+
+def test_streaming_tts_delivers_joint_sentence_english_and_short_answer(origin_app):
+    app, media, origin = origin_app
+    cases = (
+        ("第一句；第二句。", ["第一句；第二句。"]),
+        ("Hello. Today is fine.", ["Hello.", "Today is fine."]),
+        ("嗯。", ["嗯。"]),
+    )
+    for index, (streamed, expected) in enumerate(cases):
+        calls = []
+
+        def synthesize(text, style, cancelled, speech_rate=None, voice=None, extra=""):
+            calls.append(text)
+            yield b"\x01\x00", 24000
+
+        media.synthesize = synthesize
+        service.configure(store=app.extensions["psyche_memory"], generator=lambda _c: None,
+                          reviewer=lambda _c, _cand: True,
+                          stream_generator=lambda _ctx, s=streamed: (yield s))
+        client = app.test_client()
+        client.get("/")
+        sid = bootstrap(client, f"stream-boundary-{index}")
+        with connect(client, origin) as ws:
+            send(ws, sid, "session.ready", audio_output=False, streaming=True)
+            wait_for(ws, sid, "turn.state", lambda m: m["reason"] == "greeting")
+            greeting = []
+            while len(greeting) < 2:
+                m = recv(ws, sid)
+                if m["type"] == "reply.text":
+                    greeting.append(m)
+            for item in greeting:
+                send(ws, sid, "reply.playback", turn_id=item["turn_id"],
+                     sentence_id=item["sentence_id"], state="shown", t_ms=1)
+            wait_for(ws, sid, "turn.state", lambda m: m["state"] == "ready")
+            calls.clear()
+            send(ws, sid, "session.ready", audio_output=True, streaming=True, voice="B")
+            send(ws, sid, "input.text", input_id=f"boundary-{index}", text="请回答。")
+            texts, audio_ids = [], set()
+            turn_id = None
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                message = recv(ws, sid, timeout=2)
+                if message["type"] == "reply.text" and message["text"] in expected:
+                    texts.append(message["text"])
+                    turn_id = message["turn_id"]
+                if message["type"] == "reply.audio" and message.get("is_last"):
+                    audio_ids.add(message["sentence_id"])
+                if len(texts) >= len(expected) and len(audio_ids) >= len(expected):
+                    break
+            assert texts == expected, (streamed, texts)
+            assert calls == expected, (streamed, calls)
+            assert len(audio_ids) == len(expected), (streamed, audio_ids)

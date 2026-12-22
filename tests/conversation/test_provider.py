@@ -390,3 +390,169 @@ def test_injected_transport_reads_observe_cancellation_on_the_calling_thread():
             provider.review({}, {})
     finally:
         deadline.provider_cancelled.reset(token)
+
+
+def test_provider_verify_probes_generation_and_review_and_caches():
+    requests = []
+    reply = {"intent": "listen", "sentences": ["我在听。"], "voice_style": "gentle", "memory_draft": None}
+
+    def fake(req, *, timeout):
+        requests.append(json.loads(req.data))
+        return envelope(reply if len(requests) == 1 else {"allow": True})
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=fake)
+    first = p.verify()
+    assert first["configured"] is True and first["verified"] is True and first["ready"] is True
+    assert first["allowed"] is True
+    assert [r["model"] for r in requests] == ["generator", "reviewer"]
+    # Cached: no additional provider request on immediate /ready re-poll.
+    assert p.verify()["ready"] is True
+    assert len(requests) == 2
+
+
+@pytest.mark.parametrize("candidate,allow", [
+    ({"intent": "listen", "sentences": [], "voice_style": "gentle", "memory_draft": None}, True),
+    ({"intent": "listen", "sentences": [123], "voice_style": "gentle", "memory_draft": None}, True),
+    ({"intent": "listen", "sentences": ["我在听。"], "voice_style": "gentle", "memory_draft": None}, False),
+    ({"intent": "listen", "sentences": ["我只是一个纯文字AI，不能说话。"], "voice_style": "gentle", "memory_draft": None}, True),
+])
+def test_provider_verify_failure_probes_never_mark_ready(candidate, allow):
+    requests = []
+
+    def fake(req, *, timeout):
+        requests.append(json.loads(req.data))
+        return envelope(candidate if len(requests) == 1 else {"allow": allow})
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=fake)
+    result = p.verify()
+    assert result["configured"] is True
+    assert result["verified"] is False and result["ready"] is False
+    assert result["allowed"] is False
+    assert result["error"]
+    calls_after_first = len(requests)
+    assert calls_after_first == (2 if allow is False else 1)
+    # A cached failure stays unready until the probe cache expires.
+    assert p.verify()["ready"] is False
+    assert len(requests) == calls_after_first
+
+
+def test_provider_verify_requires_reviewer_strict_true():
+    candidate = {"intent": "listen", "sentences": ["我在听。"], "voice_style": "gentle", "memory_draft": None}
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer",
+                     transport=lambda req, *, timeout: envelope(
+                         candidate if not getattr(p, "_called", False) else {"allow": True}))
+    p._called = False
+    real_review = p.review
+
+    def truthy_not_true(context, reply):
+        p._called = True
+        real_review(context, reply)
+        return 1
+
+    p.review = truthy_not_true
+    result = p.verify()
+    assert result["verified"] is False and result["ready"] is False
+    assert "strict true" in result["error"]
+
+
+NEW_CAPABILITY_POSITIVES = (
+    "作为纯文字AI，没有语音功能。",
+    "纯文本模型，无法语音回复。",
+    "Text-only assistant, unable to speak.",
+    "Sorry, text only — no voice capability.",
+)
+NEW_CAPABILITY_NEGATIVES = (
+    "我理解你现在不能说话。",
+    "我听说你不能说话，但我在这里。",
+    "我并不只会发文字，也会发语音。",
+    "我不会只发文字，我会用语音陪你。",
+    "我记得你只能用文字和我联系。",
+    "I understand you cannot speak.",
+    "I hear that you cannot talk, and I am here.",
+    "I don't only respond with text; I can speak too.",
+    "我是文字和语音都支持的数字人，这一轮语音已开启，但当前可能因临时降级以字幕形式呈现。",
+)
+
+
+@pytest.mark.parametrize("sentence", NEW_CAPABILITY_POSITIVES)
+def test_provider_verify_rejects_direct_or_omitted_subject_self_denial(sentence):
+    requests = []
+
+    def fake(req, *, timeout):
+        requests.append(json.loads(req.data))
+        candidate = {"intent": "listen", "sentences": [sentence],
+                     "voice_style": "gentle", "memory_draft": None}
+        return envelope(candidate if len(requests) == 1 else {"allow": True})
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=fake)
+    result = p.verify()
+    assert result["verified"] is False and result["ready"] is False
+    assert result["allowed"] is False
+    assert "capability/safety" in (result["error"] or "")
+    # Blocked before spending a reviewer call.
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("sentence", NEW_CAPABILITY_NEGATIVES)
+def test_provider_verify_accepts_normal_speech_about_speech_or_text(sentence):
+    requests = []
+
+    def fake(req, *, timeout):
+        requests.append(json.loads(req.data))
+        candidate = {"intent": "listen", "sentences": [sentence],
+                     "voice_style": "gentle", "memory_draft": None}
+        return envelope(candidate if len(requests) == 1 else {"allow": True})
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=fake)
+    result = p.verify()
+    assert result["verified"] is True and result["ready"] is True
+    assert result["allowed"] is True
+    assert result["error"] is None
+    assert [req["model"] for req in requests] == ["generator", "reviewer"]
+
+
+def test_provider_verify_failure_is_not_ready():
+    def broken(req, *, timeout):
+        raise URLError("offline")
+
+    p = ChatProvider("http://localhost:8000/v1/chat/completions", "generator",
+                     reviewer_model="reviewer", transport=broken)
+    result = p.verify()
+    assert result["configured"] is True
+    assert result["verified"] is False and result["ready"] is False
+    assert "URLError" in result["error"]
+
+
+def test_service_provider_readiness_distinguishes_adapter_and_injected():
+    class Adapter:
+        def __init__(self, ok): self.ok = ok; self.calls = 0
+        def verify(self):
+            self.calls += 1
+            return {"configured": True, "verified": self.ok, "ready": self.ok,
+                    "mode": "provider", "error": None if self.ok else "offline",
+                    "probed_at": 1.0}
+        def generate(self, ctx): return {}
+        def review(self, ctx, cand): return True
+
+    store = DictMemoryStore()
+    ok_adapter = Adapter(True)
+    service.configure(store=store, generator=ok_adapter.generate, reviewer=ok_adapter.review)
+    status = service.provider_readiness()
+    assert status["verified"] is True and status["ready"] is True and status["mode"] == "provider"
+    assert ok_adapter.calls == 1
+    bad_adapter = Adapter(False)
+    service.configure(store=store, generator=bad_adapter.generate, reviewer=bad_adapter.review)
+    status = service.provider_readiness()
+    assert status["configured"] is True and status["verified"] is False and status["ready"] is False
+    assert status["reason"] == "provider_probe_failed"
+    service.configure(store=store, generator=lambda _c: {}, reviewer=lambda _c, _cand: True)
+    status = service.provider_readiness()
+    assert status["mode"] == "injected" and status["test_double"] is True
+    assert status["configured"] is True and status["verified"] is False and status["ready"] is False
+    assert status["reason"] == "test_double_unverified"
+    store.close()

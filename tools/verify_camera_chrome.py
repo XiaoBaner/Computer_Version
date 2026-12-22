@@ -77,8 +77,12 @@ class Browser:
                  disable_gpu: bool = False):
         self.browser = find_browser()
         self.fake_media = fake_media
-        temp_root = tempfile.gettempdir()
-        self.profile = tempfile.mkdtemp(prefix="psyche-camera-", dir=temp_root)
+        # Keep browser profiles outside any checkout: tempfile.gettempdir()
+        # can fall back to cwd in restricted environments and dirty the tree.
+        temp_root = Path(os.environ.get("PSYCHE_BROWSER_TMP")
+                         or (Path.home() / ".psyche" / "browser-profiles"))
+        temp_root.mkdir(parents=True, exist_ok=True)
+        self.profile = tempfile.mkdtemp(prefix="psyche-camera-", dir=str(temp_root))
         self.console: list[dict] = []
         self.exceptions: list[str] = []
         self.ws = None

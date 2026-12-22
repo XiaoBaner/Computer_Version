@@ -64,7 +64,7 @@ chmod +x devpack/setup.sh
 ./devpack/setup.sh
 ```
 
-脚本会：找到 Python 3.11+ → 创建项目 `.venv` → 安装 `requirements-live.txt` → 运行 `devpack/check_env.py` 自检。脚本不读取、不打印、不保存任何令牌或凭据。
+脚本会：找到 Python 3.11+ → 创建项目 `.venv` → 安装 `requirements-live.txt` → 运行 `devpack/check_env.py`（默认 `local-ui` 档）自检；完整语音答辩再运行 `devpack/check_env.py --profile full`。脚本不读取、不打印、不保存任何令牌或凭据。
 
 **需要在本地麦克风做流式识别**时，再装可选 ASR 依赖（体积较大）：
 
@@ -78,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File .\devpack\setup.ps1 -WithAsr
 ./devpack/setup.sh --with-asr
 ```
 
-不装 ASR 也能使用文字输入和摄像头；启动时会自动降级，不会阻止页面打开。
+不装 ASR 时请用 `--profile local-ui`（本地 UI 降级演示，文字输入、摄像头/照片按本地模型就绪启用）；默认 `--profile full` 要求完整语音依赖，未就绪会非零退出。
 
 ### 2.3 手动安装（与脚本等价）
 

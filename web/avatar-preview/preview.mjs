@@ -733,9 +733,10 @@ export function mount(bootstrap, send, adapters = {}) {
     }
     livePanel.timeline.observation(entry);
   }
-  const startVision = adapters.startVision ?? (async (video, observe, isCurrent, reportState) => {
-    const [runtime, clock] = await Promise.all([
+  const startVision = adapters.startVision ?? (async (video, observe, isCurrent, reportState, control = {}) => {
+    const [runtime, clock, assets] = await Promise.all([
       import("/vision/runtime/index.js"), import("/web/audio/clock.js"),
+      import("/vision/runtime/local-assets.js"),
     ]);
     now = clock.nowMs;
     const settings = {
@@ -764,21 +765,23 @@ export function mount(bootstrap, send, adapters = {}) {
       onCalibration(result) { if (isCurrent()) visionPanel.updateCalibration(result); },
       onStats(stats) { if (isCurrent()) visionPanel.updateStats(stats); },
     };
-    const models = "/vision/runtime/models";
-    const moduleUrl = models + "/vendor/vision_bundle.mjs";
-    const local = await fetch(moduleUrl, { method: "HEAD" }).then((response) => response.ok, () => false);
-    if (local) {
-      try {
-        return await runtime.startVision(video, observe, {
-          ...settings,
-          moduleUrl,
-          umdUrlLocal: models + "/vendor/vision_bundle.js",
-          wasmRoot: models + "/wasm",
-          modelUrl: models + "/face_landmarker.task",
-        });
-      } catch (error) { if (!isCurrent()) throw error; }
+    const paths = assets.localAssetPaths();
+    const probe = await assets.probeLocalAssets(fetch, {
+      modelsRoot: assets.DEFAULT_LOCAL_MODELS_ROOT,
+      verifyGet: true,
+    });
+    if (!probe.ok) {
+      throw new assets.VisionModelMissingError(probe.missingFiles, "本地视觉资源探测失败");
     }
-    return runtime.startVision(video, observe, settings);
+    return runtime.startVision(video, observe, {
+      ...settings,
+      localOnly: true,
+      umdUrlRemote: null,
+      moduleUrl: paths.moduleUrl,
+      umdUrlLocal: paths.umdUrlLocal,
+      wasmRoot: paths.wasmRoot,
+      modelUrl: paths.modelUrl,
+    }, { signal: control?.signal, cameraEpoch: control?.cameraEpoch });
   });
   devices = bindDevices(bootstrap, liveSession, {
     ...adapters,

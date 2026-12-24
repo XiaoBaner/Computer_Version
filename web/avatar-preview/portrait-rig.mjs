@@ -1,4 +1,5 @@
 import { speechPose } from "./natural-mouth.mjs";
+import { RenderError, RENDER_ERROR_CODES, normalizeRenderError } from "./v4/avatar-errors.mjs";
 
 // Face surface, eyelids, oral cavity, and an outer mantle for hair/neck/shoulders.
 // Coordinates are relative to the eye midpoint, in units of one cheek-to-cheek width.
@@ -230,22 +231,32 @@ void main(){
   }
 }`;
 
-function renderer(source,geometry) {
+function renderer(source,geometry,onContextEvent) {
   const surface=document.createElement("canvas");
   surface.width=864; surface.height=1152;
   const gl=surface.getContext("webgl2",{alpha:true,premultipliedAlpha:false,antialias:true});
-  if (!gl) throw Error("当前设备需要开启浏览器硬件加速才能显示动态数字人。");
+  if (!gl) throw new RenderError(RENDER_ERROR_CODES.WEBGL2_UNAVAILABLE);
+  let lost=false;
+  surface.addEventListener("webglcontextlost",(event)=>{
+    try { event.preventDefault(); } catch (error) {}
+    lost=true;
+    try { onContextEvent?.(new RenderError(RENDER_ERROR_CODES.CONTEXT_LOST), "lost"); } catch (error) {}
+  });
+  surface.addEventListener("webglcontextrestored",()=>{
+    // Resources must be rebuilt by a fresh portrait; never auto-retry in a loop.
+    try { onContextEvent?.(null, "restored"); } catch (error) {}
+  });
   const program=gl.createProgram();
   for (const [type,code] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]) {
     const shader=gl.createShader(type);
     gl.shaderSource(shader,code);
     gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw new RenderError(RENDER_ERROR_CODES.RENDER_FAILED,'（着色器初始化失败）');
     gl.attachShader(program,shader);
     gl.deleteShader(shader);
   }
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new RenderError(RENDER_ERROR_CODES.RENDER_FAILED,'（着色器链接失败）');
   gl.useProgram(program);
   const buffer=gl.createBuffer(), index=gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
@@ -266,7 +277,7 @@ function renderer(source,geometry) {
   const eyeY=68+geometry.above*geometry.size;
   return {
     paint(c,vertices,opening,thumb=false) {
-      if (gl.isContextLost()) throw Error("浏览器绘图资源不足，请关闭多余页面后重试。");
+      if (lost || gl.isContextLost()) throw new RenderError(RENDER_ERROR_CODES.CONTEXT_LOST);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
       gl.uniform3f(frame,geometry.size,eyeY,0);
@@ -279,28 +290,47 @@ function renderer(source,geometry) {
       else c.drawImage(surface,0,0,c.canvas.width,c.canvas.height);
     },
     dispose() {
-      gl.deleteTexture(texture);
-      gl.deleteBuffer(buffer);
-      gl.deleteBuffer(index);
-      gl.deleteProgram(program);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      try {
+        gl.deleteTexture(texture);
+        gl.deleteBuffer(buffer);
+        gl.deleteBuffer(index);
+        gl.deleteProgram(program);
+        if (!lost) gl.getExtension("WEBGL_lose_context")?.loseContext();
+      } catch (error) {}
     },
   };
 }
 
 export function createPortrait(source,points,F) {
-  const geometry=mesh(source,points,F);
-  const gpu=renderer(source,geometry);
+  let geometry;
+  try {
+    geometry=mesh(source,points,F);
+  } catch (error) {
+    throw normalizeRenderError(error,RENDER_ERROR_CODES.RENDER_FAILED);
+  }
   let frame,context,pose={},opening=0,targetGap=0,last=0;
+  let errorHandler=null,renderError=null;
   const start=performance.now(),m=expressionTargets({});
   let respondAt=start-2000, lastBlink=-Infinity;
+  function reportError(error) {
+    renderError=renderError || normalizeRenderError(error,RENDER_ERROR_CODES.RENDER_FAILED);
+    try { errorHandler?.(renderError); } catch (handlerError) {}
+    return renderError;
+  }
   function pause() {
     cancelAnimationFrame(frame);
     frame=undefined;
     context=null;
   }
+  const gpu=renderer(source,geometry,(error,kind)=>{
+    if (kind==="lost") {
+      pause();
+      reportError(error);
+    }
+  });
   function tick(now,force=false) {
     if (!context) return;
+    if (renderError) { pause(); return; }
     frame=requestAnimationFrame(tick);
     if (document.hidden || (!force && now-last<32)) return;
     const dt=force ? 16 : Math.min(100,now-last);
@@ -337,16 +367,35 @@ export function createPortrait(source,points,F) {
       gpu.paint(context,vertices,opening);
     } catch (error) {
       pause();
-      console.warn("动态形象渲染暂停",error);
+      reportError(error);
       return;
     }
     if (!full && Math.abs(voice.gap-opening)<.001 && Object.keys(m).every(k=>Math.abs(m[k]-target[k])<.001)) {
       cancelAnimationFrame(frame); frame=undefined;
     }
   }
+  function snapshotVertices(next,amount) {
+    const target=expressionTargets(next);
+    const voice=mouthTargets(next,amount);
+    const staticPose={state:next.state || "ready",mouth:next.mouth,expression:next.expression,eyelid:next.eyelid,mouthTone:next.mouthTone,jawLevel:next.jawLevel,gazeX:0,gazeY:0,motionLevel:"off",natural:false};
+    return {vertices:geometry.animate(target,clamp(amount),0,0,0,voice),opening:clamp(amount),pose:staticPose};
+  }
   return {
-    thumbnail(c) { gpu.paint(c,geometry.animate(m,0,0,0,0),0,true); },
+    thumbnail(c) {
+      if (renderError) throw renderError;
+      try { gpu.paint(c,geometry.animate(m,0,0,0,0),0,true); }
+      catch (error) { pause(); throw reportError(error); }
+    },
+    renderPreview(c,previewPose={},amount=0) {
+      if (renderError) throw renderError;
+      const next={eyelid:"open",mouth:"closed",expression:"neutral",state:"ready",motionLevel:"off",natural:false,...previewPose};
+      const {vertices,opening:open}=snapshotVertices(next,amount);
+      try { gpu.paint(c,vertices,open,false); }
+      catch (error) { pause(); throw reportError(error); }
+      return true;
+    },
     draw(c,next,amount) {
+      if (renderError) throw renderError;
       if (next.eyelid==="closed") lastBlink=performance.now();
       if (next.state!==pose.state && ["listening","thinking","preparing","speaking"].includes(next.state))
         respondAt=performance.now();
@@ -360,6 +409,11 @@ export function createPortrait(source,points,F) {
       }
       if (frame===undefined) tick(performance.now(),true);
     },
+    setErrorHandler(handler) {
+      errorHandler=typeof handler==="function"?handler:null;
+      if (renderError && errorHandler) { try { errorHandler(renderError); } catch (error) {} }
+    },
+    getRenderError() { return renderError; },
     framing(value) {
       return framingFor(geometry,value);
     },

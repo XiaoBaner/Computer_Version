@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>B037 photo gate / preflight harness</title>
+  <style>
+    body { font-family: "Microsoft YaHei UI", sans-serif; padding: 24px; background: #f5f2ea; }
+    #photo-trigger { appearance: auto; font-size: 14px; padding: 8px 15px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>B037 harness</h1>
+  <p>Real product modules: v4/photo-upload.mjs, v4/photo-models.mjs, photo-fit.mjs</p>
+  <button id="photo-trigger" type="button">照片生成动态数字人</button>
+  <pre id="status"></pre>
+  <script type="module">
+    import {
+      bindPhotoUpload, validatePhotoFile, inspectPhotoBytes, photoDimensionsGate,
+    } from '/web/avatar-preview/v4/photo-upload.mjs';
+    import {
+      photoModelStatus, photoModelFailureMessage, PHOTO_MODEL_FILES,
+    } from '/web/avatar-preview/v4/photo-models.mjs';
+
+    const origFetch = window.fetch.bind(window);
+    const fetchSpy = { calls: [], all: [], policy: 'ready', lastClickAt: null };
+    window.fetch = function (input, init = {}) {
+      const raw = typeof input === 'string' ? input : (input && input.url) || String(input);
+      let parsed;
+      try { parsed = new URL(raw, location.href); } catch (error) { parsed = { pathname: raw, href: raw, origin: '' }; }
+      fetchSpy.all.push({
+        url: String(raw), href: parsed.href, origin: parsed.origin, pathname: parsed.pathname,
+        sameOrigin: parsed.origin === location.origin, at: performance.now(),
+      });
+      if (parsed.pathname !== '/ready') return origFetch(input, init);
+      const rec = {
+        url: String(raw), href: parsed.href, origin: parsed.origin, pathname: parsed.pathname,
+        method: (init && init.method) || 'GET', at: performance.now(), aborted: false, policy: fetchSpy.policy,
+      };
+      fetchSpy.calls.push(rec);
+      const signal = init && init.signal;
+      let abortReject = null;
+      if (signal) {
+        const onAbort = () => {
+          rec.aborted = true; rec.abortAt = performance.now();
+          if (abortReject) abortReject(new DOMException('Aborted', 'AbortError'));
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const policy = fetchSpy.policy;
+      const jsonResponse = (payload, status) => Promise.resolve(new Response(JSON.stringify(payload), {
+        status, headers: { 'Content-Type': 'application/json' },
+      }));
+      if (policy === 'missing') {
+        return jsonResponse({ ready: false, components: { photo_avatar: {
+          ready: false, reason: 'missing_local_models', missing: ['face_landmarker.task'], mismatched: [],
+        } } }, 503);
+      }
+      if (policy === 'mismatch') {
+        return jsonResponse({ ready: false, components: { photo_avatar: {
+          ready: false, reason: 'model_hash_mismatch', missing: [], mismatched: ['face_landmarker.task'],
+        } } }, 503);
+      }
+      if (policy === 'corrupt_body') {
+        return Promise.resolve(new Response('{"ready": false, "components": {"photo_avatar": ', {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        }));
+      }
+      if (policy === 'timeout_body') {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: () => new Promise((resolve, reject) => { abortReject = reject; }),
+        });
+      }
+      if (policy === 'ready') {
+        return jsonResponse({ ready: true, components: { photo_avatar: {
+          ready: true, reason: null, missing: [], mismatched: [], checked: PHOTO_MODEL_FILES.length,
+        } } }, 200);
+      }
+      return Promise.reject(new TypeError('unknown policy ' + policy));
+    };
+
+    const trigger = document.getElementById('photo-trigger');
+    const notices = [];
+    let applied = 0;
+    trigger.addEventListener('click', () => { fetchSpy.lastClickAt = performance.now(); });
+    const wizard = bindPhotoUpload({
+      trigger,
+      apply: () => { applied += 1; },
+      onNotice: (info) => { notices.push({ ...info, at: performance.now() }); },
+    });
+
+    function dialog() { return wizard?.dialog?.() || null; }
+    function isOpen() { const d = dialog(); return !!(d && d.open); }
+
+    async function openWizard() {
+      if (isOpen()) wizard.close();
+      await wizard.open();
+      return { open: isOpen(), triggerState: trigger.dataset.photoState || null };
+    }
+
+    async function pickSample({ sample = null, name = 'photo.png', type = 'image/png', text = null, empty = false }) {
+      if (!isOpen()) await wizard.open();
+      if (!isOpen()) return { open: false, error: false, code: null, note: '' };
+      let bytes;
+      if (empty) bytes = new Uint8Array(0);
+      else if (text !== null) bytes = new TextEncoder().encode(text);
+      else bytes = new Uint8Array(await (await origFetch('/__samples/' + encodeURIComponent(sample))).arrayBuffer());
+      const file = new File([bytes], name, { type });
+      const d = dialog();
+      const input = d.querySelector('[data-pw-input]');
+      const note = d.querySelector('[data-pw-file-note]');
+      const before = note.textContent;
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      const deadline = performance.now() + 9000;
+      while (performance.now() < deadline) {
+        const txt = note.textContent;
+        if (txt && txt !== before && txt !== '尚未选择照片') break;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      const start = d.querySelector('[data-pw-start]');
+      const consent = d.querySelector('[data-pw-consent]');
+      return {
+        open: true, note: note.textContent, error: note.dataset.error === 'true',
+        code: note.dataset.code || null, bytes: bytes.length, startDisabled: start.disabled,
+        consentChecked: consent.checked,
+      };
+    }
+
+    async function acceptConsent() {
+      const d = dialog();
+      if (!d) return { open: false };
+      const consent = d.querySelector('[data-pw-consent]');
+      consent.checked = true;
+      consent.dispatchEvent(new Event('change', { bubbles: true }));
+      const start = d.querySelector('[data-pw-start]');
+      return { open: isOpen(), startDisabled: start.disabled, models: d.querySelector('[data-pw-models]')?.textContent || '' };
+    }
+
+    function closeWizard() {
+      try { wizard.close(); } catch (error) {}
+      return !isOpen();
+    }
+
+    function reset() {
+      try { if (isOpen()) wizard.close(); } catch (error) {}
+      notices.length = 0;
+      fetchSpy.calls.length = 0;
+      fetchSpy.all.length = 0;
+      fetchSpy.lastClickAt = null;
+      applied = 0;
+    }
+
+    function state() {
+      const d = dialog();
+      const models = d?.querySelector('[data-pw-models]');
+      return {
+        dialogExists: !!d, dialogOpen: isOpen(),
+        modelsText: models?.textContent || '', modelsError: models?.dataset.error || null,
+        trigger: {
+          disabled: trigger.disabled,
+          state: trigger.dataset.photoState || null,
+          reason: trigger.dataset.photoReason || null,
+          ariaDisabled: trigger.getAttribute('aria-disabled'),
+          title: trigger.getAttribute('title') || '',
+        },
+        notices: notices.map((n) => ({ ...n })),
+        calls: fetchSpy.calls.map((c) => ({ ...c })),
+        allRequests: fetchSpy.all.map((r) => ({ ...r })),
+        externalRequests: fetchSpy.all.filter((r) => !r.sameOrigin),
+        lastClickAt: fetchSpy.lastClickAt,
+        applied, origin: location.origin,
+      };
+    }
+
+    window.__b037 = {
+      validatePhotoFile, inspectPhotoBytes, photoDimensionsGate, photoModelStatus, photoModelFailureMessage,
+      PHOTO_MODEL_FILES, wizard, notices, fetchSpy, trigger,
+      setPolicy(policy) { fetchSpy.policy = policy; },
+      openWizard, pickSample, acceptConsent, closeWizard, reset, state,
+    };
+    window.__b037Ready = true;
+  </script>
+</body>
+</html>

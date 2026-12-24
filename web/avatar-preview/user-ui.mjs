@@ -20,9 +20,9 @@ export async function closeRemoteSession({ session_id, features }, request = fet
   }
   const results = await Promise.allSettled([closeSession(), closeArchive()]);
   if (results.some(({ status }) => status === "rejected")) {
-    return "本页对话已结束，未能确认服务端关闭状态。";
+    return "本页已结束，服务端关闭未确认。";
   }
-  return features.session_close ? "对话已结束。" : "本页对话已结束，当前服务暂不支持关闭服务端会话。";
+  return features.session_close ? "对话已结束。" : "已在本页结束。";
 }
 
 function messageRow({ role, text }) {
@@ -78,7 +78,7 @@ export function createUserClient({ onEnd }) {
     try {
       endStatus.textContent = await closeRemoteSession(activeSession);
     } catch {
-      endStatus.textContent = "本页对话已结束，未能确认服务端关闭状态。";
+      endStatus.textContent = "本页已结束，服务端关闭未确认。";
     } finally {
       if (!(await letterReady)) endStatus.textContent += " 回信未能显示。";
       restartButton.disabled = false;

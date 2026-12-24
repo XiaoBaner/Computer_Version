@@ -64,6 +64,9 @@ export class Resampler {
 
   process(input) {
     if (!input || !input.length) return new Float32Array(0);
+    // 同采样率直通：线性插值在 step=1 时每块会少输出最后一个样点，
+    // 导致 320 样本块边界累积漂移并丢掉尾样点。
+    if (this.step === 1) return input.slice();
     const x = new Float32Array(this.leftover.length + input.length);
     x.set(this.leftover, 0);
     x.set(input, this.leftover.length);

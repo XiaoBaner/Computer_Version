@@ -13,6 +13,7 @@
 //     ended 是最后一块真的播完，不是收到数据的时刻。
 
 import { nowMs } from "./clock.js";
+import { createBargeInGate } from "./barge-in.mjs";
 import {
   Framer,
   Resampler,
@@ -36,10 +37,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  *                                     传输层负责给真正发出的帧分配 seq/epoch
  * @param {Function} opts.onInterrupt   确认插话时调一次，参数是 turnId
  * @param {Function} opts.getActiveTurn 返回当前准备/播报的 turnId，没有则 null
+ * @param {Function} [opts.shouldBuffer] 当前允许自动监听（自动监听且正在播报）时返回 true
  * @param {object}   [opts.vad]         {threshold, holdMs, cooldownMs}
  * @returns {Promise<Function>}         stopCapture()：关麦、停节点、释放 AudioContext
  */
-export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } = {}) {
+export async function startCapture({ onAudio, onInterrupt, getActiveTurn, shouldBuffer, onEnded, vad } = {}) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     throw new Error("这个浏览器不支持麦克风采集（需要 https 或 localhost）");
   }
@@ -47,6 +49,7 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
   const threshold = cfg.threshold ?? 0.02; // 均方根阈值
   const holdMs = cfg.holdMs ?? 60; // 连续超过阈值多久算“开口”
   const cooldownMs = cfg.cooldownMs ?? 700; // 两次插话回调之间的最短间隔
+  const gate = createBargeInGate({ threshold, holdMs, cooldownMs });
 
   // 回声消除开着：笔记本外放时，自己的声音会从麦克风回来，
   // 不做这一步会把自己播的话判成人插话。
@@ -65,8 +68,6 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
   let node = null;
   let silent = null;
   let closed = false;
-  let loudMs = 0;
-  let lastInterruptAt = -Infinity;
   let resampler;
   let framer;
 
@@ -74,29 +75,24 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
     if (closed) return;
     const resampled = resampler.process(block);
     for (const frame of framer.push(resampled)) {
-      // 插话判定：只在确实有回合在进行时才算，否则用户正常说话会被误报。
+      if (closed) return;
+      // 每帧只处理一次：先标媒体时间与幅值，再由插话门决定缓冲、触发或直通。
+      const t = nowMs();
       const level = rmsOf(frame);
-      loudMs = level > threshold ? loudMs + 20 : 0;
-      if (loudMs >= holdMs) {
-        const t = nowMs();
-        if (t - lastInterruptAt > cooldownMs) {
-          const turnId = typeof getActiveTurn === "function" ? getActiveTurn() : null;
-          if (turnId && typeof onInterrupt === "function") {
-            lastInterruptAt = t;
-            onInterrupt(turnId);
-          }
-        }
-        loudMs = 0;
-      }
-
+      const i16 = float32ToInt16(frame);
+      const payload = {
+        t_ms: t,
+        sample_rate: SAMPLE_RATE_IN,
+        codec: "pcm_s16le",
+        data: bytesToBase64(new Uint8Array(i16.buffer)),
+      };
+      const turnId = typeof getActiveTurn === "function" ? getActiveTurn() : null;
+      const auto = typeof shouldBuffer === "function" ? !!shouldBuffer() : false;
+      const out = gate.process({ level, payload, tMs: t, turnId, auto });
+      // 确认插话：先发 cancel（调用方 stop + 失效调度），再按序补发候选帧。
+      if (out.interrupt && typeof onInterrupt === "function") onInterrupt(out.interrupt);
       if (typeof onAudio === "function") {
-        const i16 = float32ToInt16(frame);
-        onAudio({
-          t_ms: nowMs(),
-          sample_rate: SAMPLE_RATE_IN,
-          codec: "pcm_s16le",
-          data: bytesToBase64(new Uint8Array(i16.buffer)),
-        });
+        for (const item of out.emit) onAudio(item.payload, item.meta);
       }
     }
   }
@@ -150,6 +146,7 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
     if (stopped) return;
     stopped = true;
     closed = true;
+    gate.reset(); // 关麦/结束/断线时清空本地候选帧，禁止落盘或补发
     try {
       source.disconnect();
     } catch {}
@@ -164,17 +161,19 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, vad } 
     try {
       await ctx.close();
     } catch {}
-    // 尾巴补成完整一块，接收端按 320 样本切时不会错位。
-    const tail = framer.flush();
-    if (tail && typeof onAudio === "function") {
-      const i16 = float32ToInt16(tail);
-      onAudio({
-        t_ms: nowMs(),
-        sample_rate: SAMPLE_RATE_IN,
-        codec: "pcm_s16le",
-        data: bytesToBase64(new Uint8Array(i16.buffer)),
-      });
-    }
+  }
+  // 正常播完 / 手动关麦 / 轨道被系统结束时，调用方可以只清缓冲而不关麦。
+  stopCapture.clearBuffer = () => gate.reset();
+  // 轨道被浏览器结束（失焦拔设备、撤销授权等）时立即释放节点与上下文，
+  // 并通知上层清掉“正在采集”的状态，避免界面仍显示已开麦。
+  for (const track of stream.getTracks()) {
+    try {
+      track.addEventListener?.("ended", () => {
+        if (closed) return;
+        stopCapture();
+        try { onEnded?.(); } catch {}
+      }, { once: true });
+    } catch {}
   }
 
   return stopCapture;

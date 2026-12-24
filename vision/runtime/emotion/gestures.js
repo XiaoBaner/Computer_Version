@@ -126,7 +126,7 @@ export function createGestureDetector({ thresholds = {} } = {}) {
         state: "end",
         start_ms: startMs,
         peak_ms: peakPoint.t,
-        peak_value: round3(span),
+        peak_value: gestureRound3(span),
         end_ms: t_ms,
         duration_ms: t_ms - startMs,
       };
@@ -155,7 +155,7 @@ export function createGestureDetector({ thresholds = {} } = {}) {
         state: "end",
         start_ms: tilt.startMs,
         peak_ms: tilt.peakMs,
-        peak_value: round3(tilt.peak),
+        peak_value: gestureRound3(tilt.peak),
         end_ms: t_ms,
         duration_ms: t_ms - tilt.startMs,
       };
@@ -188,6 +188,6 @@ export function createGestureDetector({ thresholds = {} } = {}) {
   return { update, reset };
 }
 
-function round3(value) {
+function gestureRound3(value) {
   return Math.round(value * 1000) / 1000;
 }

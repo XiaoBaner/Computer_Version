@@ -1663,3 +1663,218 @@ def test_ready_marks_fixture_asr_test_only_not_ready(app, media):
     assert body["components"]["asr"]["state"] == "test_only"
     assert body["components"]["asr"]["test_only"] is True
     assert "asr" in [item["component"] for item in body["failures"]]
+
+
+# ---------------------------------------------------------------------------
+# B002 / T009–T010：ASR 流代次隔离（迟到/失效回调丢弃，旧输入提交 0）
+# ---------------------------------------------------------------------------
+
+def _pump_until(ws, sid, predicate, seen=None, timeout=5.0):
+    """收集消息直到 predicate(seen, message) 为真，并逐条走事件合同校验。"""
+    seen = [] if seen is None else seen
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        raw = ws.receive(timeout=max(0.01, min(0.05, deadline - time.time())))
+        if raw is None:
+            continue
+        message = json.loads(raw)
+        validate_message("server", message, CATALOG)
+        assert message["session_id"] == sid
+        seen.append(message)
+        if predicate(seen, message):
+            return seen
+    raise AssertionError(seen)
+
+
+def _pump_for(ws, sid, seconds, seen):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        raw = ws.receive(timeout=0.03)
+        if raw is None:
+            continue
+        message = json.loads(raw)
+        validate_message("server", message, CATALOG)
+        assert message["session_id"] == sid
+        seen.append(message)
+    return seen
+
+
+def _wait_until(predicate, timeout=2.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def test_t009_closed_asr_stream_late_final_dropped_second_stream_recognizes_next(app, origin, media):
+    silence = b64encode(bytes(640)).decode("ascii")
+    for run in range(50):
+        streams = []
+
+        class ClosingAsr:
+            def __init__(self, session_id, on_transcript, *, on_speech=None, on_segment=None, on_error=None):
+                self.index = len(streams) + 1
+                self.on_transcript = on_transcript
+                self.on_speech = on_speech
+                self.on_segment = on_segment
+                self.on_error = on_error
+                self.close_calls = 0
+                self.fed = []
+                streams.append(self)
+
+            def feed(self, pcm, seq, t_ms):
+                self.fed.append((seq, t_ms))
+                # 第二路音频输入只有静音；受控适配器在第二帧给出“下一句”。
+                if self.index == 2 and seq == 1:
+                    self.on_speech(True, 40, 0.5)
+                    self.on_transcript("A-next", "下一句，我说完了。", True)
+                    self.on_segment(SegmentInfo("A-next", "下一句，我说完了。", 800, 20, 820, 840))
+                    self.on_speech(False, 840, 0.0)
+
+            def close(self):
+                self.close_calls += 1
+                if self.index == 1:
+                    # 旧流 close 返回“旧录音里的话，我说完了。”：句子不得提交、不得闪现。
+                    self.on_transcript("A-old", "旧录音里的话，我说完了。", True)
+                    self.on_speech(True, 0, 0.5)
+                    self.on_segment(SegmentInfo("A-old", "旧录音里的话，我说完了。", 2000, 0, 2000, 2700))
+                    self.on_speech(False, 2700, 0.0)
+                    self.on_error("ASR_UNAVAILABLE", "旧流关闭残留", True)
+
+        media.open_asr = lambda *args, **kwargs: ClosingAsr(*args, **kwargs)
+        client = app.test_client()
+        client.get("/")
+        sid = bootstrap(client)
+        with connect(client, origin) as ws:
+            ready(ws, sid)
+            send(ws, sid, "input.audio", seq=0, epoch=1, t_ms=0,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+            assert _wait_until(lambda: len(streams) >= 1), f"run {run}: 第一路未打开"
+            send(ws, sid, "input.audio", seq=0, epoch=2, t_ms=0,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+            assert _wait_until(lambda: len(streams) >= 2), f"run {run}: 第二路未打开"
+            assert _wait_until(lambda: streams[0].close_calls >= 1), f"run {run}: 旧流未关闭"
+            send(ws, sid, "input.audio", seq=1, epoch=2, t_ms=20,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+            seen = _pump_until(
+                ws, sid,
+                lambda seen, m: m["type"] == "turn.state" and m.get("reason") == "voice_input",
+            )
+            _pump_for(ws, sid, 0.12, seen)
+
+        texts = [m["text"] for m in seen if m["type"] == "transcript"]
+        assert not any("旧录音" in t for t in texts), (run, texts)
+        assert not any("旧流关闭残留" in m.get("message", "")
+                       for m in seen if m["type"] == "session.error"), (run, seen)
+        finals = [m["text"] for m in seen if m["type"] == "transcript" and m["is_final"]]
+        assert finals == ["下一句，我说完了。"], (run, finals)
+        commits = [m for m in seen if m["type"] == "turn.state" and m.get("reason") == "voice_input"]
+        assert len(commits) == 1, (run, commits)
+        assert not any("旧录音" in m.get("text", "") for m in seen if m["type"] == "reply.text")
+        assert streams[0].close_calls == 1 and len(streams) == 2, run
+        assert streams[1].fed == [(0, 0), (1, 20)], (run, streams[1].fed)
+
+
+def test_t010_switching_input_epoch_drops_stale_callbacks_and_consumes_b_once(app, origin, media):
+    silence = b64encode(bytes(640)).decode("ascii")
+    for run in range(50):
+        # before：A 的失效事件全部在切换后到达（入队端丢弃）；
+        # after：A 先把 partial/final/speech/segment 入队并被消费，切换清空后再迟到。
+        mode = "before" if run % 2 == 0 else "after"
+        streams = []
+
+        class SwitchAsr:
+            def __init__(self, session_id, on_transcript, *, on_speech=None, on_segment=None, on_error=None):
+                self.index = len(streams) + 1
+                self.cb = dict(on_transcript=on_transcript, on_speech=on_speech,
+                               on_segment=on_segment, on_error=on_error)
+                self.close_calls = 0
+                streams.append(self)
+
+            def emit_stale(self, tag):
+                self.cb["on_transcript"](f"{tag}-p", f"{tag}旧稿，因为", False)
+                self.cb["on_transcript"](f"{tag}-f", f"{tag}旧终稿，因为", True)
+                self.cb["on_speech"](True, 0, 0.6)
+                self.cb["on_segment"](SegmentInfo(f"{tag}-f", f"{tag}旧终稿，因为", 900, 0, 900, 1600))
+                self.cb["on_speech"](False, 1600, 0.0)
+                self.cb["on_error"]("ASR_UNAVAILABLE", f"{tag}错误", True)
+
+            def feed(self, pcm, seq, t_ms):
+                if self.index == 1:
+                    if mode == "after" and seq == 0:
+                        # 入队后切换：事件先入队并被当前流消费，随后再切到 B。
+                        self.cb["on_transcript"]("A-pre-p", "Apre旧稿，因为", False)
+                        self.cb["on_transcript"]("A-pre-f", "Apre旧终稿，因为", True)
+                        self.cb["on_speech"](True, 0, 0.6)
+                        self.cb["on_segment"](SegmentInfo("A-pre-f", "Apre旧终稿，因为", 900, 0, 900, 1600))
+                        self.cb["on_error"]("ASR_UNAVAILABLE", "Apre旧错，因为", True)
+                    return
+                if seq == 0:
+                    self.cb["on_transcript"]("B0", "B开始", False)
+                elif seq == 1:
+                    # B 的 final/segment 重复送达：final 只消费一次。
+                    self.cb["on_transcript"]("B1", "B的下一句，我说完了。", True)
+                    self.cb["on_transcript"]("B1", "B的下一句，我说完了。", True)
+                    self.cb["on_segment"](SegmentInfo("B1", "B的下一句，我说完了。", 900, 0, 900, 900))
+                    self.cb["on_segment"](SegmentInfo("B1", "B的下一句，我说完了。", 900, 0, 900, 900))
+
+            def close(self):
+                self.close_calls += 1
+
+        media.open_asr = lambda *args, **kwargs: SwitchAsr(*args, **kwargs)
+        client = app.test_client()
+        client.get("/")
+        sid = bootstrap(client)
+        with connect(client, origin) as ws:
+            ready(ws, sid)
+            seen = []
+            send(ws, sid, "input.audio", seq=0, epoch=1, t_ms=0,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+            assert _wait_until(lambda: len(streams) >= 1), f"run {run}: 输入A未打开"
+            if mode == "after":
+                _pump_until(
+                    ws, sid,
+                    lambda seen, m: m["type"] == "session.error" and m.get("message") == "Apre旧错，因为",
+                    seen, timeout=3.0,
+                )
+            send(ws, sid, "input.audio", seq=0, epoch=2, t_ms=0,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+            assert _wait_until(lambda: len(streams) >= 2), f"run {run}: 输入B未打开"
+            marker = _pump_until(
+                ws, sid,
+                lambda seen, m: m["type"] == "transcript" and m.get("text") == "B开始",
+                seen, timeout=3.0,
+            )
+            marker_at = len(marker) - 1
+            # 切换完成后 A 的 partial/final/speech/segment/error 全部迟到。
+            streams[0].emit_stale("Apost")
+            send(ws, sid, "input.audio", seq=1, epoch=2, t_ms=20,
+                 sample_rate=16000, codec="pcm_s16le", data=silence)
+            _pump_until(
+                ws, sid,
+                lambda seen, m: m["type"] == "turn.state" and m.get("reason") == "voice_input",
+                seen, timeout=3.0,
+            )
+            _pump_for(ws, sid, 0.1, seen)
+            assert _wait_until(lambda: streams[0].close_calls >= 1), f"run {run}: A 未关闭"
+
+        post = seen[marker_at + 1:]
+        assert not any("Apost" in m.get("text", "") for m in post if m["type"] == "transcript"), (run, post)
+        assert not any("Apost" in m.get("message", "") for m in post if m["type"] == "session.error"), (run, post)
+        assert not any(m["type"] == "session.error" for m in post), (run, post)
+        finals = [m["text"] for m in seen if m["type"] == "transcript" and m["is_final"]]
+        assert finals == ["B的下一句，我说完了。"], (run, finals)
+        commits = [m for m in seen if m["type"] == "turn.state" and m.get("reason") == "voice_input"]
+        assert len(commits) == 1, (run, commits)
+        assert streams[0].close_calls == 1 and len(streams) == 2, (run, [s.close_calls for s in streams])
+        if mode == "after":
+            pre = seen[:marker_at]
+            # 切换前入队并被消费的只是旧流当时有效的预览，没有 final 提交。
+            assert any(m["type"] == "transcript" and "Apre旧终稿" in m.get("text", "") and not m["is_final"]
+                       for m in pre), (run, pre)
+            assert not any(m["type"] == "transcript" and m["is_final"] and "Apre" in m.get("text", "")
+                           for m in pre), (run, pre)
+        else:
+            assert not any("Apost" in json.dumps(m, ensure_ascii=False) for m in seen), run

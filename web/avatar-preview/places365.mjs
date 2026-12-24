@@ -8,14 +8,12 @@ export function placesModelFailureMessage(status) {
   const mismatched = Array.isArray(status?.mismatched) ? status.mismatched : [];
   const missing = Array.isArray(status?.missing) ? status.missing : [];
   if (status?.reason === "model_hash_mismatch" || mismatched.length) {
-    return "本地场景模型哈希校验失败：" + (mismatched.join("、") || "文件内容损坏")
-      + "。自动识别已禁用；请重新部署经校验的 Places365 本地模型包。";
+    return "本地场景模型校验失败（哈希校验失败）。自动识别暂不可用；请重新部署经校验的本地模型包，或手选实景背景。";
   }
   if (status?.reason === "readiness_unavailable") {
-    return "无法读取 /ready 的本地场景模型就绪状态（按未就绪处理）。自动识别已禁用。";
+    return "无法读取 /ready 的本地场景模型就绪状态。自动识别暂不可用；仍可手选实景背景或按当地时间配景。";
   }
-  return "本地场景模型未安装：" + (missing.join("、") || "未知")
-    + "。自动识别已禁用，仍可手动选择场景。";
+  return "本地场景模型未安装。自动识别暂不可用；仍可手选实景背景或按当地时间配景。";
 }
 
 export async function placesModelStatus(fetchImpl = globalThis.fetch, baseUrl = base) {

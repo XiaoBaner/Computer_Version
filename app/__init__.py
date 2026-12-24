@@ -599,6 +599,8 @@ def create_app(config=None):
         user_id = current_user()
         enabled = service.archive_operation("set_archive_consent", user_id,
                                             memory_body().get("enabled"))
+        if enabled is False:
+            registry.clear_archive_pending(user_id=user_id, disable=True)
         return {"enabled": enabled}
 
     @app.get("/api/archives")
@@ -611,13 +613,17 @@ def create_app(config=None):
 
     @app.post("/api/archives/<session_id>/close")
     def close_archive(session_id):
-        if not service.archive_operation("close_archive_session", current_user(), session_id):
+        user_id = current_user()
+        if not service.archive_operation("close_archive_session", user_id, session_id):
             raise missing()
+        registry.clear_archive_pending(user_id=user_id, session_id=session_id, disable=True)
         return "", 204
 
     @app.delete("/api/archives/<session_id>")
     def delete_archive(session_id):
-        service.archive_operation("delete_archive", current_user(), session_id)
+        user_id = current_user()
+        service.archive_operation("delete_archive", user_id, session_id)
+        registry.clear_archive_pending(user_id=user_id, session_id=session_id, disable=True)
         return "", 204
 
     @app.patch("/api/memories/<memory_id>")

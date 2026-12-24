@@ -1,49 +1,65 @@
 """Map explicit chat consent and approved drafts to the existing memory store."""
 
-import re
-
-from conversation import service
-from conversation.memory import digest, preference_slot
-
-
-_REMEMBER = re.compile(r"^(?:请|帮我)?记住[，,:：\s]*(.+)$")
-_EXCLUDE = re.compile(r"[，,；;]\s*(?:别|不要|不用|不要再)(?:记|存|写)")
-_OTHER_ACTION = re.compile(r"记住|忘[记掉]|删[掉除]|(?:别|不要|不用)(?:记|存|写)")
+from conversation import memory_intent, service
+from conversation.memory import DomainError, digest, preference_slot
 
 
 def explicit_item(text):
-    match = _REMEMBER.fullmatch(text)
-    if match is None:
+    return memory_intent.explicit_excerpt(text)
+
+
+def _revoke_target(user_id, value):
+    """Locate the single saved address record the user just asked to withdraw."""
+    if not value:
         return None
-    value = _EXCLUDE.split(match[1], maxsplit=1)[0].strip()
-    if not value or len(value) > 300 or re.search(r"[，,；;。.!！？?\n]", value.rstrip("。.!！？?")):
+    try:
+        records = service.list_memories(user_id)
+    except DomainError as exc:
+        if exc.status != 503:
+            raise
         return None
-    if _OTHER_ACTION.search(value):
-        return None
-    if preference_slot("preference", value, None) is not None:
-        return "preference", value
-    if value.startswith(("下次", "下回")):
-        return "follow_up", value
-    return None
+    matches = [
+        item for item in records
+        if preference_slot("preference", item["text"], None) == "address_name"
+        and value in item["text"]
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 def memory_event(ctx, text, draft):
-    explicit = explicit_item(text)
-    if explicit is None and draft is None:
-        return None
+    intent = memory_intent.parse_memory_intent(text)
+    if intent.action == "revoke":
+        target = _revoke_target(ctx["user_id"], intent.value)
+        if target is None:
+            return None
+        return "memory.revoke", {
+            "memory_id": target["memory_id"], "kind": target["kind"], "text": target["text"],
+        }
+    explicit = ((intent.kind, intent.value)
+                if intent.action == "save" and intent.authorized else None)
+    if explicit is None:
+        # Questions, quoted speech, emotional statements and negations never
+        # persist a model-proposed draft.  Only an explicit remember directive
+        # or an explicit request to prepare an unconfirmed draft card may keep
+        # the draft flow; even then the draft stays pending until confirmation.
+        pending_request = (intent.action == "ordinary"
+                           and memory_intent.pending_draft_request(text))
+        if (intent.action != "remember" and not pending_request) or draft is None:
+            return None
+        user, sid, turn = (ctx["user_id"], ctx["session_id"], ctx["turn_id"])
+        common = {"session_id": sid, "source_turn_id": turn}
+        service.record_source(ctx, text)
+        proposal = service.apply_memory(user, dict(
+            common, op="propose", request_id=digest(sid, turn, "propose"), **draft,
+        ))
+        return "memory.propose", dict(
+            draft_id=proposal["draft_id"], source_turn_id=turn, **draft,
+        )
     user, sid, turn = (ctx["user_id"], ctx["session_id"], ctx["turn_id"])
     common = {"session_id": sid, "source_turn_id": turn}
-    if explicit is not None:
-        kind, value = explicit
-        service.record_source(ctx, text, save_authorized=True, authorized_text=value)
-        record = service.apply_memory(user, dict(
-            common, op="save", request_id=digest(sid, turn, "save"), kind=kind, value=value,
-        ))
-        return "memory.saved", {"memory_id": record["memory_id"], "kind": record["kind"]}
-    service.record_source(ctx, text)
-    proposal = service.apply_memory(user, dict(
-        common, op="propose", request_id=digest(sid, turn, "propose"), **draft,
+    kind, value = explicit
+    service.record_source(ctx, text, save_authorized=True, authorized_text=value)
+    record = service.apply_memory(user, dict(
+        common, op="save", request_id=digest(sid, turn, "save"), kind=kind, value=value,
     ))
-    return "memory.propose", dict(
-        draft_id=proposal["draft_id"], source_turn_id=turn, **draft,
-    )
+    return "memory.saved", {"memory_id": record["memory_id"], "kind": record["kind"]}

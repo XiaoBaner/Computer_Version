@@ -1,3 +1,5 @@
+import { createSculptLoader } from "./sculpt-loader.mjs";
+
 // All landmarks use the 1086 × 1448 space of the local transparent portraits.
 export const faces = {
   psyche: { x: 545, y: 364, span: 136, nose: 454, mouth: 515, radius: 54, arc: 4, chin: 605, lid: "#d9a588" },
@@ -8,7 +10,7 @@ export const faces = {
 const el = id => document.getElementById(id);
 const storeKey = "psyche-forge-v1";
 
-export function bindSculpt({ apply }) {
+export function bindSculpt({ apply, canRestore }) {
   const stage = document.createElement("canvas");
   stage.id = "human-stage";
   stage.width = 1060;
@@ -22,8 +24,8 @@ export function bindSculpt({ apply }) {
   const menu = el("edit-mode"), options = el("outfit"), save = el("save-face");
   const fullButton = el("compare-face");
   const bases = [...el("bases").querySelectorAll("button")];
-  let saved, api, studio, ready, current, draft, figure, frame, yaw, drag, full, seq = 0;
-  let section = "hair", zoom = 72, lastKey, loadingTimer;
+  let saved, api, studio, ready, current, draft, yaw, drag, full, openSeq = 0;
+  let section = "hair", zoom = 72, lastKey;
   const undo = el("undo-face");
   const historyStack = [];
   function remember() {
@@ -46,11 +48,12 @@ export function bindSculpt({ apply }) {
     })().catch(error => { ready = undefined; throw error; });
     return ready;
   }
-  function status(message) {
+  function status(message, canSave = false) {
     label.textContent = message;
     label.hidden = !message;
-    save.disabled = !!message;
+    save.disabled = !canSave;
   }
+  const loader = createSculptLoader();
   function useFigure(next, write) {
     current?.dispose();
     current = next;
@@ -71,21 +74,40 @@ export function bindSculpt({ apply }) {
       thumbnail(c) { current.show(c, { zoom:65 }); },
     }, write);
   }
-  if (saved && typeof saved.male === "boolean") {
+  if (saved && typeof saved === "object" && !Array.isArray(saved) && typeof saved.male === "boolean") {
     init().then(async () => {
+      const parsed = api.restoreRecipe(studio.editor, saved);
+      if (!parsed.ok) {
+        el("look-status").textContent = "旧配方结构不可判定，已拒绝恢复";
+        return;
+      }
       const restored = studio.createFigure();
-      await restored.load(api.restore(studio.editor, saved));
+      try {
+        await restored.load(parsed.model);
+      } catch (error) {
+        restored.dispose?.();
+        throw error;
+      }
+      if (typeof canRestore === "function" && !canRestore()) {
+        restored.dispose?.();
+        return;
+      }
       if (current) restored.dispose();
-      else useFigure(restored, false);
+      else {
+        useFigure(restored, false);
+        if (parsed.report.rejectedCount) el("look-status").textContent = "旧配方部分项目已回退默认";
+      }
     }).catch(() => { el("look-status").textContent = "3D 载入失败，请重新创建"; });
+  } else if (saved && (typeof saved !== "object" || Array.isArray(saved))) {
+    el("look-status").textContent = "旧配方结构不可判定，已拒绝恢复";
   }
 
   function preview() {
     const width = Math.min(1050, Math.max(300, Math.round(view.clientWidth / Math.max(view.clientHeight,1) * view.height)));
     if (width !== view.width) view.width = width;
-    figure?.show(editorContext, { full, yaw });
+    loader.figure()?.show(editorContext, { full, yaw });
   }
-  new ResizeObserver(() => { if (dialog.open && figure) preview(); }).observe(view);
+  new ResizeObserver(() => { if (dialog.open && loader.figure()) preview(); }).observe(view);
   function setFull(next) {
     full = next;
     fullButton.textContent = full ? "查看近景" : "查看全身";
@@ -93,26 +115,8 @@ export function bindSculpt({ apply }) {
     preview();
   }
   function update() {
-    const ticket = ++seq;
     save.disabled = true;
-    clearTimeout(loadingTimer);
-    loadingTimer = setTimeout(() => {
-      if (seq === ticket) status("正在加载搭配…");
-    }, 350);
-    clearTimeout(frame);
-    frame = setTimeout(async () => {
-      try {
-        await figure.load(draft);
-        if (seq !== ticket) return;
-        preview();
-        status("");
-      } catch (error) {
-        if (seq === ticket) status("此搭配加载失败，请重选或重置");
-        console.warn("3D 预览", error);
-      } finally {
-        if (seq === ticket) clearTimeout(loadingTimer);
-      }
-    }, 16);
+    loader.update(draft);
   }
   function button(name, active, onClick) {
     const b = document.createElement("button");
@@ -212,14 +216,27 @@ export function bindSculpt({ apply }) {
   }
   el("choose-sculpt").addEventListener("click", async () => {
     dialog.showModal();
-    const ticket = ++seq;
-    status("正在加载本机 3D 模型…");
+    const ticket = ++openSeq;
+    status("正在加载本机 3D 模型…", false);
     for (const b of dialog.querySelectorAll("button:not(#sculpt-close)")) b.disabled = true;
     try {
       await init();
-      if (ticket !== seq || !dialog.open) return;
-      figure = studio.createFigure();
-      draft = api.restore(studio.editor, saved);
+      if (ticket !== openSeq || !dialog.open) return;
+      const opened = loader.start(studio.createFigure(), {
+        preview: () => preview(),
+        status,
+        onError: (error) => console.warn("3D 预览", error),
+      });
+      if (!opened) { status("3D 加载失败，请检查连接和 WebGL 2 支持", false); return; }
+      const parsed = api.restoreRecipe(studio.editor, saved);
+      if (!parsed.ok) {
+        loader.close();
+        status("旧配方结构不可判定，已拒绝恢复", false);
+        for (const b of dialog.querySelectorAll("button:not(#sculpt-close)")) b.disabled = true;
+        return;
+      }
+      draft = parsed.model;
+      if (parsed.report?.rejectedCount) el("look-status").textContent = "旧配方部分项目已回退默认";
       section = "hair";
       yaw = 0;
       setFull(false);
@@ -228,7 +245,7 @@ export function bindSculpt({ apply }) {
       for (const b of dialog.querySelectorAll("button:not(#save-face):not(#undo-face)")) b.disabled = false;
       update();
     } catch (error) {
-      if (ticket === seq) status("3D 加载失败，请检查连接和 WebGL 2 支持");
+      if (ticket === openSeq) status("3D 加载失败，请检查连接和 WebGL 2 支持", false);
       console.warn(error);
     }
   });
@@ -261,7 +278,7 @@ export function bindSculpt({ apply }) {
   fullButton.addEventListener("click", () => setFull(!full));
   view.addEventListener("dblclick", () => { yaw = 0; preview(); });
   view.addEventListener("pointerdown", e => {
-    if (!figure) return;
+    if (!loader.figure()) return;
     view.setPointerCapture(e.pointerId);
     drag = { x:e.clientX, yaw };
   });
@@ -279,33 +296,58 @@ export function bindSculpt({ apply }) {
     }
   });
   save.addEventListener("click", () => {
-    saved = api.recipe(studio.editor, draft);
+    const taken = loader.takeForSave();
+    if (!taken) return;
+    saved = api.recipe(studio.editor, taken.draft);
     let persisted = true;
     try { localStorage.setItem(storeKey, JSON.stringify(saved)); } catch { persisted = false; }
-    const next = figure;
-    figure = undefined;
-    dialog.close();
-    useFigure(next, true);
+    teardown();
+    try { dialog.close(); } catch {}
+    useFigure(taken.figure, true);
     if (!persisted) el("look-status").textContent = "浏览器未保存，仅本页有效";
   });
+  function teardown() {
+    historyStack.length = 0;
+    drag = undefined;
+    openSeq += 1;
+    loader.close();
+    editorContext.clearRect(0, 0, view.width, view.height);
+    menu.replaceChildren();
+    options.replaceChildren();
+    status("", false);
+  }
+  function closeDialog() {
+    teardown();
+    try { if (dialog.open) dialog.close(); } catch {}
+  }
   if (location.hash === "#create") {
     history.replaceState(null, "", location.pathname + location.search);
     el("choose-sculpt").click();
   }
-  el("sculpt-close").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => {
-    historyStack.length = 0;
-    drag = undefined;
-    ++seq;
-    clearTimeout(frame);
-    clearTimeout(loadingTimer);
-    figure?.dispose();
-    figure = undefined;
-    editorContext.clearRect(0, 0, view.width, view.height);
-    menu.replaceChildren();
-    options.replaceChildren();
-  });
+  el("sculpt-close").addEventListener("click", closeDialog);
+  dialog.addEventListener("cancel", teardown);
+  dialog.addEventListener("close", () => { if (!dialog.open) teardown(); });
   return {
+    // Restore a saved 3D record in place from the custom dialog (no auto reload).
+    async loadRecipe(recipe) {
+      if (!recipe || typeof recipe !== "object") throw new Error("3D 配方不可用");
+      await init();
+      if (!studio) throw new Error("3D 编辑器不可用");
+      const parsed = api.restoreRecipe(studio.editor, recipe);
+      if (!parsed.ok) throw Object.assign(new Error("旧配方结构不可判定，已拒绝恢复"), { code: "invalid_recipe_structure" });
+      const model = parsed.model;
+      const next = studio.createFigure();
+      try {
+        await next.load(model);
+      } catch (error) {
+        try { next.dispose?.(); } catch (e) {}
+        throw error;
+      }
+      saved = api.recipe(studio.editor, model);
+      draft = model;
+      useFigure(next, true);
+      return true;
+    },
     // Clear a deleted 3D character so reopening the editor starts fresh instead of restoring the removed recipe.
     reset() {
       saved = undefined;
@@ -316,8 +358,7 @@ export function bindSculpt({ apply }) {
       current = undefined;
       lastKey = undefined;
       try { old?.dispose(); } catch {}
-      try { figure?.dispose(); } catch {}
-      figure = undefined;
+      loader.close();
       stageContext.clearRect(0, 0, stage.width, stage.height);
     },
     // Force the next draw to repaint after a texture/recipe refresh.

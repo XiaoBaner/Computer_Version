@@ -26,7 +26,7 @@
     items: {
       memo: { id: 'desk.memo', label: '桌面便签', x: 0.14, y: 0.31, left: 0.05, top: 0.17, w: 0.18, h: 0.245 },
       tea: { id: 'desk.tea', label: '桌上的茶杯', x: 0.319, y: 0.322, left: 0.23, top: 0.19, w: 0.18, h: 0.23 },
-      record: { id: 'desk.record', label: '桌上的唱片机', x: 0.589, y: 0.26, left: 0.42, top: 0.08, w: 0.34, h: 0.32 },
+      record: { id: 'desk.record', label: '桌上的唱片机', x: 0.589, y: 0.26, left: 0.42, top: 0.08, w: 0.33, h: 0.32 },
       envelope: { id: 'desk.envelope', label: '封好的回信', x: 0.858, y: 0.322, left: 0.75, top: 0.17, w: 0.2, h: 0.245 },
     },
   };

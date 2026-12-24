@@ -27,6 +27,37 @@ _CONTINUE = re.compile(
 _ASKING = re.compile(r"(你觉得呢|你说呢|你听懂了吗|你明白吗|是不是|好吗|行吗|可以吗)[？?]?$")
 # 用户明确表示说完了。
 _DONE = re.compile(r"(我说完了|说完了|就这些|没有了|先这样|先到这儿)[。.!！]?$")
+# 否定（“我还没说完”）与转述（“他说我说完了”）不是本人的明确结束。
+_NEGATED_DONE = re.compile(
+    r"(?:还没|还没有|没有|没|未|不)(?:有)?(?:说|讲)完"
+)
+_REPORTER = (
+    r"(?:他|她|它|他们|她们|别人|人家|对方|大家|朋友|同学|老师|妈妈|爸爸|"
+    r"医生|室友|同事|哥哥|姐姐|弟弟|妹妹|爷爷|奶奶|领导|老板|有人)"
+)
+_REPORTED_DONE = re.compile(
+    _REPORTER + r"(?:"
+    r"[^，。,.!?！？；;\n]{0,4}?(?:说|讲|告诉|问|喊|叫)(?:过|道)?[，,：:\s]*"
+    r"[\"“'‘]?(?:我|你)?(?:说完了|说完了|就这些|没有了|先这样|先到这儿)"
+    r"|(?:刚才|刚刚|已经|都)?(?:说|讲)完了"
+    r")"
+)
+
+
+def _explicit_done(tail_text: str) -> bool:
+    """尾语是否属于本人明确结束（否定与转述保护）。
+
+    “我还没说完”表示还要继续；“他说我说完了”是转述别人/被转述的话，
+    都不能按 0 ms 立即提交。
+    """
+    text = (tail_text or "").strip()
+    if not text or not _DONE.search(text):
+        return False
+    if _NEGATED_DONE.search(text):
+        return False
+    if _REPORTED_DONE.search(text):
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -62,7 +93,7 @@ def hold_ms(
     ``speech_ms`` 是这一段已说出的有声时长，不是墙钟时长；沉默不算。
     ``explicit_end`` 为真时立即提交（返回 0），用于“我说完了”。
     """
-    if explicit_end or _DONE.search(tail_text.strip()):
+    if explicit_end or _explicit_done(tail_text):
         return 0
 
     if speech_ms < 10_000:

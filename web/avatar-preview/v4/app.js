@@ -15,7 +15,13 @@
   const OS_REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    set(k, v) {
+      try {
+        const out = (k === SETTINGS_KEY && v && typeof v === 'object' && !Array.isArray(v))
+          ? Object.assign({}, v, { version: 2 }) : v;
+        localStorage.setItem(k, JSON.stringify(out));
+      } catch (e) {}
+    },
     del(k) { try { localStorage.removeItem(k); } catch (e) {} }
   };
   const SETTINGS_KEY = 'psyche.live.settings.v1', DISC_KEY = 'psyche.live.discovered.v1', WIN_KEY = 'psyche.live.windows.v1';
@@ -25,7 +31,40 @@
     ambientEnabled: true, musicEnabled: true,
     subtitleSize: 30, subtitleOpacity: 100, immersive: false, autoListen: false, camera: false,
   };
-  const settings = Object.assign({}, SETTINGS_DEFAULTS, store.get(SETTINGS_KEY, {}));
+  function sanitizePersistedSettings(raw) {
+    const out = Object.assign({}, SETTINGS_DEFAULTS);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    const clampNum = (key, min, max) => {
+      const n = Number(raw[key]);
+      if (raw[key] !== undefined && raw[key] !== null && Number.isFinite(n)) out[key] = Math.max(min, Math.min(max, n));
+    };
+    clampNum('masterVolume', 0, 100); clampNum('voiceVolume', 0, 100);
+    clampNum('ambientVolume', 0, 100); clampNum('musicVolume', 0, 100);
+    clampNum('subtitleSize', 22, 48); clampNum('subtitleOpacity', 40, 100);
+    if (raw.motion === 'full' || raw.motion === 'reduce') out.motion = raw.motion;
+    if (typeof raw.hud === 'boolean' && uiMode === 'defense') out.hud = raw.hud;
+    if (['psyche', 'lin', 'tang', 'he', 'yu', 'qiu', 'custom'].includes(raw.char)) out.char = raw.char;
+    if (raw.voice && typeof raw.voice === 'object' && !Array.isArray(raw.voice)) {
+      const clean = {};
+      for (const [roleId, videoId] of Object.entries(raw.voice)) {
+        if (['psyche', 'lin', 'tang', 'he', 'yu', 'qiu', 'custom'].includes(roleId)
+            && typeof videoId === 'string' && videoId.length > 0 && videoId.length <= 16) clean[roleId] = videoId;
+      }
+      out.voice = Object.keys(clean).length ? clean : null;
+    }
+    for (const key of ['ambientEnabled', 'musicEnabled', 'immersive']) {
+      if (typeof raw[key] === 'boolean') out[key] = raw[key];
+    }
+    // Device permissions are never restored from legacy records: only an
+    // explicit v2 preference may carry camera/autoListen=true.
+    const v2 = raw.version === 2;
+    for (const key of ['camera', 'autoListen']) {
+      if (raw[key] === false) out[key] = false;
+      else if (raw[key] === true && v2) out[key] = true;
+    }
+    return out;
+  }
+  const settings = sanitizePersistedSettings(store.get(SETTINGS_KEY, {}));
   function applyUiSettings() {
     stage.style.setProperty('--caption-size', Number(settings.subtitleSize ?? 30) + 'px');
     stage.style.setProperty('--caption-opacity', String(Math.max(0, Math.min(1, Number(settings.subtitleOpacity ?? 100) / 100))));
@@ -54,12 +93,20 @@
   const roleOf = (id) => ROLES[id] || ROLES.psyche;
   const currentRoleId = () => (ROLES[settings.char] ? settings.char : 'psyche');
   function applyRole(id, opts = {}) {
+    if (ROLES[id]) {
+      if (!opts.initial) stopVoicePreview('role-change');
+    }
     if (!ROLES[id]) id = 'psyche';
     settings.char = id; store.set(SETTINGS_KEY, settings);
     const role = ROLES[id];
     if (avatar && avatar.tagName === 'IMG') { const url = assetUrl('avatar', role.avatar); if (url) avatar.src = url; }
     stage.dataset.role = id; stage.dataset.avatarKind = role.kind;
     if (opts.customKind) stage.dataset.customKind = opts.customKind;
+    {
+      const inputEl = $('v4-input');
+      if (inputEl) inputEl.setAttribute('aria-label', '给' + role.name + '发消息');
+      if (avatar && avatar.tagName === 'CANVAS') avatar.setAttribute('aria-label', role.name);
+    }
     if (!stage.classList.contains('live') && flowMeta) flowMeta.textContent = flowMeta.textContent.replace(/^[^·]+ ·/, role.name + ' ·');
     if (window.__psycheOnRole) { try { window.__psycheOnRole(id, role, opts); } catch (e) {} }
     if (!$('voice-popover').hidden) renderVoicePopover();
@@ -86,20 +133,26 @@
     if (imgCache.has(url)) { const e = imgCache.get(url); e.used = performance.now(); return e.promise; }
     const t0 = performance.now();
     const img = new Image(); img.decoding = 'async';
-    const entry = { img, used: performance.now(), promise: null };
+    const entry = { img, used: performance.now(), promise: null, pending: true };
     entry.promise = new Promise((resolve, reject) => {
       img.onload = () => {
-        const done = () => resolve({ img, decodeMs: +(performance.now() - t0).toFixed(1) });
-        if (img.decode) img.decode().then(done, done); else done();
+        const done = () => { entry.pending = false; resolve({ img, decodeMs: +(performance.now() - t0).toFixed(1) }); };
+        if (img.decode) img.decode().then(done, () => { entry.pending = false; imgCache.delete(url); reject(new Error('image decode failed: ' + url)); });
+        else done();
       };
-      img.onerror = () => { imgCache.delete(url); reject(new Error('image load failed: ' + url)); };
+      img.onerror = () => { entry.pending = false; imgCache.delete(url); reject(new Error('image load failed: ' + url)); };
       img.src = url;
     });
     imgCache.set(url, entry);
     return entry.promise;
   }
   function releaseImages(keep) {
-    for (const [url, e] of [...imgCache]) if (!keep.has(url)) { try { e.img.src = ''; } catch (err) {} imgCache.delete(url); }
+    for (const [url, e] of [...imgCache]) {
+      // Never abort an image that is still loading/decoding: a rapid scene
+      // switch must let its own request settle and be judged by generation.
+      if (e.pending) continue;
+      if (!keep.has(url)) { try { e.img.src = ''; } catch (err) {} imgCache.delete(url); }
+    }
   }
   const META = '普绪喀 · 字幕流预览 · 第 2 句';
   const SCENES = {
@@ -425,8 +478,20 @@
   }
 
   function fit() {
-    const s = Math.min(window.innerWidth / W, window.innerHeight / H);
-    stage.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
+    // Narrow viewports use a real responsive layout instead of shrinking the
+    // whole 1600x900 artboard down to an unreadable strip.
+    const mobile = window.innerWidth <= 640;
+    stage.classList.toggle('mobile', mobile);
+    if (mobile) {
+      stage.style.transform = 'none';
+      stage.style.setProperty('--ui-scale', '1');
+      stage.style.setProperty('--hit-min', '44px');
+    } else {
+      const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+      stage.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
+      stage.style.setProperty('--ui-scale', String(s));
+      stage.style.setProperty('--hit-min', Math.max(44, Math.ceil(44 / Math.max(0.5, s))) + 'px');
+    }
     resizeCanvas();
   }
   addEventListener('resize', fit); fit();
@@ -491,8 +556,8 @@
     if (lowPower) reduceParticles();
   }
 
-  function setText() {
-    const key = sceneKey, cfg = SCENES[key];
+  let sceneRequestSeq = 0, sceneLoadingKey = '', sceneLastError = '';
+  function setDemoFlowText(key, cfg) {
     flowPrev.textContent = cfg.prev;
     flowMeta.textContent = cfg.meta.replace('普绪喀', roleOf(currentRoleId()).name);
     flowCurrent.replaceChildren(...Array.from(cfg.text).map((ch) => {
@@ -500,45 +565,68 @@
     }));
     flowChars = [...flowCurrent.children];
     flowStart = performance.now(); litCount = -1;
-    rays.style.display = cfg.rays === false ? 'none' : 'block';
-    dust.style.display = cfg.dust === false ? 'none' : 'block';
-    bg.style.opacity = 0;
-    stage.classList.remove('fx-ready'); fxReady = false;
-    const bgUrl = assetUrl('bg', key);
-    const loadStart = performance.now();
-    loadImage(bgUrl).then(({ img, decodeMs }) => {
-      if (sceneKey !== key) return;
-      bg.src = bgUrl; bg.style.objectPosition = cfg.pos; bg.style.opacity = 1;
-      if (cfg.gl || cfg.clouds) buildSkyMask(img); else maskReady = false;
-      if (cfg.gl) uploadLakeTexture(img); else { fxReady = false; stage.classList.remove('fx-ready'); }
-      perfLog(key, { bytes: assetBytes('bg', key), decodeMs, loadMs: +(performance.now() - loadStart).toFixed(1) });
-      schedulePreload(key);
-    }).catch((err) => { console.warn('[psyche] background failed: ' + key, err); });
-    grade.className = 'scrim ' + cfg.grade;
-    // 时间与天气由 clock-weather.mjs 按真实本地时钟 / 城市天气更新，
-    // 切换场景只换背景，不再回写原型里的假 15:40。
   }
-
-  function setScene(key, opts = {}) {
-    if (!SCENES[key]) key = 'lake';
+  function commitScene(key, cfg, bgUrl, img, decodeMs, loadStart, opts) {
     sceneKey = key;
+    sceneLoadingKey = '';
+    sceneLastError = '';
     stage.dataset.scene = key;
+    delete stage.dataset.sceneError;
+    stage.dataset.bgLoading = '';
     stage.classList.remove('lit');
     lampOn = opts.lit !== undefined ? !!opts.lit : false;
     if (lampOn) stage.classList.add('lit');
-    const cfg = SCENES[key];
     for (const el of [$('brand-pill'), $('menu-pill'), $('state-chip'), $('dock')]) el.classList.toggle('dark', !!cfg.dark);
     resetParticles(cfg.fx);
-    setText();
+    rays.style.display = cfg.rays === false ? 'none' : 'block';
+    dust.style.display = cfg.dust === false ? 'none' : 'block';
+    bg.src = bgUrl; bg.style.objectPosition = cfg.pos; bg.style.opacity = 1;
+    updateGlowVars(cfg);
+    if (cfg.gl || cfg.clouds) buildSkyMask(img); else maskReady = false;
+    if (cfg.gl) uploadLakeTexture(img); else { fxReady = false; stage.classList.remove('fx-ready'); }
+    perfLog(key, { bytes: assetBytes('bg', key), decodeMs, loadMs: +(performance.now() - loadStart).toFixed(1) });
+    schedulePreload(key);
+    // Live session owns the caption/flow DOM; scene switches must never reset
+    // reviewed subtitles, draft or role text. Demo/preview mode keeps demo copy.
+    if (!window.__psycheLiveVoices) setDemoFlowText(key, cfg);
     buildObjectLayer(key);
     syncSceneSpatial(key);
     hideNote();
-    toast.classList.remove('show');
     if (window.__psycheSceneLife) { try { window.__psycheSceneLife.setScene(key); } catch (e) {} }
+    lastObjectId = '';
+    try { window.__psycheOnSceneContext?.(); } catch (e) {}
     window.__psycheTelemetry?.log('scene', 'switch', { scene: key, name: SCENE_NAMES[key] || key, lamp: lampOn });
     window.__psycheTelemetry?.setScene({ scene: key, name: SCENE_NAMES[key] || key, lamp: lampOn });
     if (opts.toast) showToast(cfg);
   }
+  function updateGlowVars(cfg) {
+    try {
+      const glow = cfg.glow; const el = $('stage');
+      if (glow) el.style.setProperty('--hot-rgb', (glow.rgb || []).join(','));
+    } catch (e) {}
+  }
+  function setScene(key, opts = {}) {
+    if (!SCENES[key]) key = 'lake';
+    const gen = ++sceneRequestSeq;
+    const cfg = SCENES[key];
+    const bgUrl = assetUrl('bg', key);
+    sceneLoadingKey = key;
+    stage.dataset.bgLoading = key;
+    const loadStart = performance.now();
+    loadImage(bgUrl).then(({ img, decodeMs }) => {
+      if (gen !== sceneRequestSeq) return;
+      commitScene(key, cfg, bgUrl, img, decodeMs, loadStart, opts);
+    }).catch((err) => {
+      if (gen !== sceneRequestSeq) return;
+      sceneLoadingKey = '';
+      stage.dataset.bgLoading = '';
+      sceneLastError = '背景加载失败，仍用原场景';
+      stage.dataset.sceneError = sceneLastError;
+      console.warn('[psyche] background failed: ' + key, err);
+      showToast({ title: sceneLastError, body: '请检查网络后重试；当前仍保持在「' + (SCENE_NAMES[sceneKey] || sceneKey) + '」。' });
+    });
+  }
+  window.__psycheBgState = () => ({ scene: sceneKey, loading: sceneLoadingKey, error: sceneLastError, seq: sceneRequestSeq });
 
   function showToast(cfg) {
     toastTitle.textContent = cfg.title;
@@ -1933,12 +2021,86 @@
   const winState = store.get(WIN_KEY, {});
   const escapeHtml = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const popovers = () => [bgPop, voicePop, endPop, historyPop].filter(Boolean);
-  function hidePopovers(except) { for (const p of popovers()) if (p !== except) p.hidden = true; }
+  const layerStack = [];
+  let layerZ = 66;
+  function pushLayer(el) {
+    if (!el) return;
+    const index = layerStack.indexOf(el);
+    if (index >= 0) layerStack.splice(index, 1);
+    layerStack.push(el);
+    layerZ = Math.min(120, Math.max(layerZ + 1, 67));
+    try { el.style.zIndex = String(layerZ); } catch (e) {}
+  }
+  function dropLayer(el) {
+    const index = layerStack.indexOf(el);
+    if (index >= 0) layerStack.splice(index, 1);
+  }
+  function topLayer() {
+    while (layerStack.length) {
+      const el = layerStack[layerStack.length - 1];
+      if (el && el.isConnected && !el.hidden) return el;
+      layerStack.pop();
+    }
+    return null;
+  }
+  function closeLayer(el) {
+    if (!el) return false;
+    if (el.id === 'settings-window') { closeWindow(el); return true; }
+    if (el.id === 'profile-window') { closeWindow(el); return true; }
+    if (el.id === 'device-help') {
+      if (typeof window.__psycheCloseDeviceHelp === 'function') { window.__psycheCloseDeviceHelp(); return true; }
+      const trigger = el.__trigger || null; el.hidden = true; el.__trigger = null; dropLayer(el); restoreFocus(trigger); return true;
+    }
+    if (el.id === 'role-popover') {
+      if (typeof window.__psycheCloseRolePopover === 'function') { window.__psycheCloseRolePopover(); return true; }
+      el.hidden = true; dropLayer(el); return true;
+    }
+    if (el.id === 'mode-popover') {
+      if (typeof window.__psycheCloseModePopover === 'function') { window.__psycheCloseModePopover(); return true; }
+      el.hidden = true; dropLayer(el); return true;
+    }
+    if (popovers().includes(el)) {
+      const trigger = el.__trigger || null;
+      if (el === voicePop) stopVoicePreview('panel-close');
+      el.hidden = true; el.__trigger = null; dropLayer(el); restoreFocus(trigger); return true;
+    }
+    el.hidden = true; dropLayer(el); return true;
+  }
+  window.__psycheLayerOpened = pushLayer;
+  window.__psycheLayerClosed = dropLayer;
+  function hidePopovers(except) {
+    for (const p of popovers()) {
+      if (p === except) continue;
+      const wasOpen = p && !p.hidden;
+      if (p === voicePop && wasOpen) stopVoicePreview('panel-close');
+      if (p) { p.hidden = true; dropLayer(p); }
+      if (wasOpen && p.__trigger) { restoreFocus(p.__trigger); p.__trigger = null; }
+    }
+    const help = document.getElementById('device-help');
+    if (help && !help.hidden) {
+      const trigger = help.__trigger || null;
+      help.hidden = true; help.__trigger = null; dropLayer(help); restoreFocus(trigger);
+    }
+  }
+  function restoreFocus(trigger) {
+    if (!trigger || typeof trigger.focus !== 'function') return;
+    try { if (!trigger.isConnected) return; trigger.focus({ preventScroll: true }); } catch (e) {}
+  }
   function togglePopover(pop) {
-    const show = pop.hidden; hidePopovers(pop); pop.hidden = !show;
-    if (!show) return;
+    const show = pop.hidden;
+    if (!show) {
+      const trigger = pop.__trigger || null;
+      if (pop === voicePop) stopVoicePreview('panel-close');
+      hidePopovers(pop); pop.hidden = true; dropLayer(pop);
+      restoreFocus(trigger);
+      return;
+    }
+    const trigger = document.activeElement;
+    hidePopovers(pop); pop.hidden = false; pop.__trigger = trigger; pushLayer(pop);
     if (pop === bgPop) renderBgPopover(); else if (pop === voicePop) renderVoicePopover();
     else if (pop === historyPop) renderHistoryPopover(); else renderEndPopover();
+    if (!pop.hasAttribute('tabindex')) pop.setAttribute('tabindex', '-1');
+    try { pop.focus({ preventScroll: true }); } catch (e) {}
   }
   function renderHistoryPopover() {
     if (!historyPop) return;
@@ -1949,11 +2111,14 @@
         ? '还没有对话记录，先说一句话吧。'
         : '本地交互原型未连接会话，暂无真实对话记录。') + '</div>';
     } else {
-      const roleName = window.__psycheRoleName ? window.__psycheRoleName() : '普绪喀';
       html += '<div class="history-list">';
       for (const item of items) {
         const user = item.role === 'user';
-        html += '<div class="history-item ' + (user ? 'user' : 'assistant') + '"><b>' + escapeHtml(user ? '你' : roleName) + '</b><p>' + escapeHtml(item.text) + '</p></div>';
+        // 03.4: attribution is frozen per turn; legacy entries without a
+        // snapshot are shown as the neutral "助手", never the current role.
+        const speaker = user ? '你' : (item.roleName || '助手');
+        const roleAttr = user ? '' : ' data-role-id="' + escapeHtml(item.roleId || '') + '"';
+        html += '<div class="history-item ' + (user ? 'user' : 'assistant') + '"' + roleAttr + '><b>' + escapeHtml(speaker) + '</b><p>' + escapeHtml(item.text) + '</p></div>';
       }
       html += '</div>';
     }
@@ -1969,7 +2134,7 @@
     html += '</div><button type="button" class="bg-scenery-btn" id="bg-open-scenery">手动场景 / 当地时间 / 原房间…</button>';
     bgPop.innerHTML = html;
     bgPop.querySelectorAll('[data-bg]').forEach((b) => b.addEventListener('click', () => {
-      const k = b.dataset.bg; hidePopovers(); if (k !== sceneKey) setScene(k); else renderBgPopover();
+      const k = b.dataset.bg; hidePopovers(); if (k !== sceneKey || window.__psycheBgState?.().loading) setScene(k); else renderBgPopover();
     }));
     bgPop.querySelector('#bg-open-scenery')?.addEventListener('click', () => {
       hidePopovers();
@@ -1995,27 +2160,53 @@
   function currentVoice() {
     const list = voiceList(); const v = settings.voice && settings.voice[settings.char];
     if (!list.length) return null;
-    if (window.__psycheLiveVoices) { const cur = window.__psycheLiveVoices.current(); if (list.some((x) => x[0] === cur)) return cur; }
+    const live = window.__psycheLiveVoices;
+    if (live) {
+      const pref = typeof live.preference === 'function' ? live.preference() : null;
+      if (pref && pref.unavailable) return null;
+      const cur = typeof live.current === 'function' ? live.current() : null;
+      if (list.some((x) => x[0] === cur)) return cur;
+      if (pref && pref.ready) return null;
+    }
     return list.some((x) => x[0] === v) ? v : list[0][0];
   }
-  let previewAudio = null, previewUrl = null;
-  function stopVoicePreview() {
+  let previewAudio = null, previewUrl = null, previewController = null, previewGeneration = 0;
+  function stopVoicePreview(reason = 'stop') {
+    try {
+      if (window.__psycheVoicePreview && typeof window.__psycheVoicePreview.stop === 'function') {
+        window.__psycheVoicePreview.stop(reason);
+      }
+    } catch (e) {}
+    previewGeneration += 1;
+    if (previewController) {
+      try { previewController.abort(); } catch (e) {}
+      previewController = null;
+    }
     if (previewAudio) { try { previewAudio.pause(); } catch (e) {} previewAudio = null; }
     if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (e) {} previewUrl = null; }
   }
   async function playVoicePreview(id, name, button) {
+    if (window.__psycheVoicePreview && typeof window.__psycheVoicePreview.play === 'function') {
+      try { return await window.__psycheVoicePreview.play(id, name); }
+      catch (e) { return { ok: false, stale: false }; }
+    }
     const status = voicePop.querySelector('[data-preview-status]');
-    stopVoicePreview();
+    stopVoicePreview('superseded');
     if (!window.__psycheLiveVoices) {
       if (status) status.textContent = '试听不可用：未连接后端，本地原型不会伪造播放。';
       return;
     }
+    const generation = previewGeneration;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    previewController = controller;
     if (button) { button.disabled = true; button.textContent = '生成中…'; }
     if (status) status.textContent = '正在调用真实 TTS 生成「' + name + '」试听…';
     try {
       const response = await fetch('/api/voices/' + encodeURIComponent(id) + '/preview', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+        signal: controller ? controller.signal : undefined,
       });
+      if (generation !== previewGeneration) return;
       if (!response.ok) {
         let message = '当前语音服务暂不可用。';
         try { const data = await response.json(); message = (data.error && data.error.message) || message; } catch (e) {}
@@ -2023,19 +2214,29 @@
         return;
       }
       const blob = await response.blob();
+      if (generation !== previewGeneration) return;
       previewUrl = URL.createObjectURL(blob);
       previewAudio = new Audio(previewUrl);
       await previewAudio.play();
+      if (generation !== previewGeneration) {
+        try { previewAudio.pause(); } catch (e) {}
+        return;
+      }
       if (status) status.textContent = '正在试听：' + name + '（真实 TTS）';
-      previewAudio.addEventListener('ended', () => { if (status) status.textContent = '试听结束：' + name; });
+      previewAudio.addEventListener('ended', () => { if (generation === previewGeneration && status) status.textContent = '试听结束：' + name; });
     } catch (error) {
-      if (status) status.textContent = '试听失败：浏览器未能播放语音或网络不可用。';
+      if (generation === previewGeneration && status) {
+        status.textContent = error && error.name === 'AbortError'
+          ? '试听已取消'
+          : '试听失败：浏览器未能播放语音或网络不可用。';
+      }
     } finally {
+      if (previewController === controller) previewController = null;
       if (button) { button.disabled = false; button.textContent = '试听'; }
     }
   }
   function renderVoicePopover() {
-    stopVoicePreview();
+    stopVoicePreview('render');
     const list = voiceList(), cur = currentVoice(), live = window.__psycheLiveVoices;
     const role = roleOf(currentRoleId());
     const hint = live ? '音色来自会话后端 · 真实 TTS' : '原型仅切换选择状态，未接入 TTS 播放';
@@ -2045,11 +2246,24 @@
     html += '<div class="sub" style="margin-bottom:4px">' + rule + (live ? ' · 只显示后端清单里真实可用的音色' : '') + '</div>';
     const catalog = live && typeof live.catalog === 'function' ? live.catalog(role.voices) : [];
     const unavailable = catalog.filter((entry) => !entry.available && !list.some((x) => x[0] === entry.id));
-    if (!list.length) html += '<div class="sub" data-voice-note>该角色在当前音色清单中暂无可用音色，不会用其它角色的声音代替。</div>';
-    else {
+    const pref = live && typeof live.preference === 'function' ? live.preference() : null;
+    const reject = live && typeof live.rejection === 'function' ? live.rejection() : null;
+    if (!list.length) {
+      html += '<div class="sub" data-voice-note data-voice-state="empty">' + role.name + '暂时只能用文字回复。该角色在当前音色清单中暂无可用音色，不会用其它角色的声音代替。</div>';
+    } else if (pref && pref.unavailable) {
+      html += '<div class="sub" data-voice-note data-voice-state="stale">上次的音色暂不可用，请重新选择音色；仍可继续文字聊天。</div>';
+      html += '<div class="voice-row voice-lines">';
+      for (const [id, name] of list) html += '<div class="voice-line"><button type="button" class="voice-item" data-voice="' + id + '" aria-pressed="false">' + name + '</button><button type="button" class="voice-preview" data-preview="' + id + '"' + (live ? '' : ' disabled title="需连接真实后端"') + '>试听</button></div>';
+      html += '</div><div class="sub voice-preview-status" data-preview-status role="status"></div>';
+    } else {
       html += '<div class="voice-row voice-lines">';
       for (const [id, name] of list) html += '<div class="voice-line"><button type="button" class="voice-item" data-voice="' + id + '" aria-pressed="' + (id === cur) + '">' + name + '</button><button type="button" class="voice-preview" data-preview="' + id + '"' + (live ? '' : ' disabled title="需连接真实后端"') + '>试听</button></div>';
-      html += '</div><div class="sub" data-voice-note>当前音色：' + ((list.find((x) => x[0] === cur) || list[0])[1]) + '</div>';
+      html += '</div>';
+      if (reject) {
+        html += '<div class="sub" data-voice-note data-voice-state="rejected">' + escapeHtml(reject.note || '音色未能生效，已恢复上次可用的配置。') + '</div>';
+      } else {
+        html += '<div class="sub" data-voice-note data-voice-state="ok">当前音色：' + ((list.find((x) => x[0] === cur) || list[0])[1]) + '</div>';
+      }
       html += '<div class="sub voice-preview-status" data-preview-status role="status"></div>';
     }
     if (unavailable.length) {
@@ -2059,11 +2273,17 @@
     }
     voicePop.innerHTML = html;
     const openBtn = voicePop.querySelector('[data-open-role]');
-    if (openBtn) openBtn.addEventListener('click', () => { voicePop.hidden = true; if (window.__psycheOpenRole) window.__psycheOpenRole(); });
+    if (openBtn) openBtn.addEventListener('click', () => { stopVoicePreview('role-change'); voicePop.hidden = true; if (window.__psycheOpenRole) window.__psycheOpenRole(); });
     voicePop.querySelectorAll('[data-voice]').forEach((b) => b.addEventListener('click', () => {
       const id = b.dataset.voice;
+      // Ask the live bridge first; only persist the explicit choice for a voice
+      // that is actually in the current allowed list.  The bridge snapshots the
+      // previous stored preference so a server rejection can restore it.
+      if (live && live.select) {
+        const accepted = live.select(id);
+        if (accepted === false) { renderVoicePopover(); return; }
+      }
       settings.voice = Object.assign({}, settings.voice, { [settings.char]: id }); store.set(SETTINGS_KEY, settings);
-      if (live && live.select) live.select(id);
       renderVoicePopover();
     }));
     voicePop.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', () => {
@@ -2080,7 +2300,6 @@
     const rows = [];
     for (const [scene, list] of Object.entries(OBJ_MANIFEST)) for (const o of list) if (o.interactive !== false && o.discoveryKey) rows.push({ scene, key: o.discoveryKey, label: o.label || o.id });
     for (const [scene, h] of Object.entries(window.SCENE_HOTSPOTS || {})) rows.push({ scene, key: h.discoveryKey, label: h.label });
-    rows.push({ scene: 'lake', key: 'lake.water', label: '湖面' }, { scene: 'dian', key: 'dian.water', label: '滇池水面' }, { scene: 'urban', key: 'urban.snow', label: '路边积雪' });
     return rows;
   }
   function renderProfile() {
@@ -2098,7 +2317,7 @@
       existing.innerHTML = discoveredHtml;
     } else {
       profileWin.innerHTML = '<div class="win-head" data-win-head><b>我的档案</b><button type="button" data-win-pin aria-pressed="false" title="固定位置">钉</button><button type="button" data-win-close title="关闭">×</button></div>'
-        + '<div class="win-body"><div id="profile-discovered">' + discoveredHtml + '</div><div id="profile-letter"></div><div id="profile-memory"></div></div>';
+        + '<div class="win-body"><div id="profile-discovered">' + discoveredHtml + '</div><div id="profile-letter"></div><div id="profile-memory"></div><div id="profile-archives"></div></div>';
       bindWindow(profileWin, 'profile', { x: 1188, y: 126 });
     }
     let letterHost = profileWin.querySelector('#profile-letter');
@@ -2107,12 +2326,33 @@
       if (bodyEl) { letterHost = document.createElement('div'); letterHost.id = 'profile-letter'; bodyEl.prepend(letterHost); }
     }
     if (letterHost) {
-      let stored = null;
-      try { stored = JSON.parse(localStorage.getItem('psyche.life.lastLetter.v1') || 'null'); } catch (e) {}
-      if (stored && Array.isArray(stored.lines) && stored.lines.length) {
-        letterHost.innerHTML = '<div class="set-row"><span>最近的回信 · ' + Number(stored.turns || 0) + ' 次分享</span><button type="button" data-open-letter>查看回信</button></div>';
-        letterHost.querySelector('[data-open-letter]').addEventListener('click', () => { if (window.__psycheSceneLife) window.__psycheSceneLife.showLastLetter(); });
-      } else letterHost.innerHTML = '';
+      const entries = (window.__psycheSceneLife && window.__psycheSceneLife.storedLetterInfo)
+        ? window.__psycheSceneLife.storedLetterInfo() : [];
+      let html = '';
+      for (const entry of entries) {
+        html += '<div class="set-row letter-entry" data-letter-entry="' + entry.kind + '"><span>' + entry.label + ' · ' + Number(entry.turns || 0) + ' 次分享</span><span class="letter-actions"><button type="button" data-open-stored-letter="' + entry.kind + '">查看回信</button><button type="button" data-clear-letter="' + entry.kind + '">清除回信</button></span></div>';
+      }
+      letterHost.innerHTML = html;
+      letterHost.querySelectorAll('[data-open-stored-letter]').forEach((btn) => btn.addEventListener('click', () => {
+        if (window.__psycheSceneLife) window.__psycheSceneLife.showStoredLetter(btn.dataset.openStoredLetter);
+      }));
+      letterHost.querySelectorAll('[data-clear-letter]').forEach((btn) => btn.addEventListener('click', () => {
+        const kind = btn.dataset.clearLetter;
+        const existing = letterHost.querySelector('[data-letter-confirm]');
+        if (existing) existing.remove();
+        const row = document.createElement('div');
+        row.className = 'set-row letter-confirm';
+        row.setAttribute('data-letter-confirm', kind);
+        row.innerHTML = '<span>确认清除这封回信？只删除本机保存的回信，不影响桌面便签或服务端记忆。</span><span class="letter-actions"><button type="button" data-clear-letter-cancel>取消</button><button type="button" data-clear-letter-confirm="' + kind + '">确认清除</button></span>';
+        btn.closest('.letter-entry').after(row);
+        row.querySelector('[data-clear-letter-cancel]').addEventListener('click', () => row.remove());
+        row.querySelector('[data-clear-letter-confirm]').addEventListener('click', () => {
+          let ok = false;
+          try { ok = window.__psycheSceneLife?.clearStoredLetter?.(kind) === true; } catch (e) { ok = false; }
+          if (!ok) showToast({ title: '清除失败，请重试', body: '本机存储暂不可用，这封回信仍然保留。' });
+          renderProfile();
+        });
+      }));
     }
   }
   function renderSettings() {
@@ -2143,6 +2383,22 @@
     html += toggle('immersive', '沉浸模式') + toggle('autoListen', '自动监听（播报时静音麦克风，结束后恢复）') + cameraSetting;
     html += '<div class="sub" data-mode-note>' + (settings.autoListen ? '麦克风模式：自动监听' : '麦克风模式：手动') + ' · 当前模式可在麦克风按钮上查看</div>';
     html += '</div>';
+    html += '<div class="set-section" data-device-section><b>功能状态</b>';
+    const matrix = typeof window.__psycheDeviceStatus === 'function' ? window.__psycheDeviceStatus() : null;
+    if (matrix) {
+      for (const kind of ['mic', 'cam', 'speak']) {
+        const entry = matrix[kind];
+        if (!entry) continue;
+        html += '<div class="set-row device-row" data-device-setting="' + kind + '" data-device-available="' + String(!!entry.available) + '">'
+          + '<span class="device-row-main"><span class="device-row-title">' + escapeHtml(entry.title) + ' · <b data-device-label>' + escapeHtml(entry.label) + '</b></span>'
+          + '<small class="sub" data-device-reason' + (entry.available ? ' hidden' : '') + '>' + escapeHtml(entry.reason || '') + '</small></span>'
+          + '<span class="device-row-actions"><span class="sub" data-device-state>' + (entry.available ? '可用' : '不可用') + '</span>'
+          + '<button type="button" data-device-recheck="' + kind + '">重新检查</button></span></div>';
+      }
+    } else {
+      html += '<div class="sub">功能状态将在连接真实会话后显示。</div>';
+    }
+    html += '</div>';
     html += '<div class="set-row"><span>发现记录</span><button type="button" data-reset-disc>清除（' + discovered.size + '）</button></div>';
     html += '<div class="set-row"><span>窗口位置</span><button type="button" data-reset-win>重置</button></div>';
     if (uiMode === 'defense') html += '<div class="set-row"><span>资源</span><span class="sub">本场景 ' + (assetBytes('bg', sceneKey) / 1024).toFixed(0) + ' KB · 画布 ' + s.canvas.w + '×' + s.canvas.h + ' · DPR ' + s.canvas.dpr + '</span></div>';
@@ -2160,6 +2416,13 @@
       const key = b.dataset.toggle;
       settings[key] = !settings[key]; store.set(SETTINGS_KEY, settings);
       applyUiSettings(); renderSettings();
+    }));
+    settingsWin.querySelectorAll('[data-device-recheck]').forEach((b) => b.addEventListener('click', async () => {
+      const kind = b.dataset.deviceRecheck;
+      if (typeof window.__psycheRecheckDevices !== 'function') return;
+      b.disabled = true; b.textContent = '检查中…';
+      try { await window.__psycheRecheckDevices(kind); } catch (e) {}
+      if (!document.getElementById('settings-window')?.hidden) renderSettings();
     }));
     settingsWin.querySelectorAll('[data-motion]').forEach((b) => b.addEventListener('click', () => {
       settings.motion = b.dataset.motion; store.set(SETTINGS_KEY, settings);
@@ -2220,9 +2483,10 @@
     head.dataset.bound = '1';
     const pin = head.querySelector('[data-win-pin]'), close = head.querySelector('[data-win-close]');
     pin.addEventListener('click', () => { winState[key] = Object.assign({}, winState[key], { pinned: !(winState[key] && winState[key].pinned) }); store.set(WIN_KEY, winState); placeWindow(win, key, def); });
-    close.addEventListener('click', () => { win.hidden = true; });
+    close.addEventListener('click', () => { closeWindow(win); });
     let drag = null;
     head.addEventListener('pointerdown', (e) => {
+      if (stage.classList.contains('mobile')) return;
       if (e.target.closest('button') || win.dataset.pinned === '1') return;
       drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, left: parseFloat(win.style.left) || 0, top: parseFloat(win.style.top) || 0 };
       if (head.setPointerCapture) head.setPointerCapture(e.pointerId);
@@ -2243,45 +2507,161 @@
     head.addEventListener('pointerup', end); head.addEventListener('pointercancel', end);
   }
   function openWindow(win, render) {
-    hidePopovers(); const other = win === settingsWin ? profileWin : settingsWin; other.hidden = true;
+    const trigger = document.activeElement;
+    hidePopovers(); const help = document.getElementById('device-help'); if (help) help.hidden = true;
+    const other = win === settingsWin ? profileWin : settingsWin; other.hidden = true;
+    win.__trigger = trigger;
     win.hidden = false; render();
-    win.style.zIndex = '66';
+    pushLayer(win);
+    if (!win.hasAttribute('tabindex')) win.setAttribute('tabindex', '-1');
+    try { win.focus({ preventScroll: true }); } catch (e) {}
   }
+  function closeWindow(win) {
+    const trigger = win.__trigger || null;
+    win.hidden = true; win.__trigger = null; dropLayer(win); restoreFocus(trigger);
+  }
+  // B031: subtitle auto-follow, review scroll preservation and "回到最新".
+  const flowEl = $('flow');
+  let flowPinned = true;
+  let flowLatestBtn = null;
+  function ensureFlowLatestButton() {
+    if (flowLatestBtn) return flowLatestBtn;
+    flowLatestBtn = document.createElement('button');
+    flowLatestBtn.type = 'button';
+    flowLatestBtn.id = 'flow-latest';
+    flowLatestBtn.className = 'flow-latest';
+    flowLatestBtn.hidden = true;
+    flowLatestBtn.textContent = '回到最新';
+    flowLatestBtn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      window.__psycheFlowToLatest?.();
+    });
+    flowEl.appendChild(flowLatestBtn);
+    return flowLatestBtn;
+  }
+  function flowAtBottom() { return flowEl.scrollHeight - flowEl.scrollTop - flowEl.clientHeight <= 6; }
+  function updateFlowLatest() {
+    const btn = ensureFlowLatestButton();
+    const overflow = flowEl.scrollHeight > flowEl.clientHeight + 1;
+    btn.hidden = !(overflow && !flowPinned);
+  }
+  function syncFlowFollow(force = false) {
+    if (force) flowPinned = true;
+    if (flowPinned) flowEl.scrollTop = flowEl.scrollHeight;
+    updateFlowLatest();
+  }
+  window.__psycheFlowAfterRender = () => {
+    requestAnimationFrame(() => {
+      if (flowPinned && flowEl.scrollHeight > flowEl.clientHeight) flowEl.scrollTop = flowEl.scrollHeight;
+      updateFlowLatest();
+    });
+  };
+  window.__psycheFlowReset = () => syncFlowFollow(true);
+  window.__psycheFlowToLatest = () => {
+    flowPinned = true;
+    flowEl.scrollTop = flowEl.scrollHeight;
+    updateFlowLatest();
+  };
+  window.__psycheFlowState = () => ({
+    pinned: flowPinned, atBottom: flowAtBottom(),
+    overflow: flowEl.scrollHeight > flowEl.clientHeight + 1,
+    scrollTop: flowEl.scrollTop, scrollHeight: flowEl.scrollHeight, clientHeight: flowEl.clientHeight,
+    latestVisible: !!(flowLatestBtn && !flowLatestBtn.hidden),
+  });
+  flowEl.addEventListener('scroll', () => { flowPinned = flowAtBottom(); updateFlowLatest(); });
+
   function wireMenu() {
-    const bind = (id, fn) => { const el = $(id); if (!el) return; el.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } }); };
+    const bind = (id, fn) => {
+      const el = $(id); if (!el) return;
+      const invoke = () => { try { el.focus({ preventScroll: true }); } catch (e) {} fn(); };
+      el.addEventListener('click', (e) => { e.stopPropagation(); invoke(); });
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); invoke(); } });
+    };
     bind('bg-switch', () => togglePopover(bgPop));
     bind('menu-voice', () => togglePopover(voicePop));
     bind('menu-end', () => togglePopover(endPop));
     bind('menu-settings', () => {
       const opening = settingsWin.hidden; hidePopovers();
-      if (opening) openWindow(settingsWin, renderSettings); else settingsWin.hidden = true;
+      if (opening) openWindow(settingsWin, renderSettings); else closeWindow(settingsWin);
     });
     bind('menu-profile', () => {
       const opening = profileWin.hidden; hidePopovers();
-      if (opening) openWindow(profileWin, renderProfile); else profileWin.hidden = true;
+      if (opening) openWindow(profileWin, renderProfile); else closeWindow(profileWin);
     });
     const historyBtn = $('v4-history');
-    if (historyBtn) historyBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePopover(historyPop); });
+    if (historyBtn) historyBtn.addEventListener('click', (e) => { e.stopPropagation(); try { historyBtn.focus({ preventScroll: true }); } catch (err) {} togglePopover(historyPop); });
+    const menuToggle = $('menu-toggle'), menuPill = $('menu-pill');
+    if (menuToggle && menuPill) {
+      const setMenu = (open) => {
+        menuPill.classList.toggle('open', !!open);
+        menuToggle.setAttribute('aria-expanded', String(!!open));
+      };
+      menuToggle.addEventListener('click', (e) => { e.stopPropagation(); setMenu(!menuPill.classList.contains('open')); });
+      menuPill.querySelectorAll('.it').forEach((it) => it.addEventListener('click', () => setMenu(false)));
+      document.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest || !e.target.closest('.top')) setMenu(false);
+      });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
+    }
     document.addEventListener('pointerdown', (e) => {
       if (!e.target.closest || (!e.target.closest('.popover') && !e.target.closest('.top') && !e.target.closest('.float-win') && !e.target.closest('.note-card') && !e.target.closest('#v4-history'))) hidePopovers();
     });
     $('immersive-exit')?.addEventListener('click', leaveImmersive);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        // Native modal dialogs own their own Esc cancellation; never close an
+        // underlying layer in the same keypress.
+        if (document.querySelector('dialog[open]')) return;
+        const layer = topLayer();
+        if (layer) { e.preventDefault(); e.stopImmediatePropagation(); closeLayer(layer); return; }
         if (leaveImmersive()) return;
-        hidePopovers(); settingsWin.hidden = true; profileWin.hidden = true; hideNote();
+        setMenu(false);
+        hidePopovers(); hideNote();
       }
       if ((e.key === 'p' || e.key === 'P') && uiMode === 'defense' && !e.target.closest('input,textarea')) {
         hudOverride = !hudShown(); settings.hud = hudOverride; store.set(SETTINGS_KEY, settings);
         refreshHud();
         if (!settingsWin.hidden) renderSettings();
       }
-    });
+    }, true);
   }
+  // Keyboard: keep Tab inside an open dialog/popover and never let focus leak
+  // behind it; Escape/close buttons always provide an exit.
+  const DIALOG_SELECTORS = ['#role-popover', '#mode-popover', '#device-help', '#bg-popover', '#voice-popover', '#history-popover', '#end-popover', '#settings-window', '#profile-window'];
+  function openDialogPanel() {
+    for (const sel of DIALOG_SELECTORS) {
+      const el = document.querySelector(sel);
+      if (!el || el.hidden) continue;
+      const st = getComputedStyle(el);
+      if (st.display !== 'none' && st.visibility !== 'hidden') return el;
+    }
+    return null;
+  }
+  function focusableIn(root) {
+    return Array.from(root.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])'))
+      .filter((el) => !el.disabled && !el.hidden && el.tabIndex >= 0 && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const panel = openDialogPanel();
+    if (!panel) return;
+    const list = focusableIn(panel);
+    if (!list.length) { e.preventDefault(); panel.focus({ preventScroll: true }); return; }
+    const active = document.activeElement;
+    const inside = panel.contains(active);
+    if (!inside) { e.preventDefault(); list[e.shiftKey ? list.length - 1 : 0].focus({ preventScroll: true }); return; }
+    const index = list.indexOf(active);
+    if (index < 0) { e.preventDefault(); list[0].focus({ preventScroll: true }); return; }
+    if (!e.shiftKey && index === list.length - 1) { e.preventDefault(); list[0].focus({ preventScroll: true }); }
+    else if (e.shiftKey && index === 0) { e.preventDefault(); list[list.length - 1].focus({ preventScroll: true }); }
+  }, true);
   refreshHud();
   stage.classList.toggle('reduce-motion', reduceOverride);
   wireMenu();
   window.__psycheToast = showToast;
+  window.__psycheStopPreview = (reason) => stopVoicePreview(reason || 'stop');
+  window.__psycheRenderSettings = () => { if (settingsWin && !settingsWin.hidden) renderSettings(); };
+  window.__psycheRenderProfile = () => { if (profileWin && !profileWin.hidden) renderProfile(); };
   window.__psycheChar = () => currentRoleId();
   window.__psycheRoles = ROLES;
   window.__psycheRoleIds = ROLE_IDS;
@@ -2472,6 +2852,14 @@
   applyRole(currentRoleId(), { initial: true });
   applyUiSettings();
   window.__psycheGetSettings = () => Object.assign({}, settings);
+  window.__psycheRenderVoicePopover = () => { if (voicePop && !voicePop.hidden) renderVoicePopover(); };
+  window.__psycheRestoreVoicePreference = (roleId, had, value) => {
+    const next = Object.assign({}, settings.voice || {});
+    if (had) next[roleId] = value; else delete next[roleId];
+    settings.voice = next;
+    try { store.set(SETTINGS_KEY, settings); } catch (e) {}
+    if (voicePop && !voicePop.hidden) renderVoicePopover();
+  };
   const initial = sceneKey;
   setScene(initial, { lit: params.get('lamp') === '1' });
   if (params.get('lamp') === '1' || params.get('toast') === '1') {

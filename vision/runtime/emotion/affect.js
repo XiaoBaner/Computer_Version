@@ -50,7 +50,7 @@ function weighted(map, table) {
 
 function topEvidence(map, table, limit = 2) {
   return table
-    .map(([key, weight]) => ({ key, contribution: round3((map[key] ?? 0) * weight) }))
+    .map(([key, weight]) => ({ key, contribution: affectRound3((map[key] ?? 0) * weight) }))
     .filter((item) => item.contribution > 0.01)
     .sort((a, b) => b.contribution - a.contribution)
     .slice(0, limit);
@@ -68,7 +68,7 @@ export function estimateAffect(map) {
 
   // 分母加 0.25 是"静息下限"：面部完全不动时也把比值压到接近 0，而不是放大噪声
   const evidence = positive + negative;
-  const valence = clamp(-1, 1, (positive - negative) / Math.max(0.25, evidence + 0.25));
+  const valence = affectClamp(-1, 1, (positive - negative) / Math.max(0.25, evidence + 0.25));
   const arousal = clamp01(arousalRaw);
 
   // 正负证据同时很强：净效价接近 0，但"强度"不等于"结论可信"。
@@ -88,9 +88,9 @@ export function estimateAffect(map) {
     .slice(0, 3);
 
   return {
-    valence: round3(valence),
-    arousal: round3(arousal),
-    confidence: round3(confidence),
+    valence: affectRound3(valence),
+    arousal: affectRound3(arousal),
+    confidence: affectRound3(confidence),
     source: AFFECT_SOURCE,
     conflict,
     evidence: evidenceList,
@@ -117,10 +117,10 @@ export function checkConsistency(affect, labels = [], { minScore = 0.4 } = {}) {
     : { status: "conflict", detail: `标签 ${top.label_id} 与动作直算方向相反（valence=${affect.valence}）` };
 }
 
-function clamp(low, high, value) {
+function affectClamp(low, high, value) {
   return Math.min(high, Math.max(low, value));
 }
 
-function round3(value) {
+function affectRound3(value) {
   return Math.round(value * 1000) / 1000;
 }

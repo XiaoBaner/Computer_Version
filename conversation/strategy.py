@@ -76,5 +76,5 @@ def trace_decision(ctx, started, route, reason, reply, model, *, strategy=None, 
         "sentences": [
             {"index": index, "available_evidence": refs} for index in range(len(reply["sentences"]))
         ],
-        "basis": "reviewed_context" if reason == "approved" else "server_rule",
+        "basis": "reviewed_context" if reason in ("approved", "approved_stream") else "server_rule",
     })

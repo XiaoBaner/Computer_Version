@@ -69,7 +69,11 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
       return true;
     }
     if (event.event === "affect_state" && socket.bufferedAmount > 90_000) return false;
-    socket.send(JSON.stringify(event));
+    try {
+      socket.send(JSON.stringify(event));
+    } catch {
+      return false;
+    }
     onSend?.(event);
     return true;
   }
@@ -111,13 +115,17 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
 
     const connection = new WebSocket(websocketUrl(bootstrap.ws_path));
     socket = connection;
+    // Pending text is replayed only after the server accepts this socket with a
+    // real event: an expired session answers SESSION_EXPIRED first, and old text
+    // must never leak into the next session automatically.
+    let awaitingFirstEvent = false;
     connection.addEventListener("open", () => {
       if (disposed || socket !== connection) return;
       retryCount = 0;
       beginAudioEpoch();
+      awaitingFirstEvent = true;
       session.ready();
       onStatus("online");
-      for (const [input_id, entry] of pending) session.emit("input.text", { input_id, text: entry.text, ...entry.context });
     });
     connection.addEventListener("message", ({ data }) => {
       if (disposed || socket !== connection || typeof data !== "string") return;
@@ -131,10 +139,22 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
         session.dispose();
         bootstrap = undefined;
         pageId = crypto.randomUUID();
-        onUnconfirmed([...pending.values()].map((entry) => entry.text));
+        const entries = [...pending.values()].map((entry) => ({ text: entry.text, context: { ...entry.context } }));
+        try { onUnconfirmed?.(entries.map((entry) => entry.text), entries); } catch { /* UI owns presentation */ }
         pending.clear();
         open();
         return;
+      }
+      if (awaitingFirstEvent) {
+        awaitingFirstEvent = false;
+        for (const [input_id, entry] of pending) {
+          try {
+            // A failed replay stays pending for the next reconnect; order is preserved.
+            session.emit("input.text", { input_id, text: entry.text, ...entry.context });
+          } catch {
+            /* keep pending */
+          }
+        }
       }
       if (event.type === "turn.state" || (event.type === "transcript" && event.is_final)) {
         pending.delete(event.input_id);
@@ -145,17 +165,26 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
       if (disposed || socket !== connection) return;
       session.disconnect();
       const delay = Math.min(5000, 350 * 2 ** retryCount++);
-      onStatus("offline", "连接已断开，正在重连。");
+      onStatus("offline", "连接中断，正在重连。");
       retryTimer = setTimeout(open, delay);
     });
   }
 
   return {
     open,
+    retry() {
+      if (disposed) return false;
+      clearTimeout(retryTimer);
+      open();
+      return true;
+    },
     submit(value, meta = {}) {
       const text = value.trim();
       if (!text || socket?.readyState !== WebSocket.OPEN) return false;
       const input_id = crypto.randomUUID();
+      // Low-level protocol relay preserves the caller's context snapshot for
+      // reconnect replay (B027). UI callers (live.mjs/live-session.mjs) and the
+      // server apply the strict §03.7 whitelist before frames leave/are stored.
       const context = {};
       if (typeof meta.scene_id === "string" && meta.scene_id) context.scene_id = meta.scene_id.slice(0, 32);
       if (Array.isArray(meta.discovered)) {
@@ -170,8 +199,41 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
         context.environment = meta.environment;
       }
       pending.set(input_id, { text, context });
-      session.emit("input.text", { input_id, text, ...context });
+      let sent = false;
+      try {
+        sent = session?.emit("input.text", { input_id, text, ...context }) === true;
+      } catch {
+        sent = false;
+      }
+      if (!sent) {
+        pending.delete(input_id);
+        return false;
+      }
       return true;
+    },
+    // Re-read the current capability/voice manifest for the same logical
+    // session (same page id) without remounting or resetting conversation.
+    async refreshBootstrap() {
+      if (disposed || !bootstrap) return null;
+      try {
+        const response = await fetch("/api/session/bootstrap", {
+          headers: { "X-Page-ID": pageId }, cache: "no-store",
+        });
+        if (!response.ok) return null;
+        const data = await response.json();
+        if (!data || data.session_id !== bootstrap.session_id) return null;
+        bootstrap = {
+          ...bootstrap,
+          voices: data.voices, role_voices: data.role_voices,
+          voice_catalog: data.voice_catalog, voice: data.voice,
+          readiness: data.readiness,
+          ...(data.features ? { features: data.features } : {}),
+          ...(data.build ? { build: data.build } : {}),
+        };
+        return data;
+      } catch {
+        return null;
+      }
     },
     resetAudioEpoch() {
       beginAudioEpoch();

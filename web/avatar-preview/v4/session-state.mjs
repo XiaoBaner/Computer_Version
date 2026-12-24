@@ -47,7 +47,7 @@ const LABELS = {
   IDLE: '空闲', GREETING: '问候中', LISTENING: '在听', ASR_PARTIAL: '识别中', ASR_FINAL: '已识别',
   THINKING: '思考中', TEXT_STREAMING: '文字生成中', TTS_PREPARING: '语音准备中', SPEAKING: '正在说',
   INTERRUPTING: '打断中', CANCELLING: '取消中', RECONNECTING: '重连中',
-  TTS_UNAVAILABLE: '语音不可用 · 仅字幕', ASR_ERROR: '识别不可用', MODEL_ERROR: '模型暂不可用',
+  TTS_UNAVAILABLE: '语音失败，已转文字', ASR_ERROR: '没听清，可以重新说或打字', MODEL_ERROR: '暂时无法回复，重试',
 };
 export function stateLabel(state) { return LABELS[state] || '空闲'; }
 export const STATE_TONE = {

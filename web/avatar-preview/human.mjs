@@ -53,34 +53,217 @@ export function recipe(editor, model) {
   return saved;
 }
 
-export function restore(editor, data) {
-  let model = starter(editor, data?.male === true);
-  for (const section of editor.sections) for (const c of section.controls) {
-    const val = data?.[section.id + "." + c.id];
-    if (c.kind === "slider" ? Number.isFinite(val) && val >= c.min && val <= c.max :
-        c.kind === "choice" ? c.options.some(o => o.id === val) : c.colors.includes(val)) {
-      model = c.apply(model, val);
-    }
+const UNSAFE_RECIPE_STRING = /(?:^|[\\/])\.\.(?:[\\/]|$)|:\/\/|^(?:https?|file|data|javascript|blob):|^[\\/]|[\\]/i;
+const ALLOWED_CLOTHING_SLOTS = ["outfit", "shoes", "hat", "headwear"];
+
+function looksLikeResourcePath(value) {
+  return typeof value === "string" && (UNSAFE_RECIPE_STRING.test(value) || /\0/.test(value));
+}
+
+/** Refuse to preview a figure without a compliant whitelisted outfit. */
+export function figureLoadGate(editor, model) {
+  const allowed = new Set();
+  for (const slot of ALLOWED_CLOTHING_SLOTS) for (const id of editor.allowed[slot] || []) allowed.add(id);
+  const clothes = Array.isArray(model?.clothes) ? model.clothes : [];
+  const outfit = clothes.find(id => editor.allowed.outfit.includes(id));
+  if (!outfit) return { ok: false, reason: "missing_outfit", outfit: null, unknown: [] };
+  const unknown = clothes.filter(id => !allowed.has(id));
+  if (unknown.length) return { ok: false, reason: "unknown_clothing", outfit, unknown };
+  return { ok: true, reason: null, outfit, unknown: [] };
+}
+
+/**
+ * Sanitising restore entry. Only local whitelisted options, colors and finite
+ * in-range slider values are applied; every other value is explicitly rejected
+ * (with a category/count report) and falls back to the starter default. Never
+ * touches storage or the network.
+ */
+export function restoreRecipe(editor, data) {
+  const counts = {
+    illegal_path: 0, non_finite: 0, out_of_range: 0, unknown_choice: 0,
+    unknown_color: 0, unknown_field: 0, invalid_male: 0, missing_outfit: 0, missing_shoes: 0,
+  };
+  const rejected = [];
+  const note = (key, category) => {
+    rejected.push({ key, category });
+    counts[category] = (counts[category] || 0) + 1;
+  };
+  const emptyReport = () => ({
+    structureVersion: 1, rejected, counts, rejectedCount: 0, fallbackCount: 0,
+    outboundCalls: 0, persisted: false, allLocalWhitelist: true, ignored: [],
+  });
+  if (data === undefined || data === null) {
+    const model = editor.normalize(starter(editor, false));
+    return { ok: true, reason: null, model, report: emptyReport() };
   }
-  return editor.normalize(model);
+  if (typeof data !== "object" || Array.isArray(data)) {
+    return { ok: false, reason: "invalid_structure", model: null, report: { ...emptyReport(), structureVersion: null } };
+  }
+  const maleInput = data.male;
+  let male = false;
+  if (typeof maleInput === "boolean") male = maleInput;
+  else if (maleInput !== undefined) note("male", "invalid_male");
+  let model = starter(editor, male);
+  const controlKeys = new Set(["male"]);
+  const accepted = new Set();
+  for (const section of editor.sections) for (const c of section.controls) {
+    const key = section.id + "." + c.id;
+    controlKeys.add(key);
+    if (!Object.hasOwn(data, key)) continue;
+    const val = data[key];
+    if (val === undefined) continue;
+    if (val === null) {
+      if (c.kind === "choice" && c.options.some(o => o.id === null)) {
+        model = c.apply(model, null);
+        accepted.add(key);
+      }
+      continue;
+    }
+    if (c.kind === "slider") {
+      if (typeof val === "string" && looksLikeResourcePath(val)) { note(key, "illegal_path"); continue; }
+      if (typeof val !== "number" || !Number.isFinite(val)) { note(key, "non_finite"); continue; }
+      if (val < c.min || val > c.max) { note(key, "out_of_range"); continue; }
+      model = c.apply(model, val);
+      accepted.add(key);
+    } else if (c.kind === "choice") {
+      if (typeof val === "string" && looksLikeResourcePath(val)) { note(key, "illegal_path"); continue; }
+      if (c.options.some(o => o.id === val)) {
+        model = c.apply(model, val);
+        accepted.add(key);
+      } else note(key, "unknown_choice");
+    } else if (c.kind === "color") {
+      if (typeof val === "string" && looksLikeResourcePath(val)) { note(key, "illegal_path"); continue; }
+      const starterColor = c.value(starter(editor, male));
+      if (c.colors.includes(val) || (typeof starterColor === "string" && val === starterColor)) {
+        model = c.apply(model, val);
+        accepted.add(key);
+      } else note(key, "unknown_color");
+    } else note(key, "unknown_choice");
+  }
+  for (const [key, value] of Object.entries(data)) {
+    if (controlKeys.has(key)) continue;
+    if (looksLikeResourcePath(value)) note(key, "illegal_path");
+    else note(key, "unknown_field");
+  }
+  // Clothing is mandatory for preview. Missing / rejected old recipe clothing
+  // explicitly falls back to the compliant starter outfit & shoes.
+  const starterModel = starter(editor, male);
+  const starterOutfit = starterModel.clothes.find(id => editor.allowed.outfit.includes(id));
+  const starterShoes = starterModel.clothes.find(id => editor.allowed.shoes.includes(id));
+  if (!accepted.has("outfit.style")) counts.missing_outfit += 1;
+  if (!accepted.has("shoes.style")) counts.missing_shoes += 1;
+  let clothes = (Array.isArray(model.clothes) ? model.clothes : []).filter(Boolean);
+  const allowedClothes = new Set(ALLOWED_CLOTHING_SLOTS.flatMap(slot => editor.allowed[slot] || []));
+  clothes = clothes.filter(id => allowedClothes.has(id));
+  if (!clothes.some(id => editor.allowed.outfit.includes(id)) && starterOutfit) clothes.unshift(starterOutfit);
+  if (!clothes.some(id => editor.allowed.shoes.includes(id)) && starterShoes) clothes.push(starterShoes);
+  model = editor.normalize({ ...model, clothes });
+  let gate = figureLoadGate(editor, model);
+  if (!gate.ok) {
+    model = editor.normalize({ ...model, clothes: [...starterModel.clothes] });
+    counts.fallback_final_reset = (counts.fallback_final_reset || 0) + 1;
+    gate = figureLoadGate(editor, model);
+  }
+  const fallbackCategories = ["illegal_path", "non_finite", "out_of_range", "unknown_choice", "unknown_color", "invalid_male", "missing_outfit", "missing_shoes"];
+  const fallbackCount = fallbackCategories.reduce((sum, key) => sum + (counts[key] || 0), 0) + (counts.fallback_final_reset || 0);
+  const report = {
+    structureVersion: 1, rejected, counts, rejectedCount: rejected.length, fallbackCount,
+    outboundCalls: 0, persisted: false, allLocalWhitelist: gate.ok, clothing: gate, ignored: [],
+  };
+  return { ok: gate.ok, reason: gate.ok ? null : gate.reason, model, report };
+}
+
+export function restore(editor, data) {
+  const result = restoreRecipe(editor, data);
+  if (!result.ok) {
+    throw Object.assign(new Error("旧配方结构不可判定，已拒绝恢复"), { code: "invalid_recipe_structure" });
+  }
+  return result.model;
+}
+
+export function resourceUrlAllowed(url, baseUrl) {
+  if (typeof url !== "string" || !url || /[\0\r\n]/.test(url)) return false;
+  if (/\\/.test(url)) return false;
+  if (/^(?:\/\/)/.test(url)) return false;
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(url) || /%2e%2e/i.test(url)) return false;
+  const scheme = url.match(/^([a-z][a-z0-9+.-]*):/i);
+  let base;
+  try { base = new URL(baseUrl || (typeof location !== "undefined" && location.href) || import.meta.url); }
+  catch (error) { return false; }
+  if (scheme) {
+    const name = scheme[1].toLowerCase();
+    if (name !== "http" && name !== "https") return false;
+    if (base.protocol !== "http:" && base.protocol !== "https:") return false;
+    try { return new URL(url).origin === base.origin; } catch (error) { return false; }
+  }
+  try {
+    const resolved = new URL(url, base);
+    if (base.protocol === "http:" || base.protocol === "https:") return resolved.origin === base.origin;
+    return resolved.protocol === base.protocol;
+  } catch (error) { return false; }
+}
+
+export const MODEL_TRANSFER_TIMEOUT_MS = 10000;
+
+function resourceError(message, code, extra = {}) {
+  return Object.assign(new Error(message), { code, ...extra });
 }
 
 // Bound each transfer, including the response body. Only retry transient failures.
-export async function loadResource(url, request = fetch) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+export async function loadResource(url, request = fetch, options = {}) {
+  const baseUrl = options.baseUrl || (typeof globalThis !== "undefined" ? globalThis.location?.href : undefined);
+  if (!resourceUrlAllowed(url, baseUrl)) {
+    throw resourceError("模型素材加载失败：非本机白名单资源", "MODEL_FETCH_EXTERNAL");
+  }
+  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+    ? Number(options.timeoutMs) : MODEL_TRANSFER_TIMEOUT_MS;
+  let reason = resourceError("模型素材加载失败", "MODEL_FETCH_FAILED");
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     const abort = new AbortController();
-    const timeout = setTimeout(() => abort.abort(), 10000);
+    let timeoutError;
+    let timer;
+    const aborted = new Promise((_, reject) => {
+      timeoutError = () => reject(resourceError("模型素材加载失败：超时", "MODEL_FETCH_TIMEOUT", { retryable: true }));
+      abort.signal.addEventListener("abort", timeoutError, { once: true });
+    });
+    aborted.catch(() => {});
+    timer = setTimeout(() => abort.abort(), timeoutMs);
     try {
-      const res = await request(url, { mode:"same-origin", redirect:"error", signal:abort.signal });
-      if (res.ok) return await res.blob();
-      if (res.status < 500) break;
+      const res = await Promise.race([
+        request(url, { mode: "same-origin", redirect: "error", signal: abort.signal }),
+        aborted,
+      ]);
+      if (res.ok) return await Promise.race([res.blob(), aborted]);
+      if (res.status >= 500) {
+        reason = resourceError("模型素材加载失败", "MODEL_FETCH_SERVER", { status: res.status, retryable: true });
+        continue;
+      }
+      throw resourceError("模型素材加载失败", res.status === 404 ? "MODEL_FETCH_NOT_FOUND" : "MODEL_FETCH_REJECTED",
+        { status: res.status, retryable: false });
     } catch (error) {
-      if (attempt) throw error;
+      if (error?.retryable === false) throw error;
+      reason = error?.code ? error : resourceError("模型素材加载失败", "MODEL_FETCH_FAILED", { cause: error });
+      if (attempt === 1) throw reason;
     } finally {
-      clearTimeout(timeout);
+      clearTimeout(timer);
+      abort.signal.removeEventListener("abort", timeoutError);
     }
   }
-  throw Error("模型素材加载失败");
+  throw reason;
+}
+
+// HumanForge 的 proxyCache/textureCache 会缓存被拒绝的 Promise。失败时只移除
+// 仍指向该失败任务的条目，其他选择可以重新发起请求。
+export function dropRejectedCaches(pkg) {
+  for (const cache of [pkg?.proxyCache, pkg?.textureCache]) {
+    if (!cache || typeof cache.entries !== "function") continue;
+    for (const [key, task] of cache) {
+      if (!task || typeof task.catch !== "function") continue;
+      task.catch(() => {
+        if (cache.get(key) === task) cache.delete(key);
+      });
+    }
+  }
 }
 
 export async function openStudio() {
@@ -118,16 +301,12 @@ export async function openStudio() {
     let metrics, last;
     async function load(model) {
       const ticket = last = {};
-      if (!model.clothes.some(id => editor.allowed.outfit.includes(id))) throw Error("请选择服装");
+      const clothingGate = figureLoadGate(editor, model);
+      if (!clothingGate.ok) throw Error(clothingGate.reason === "missing_outfit" ? "请选择服装" : "服装不在本机白名单");
       try {
         await avatar.setConfig({ ...model, detail:{ ...zeros, ...model.detail } });
       } catch (error) {
-        // HumanForge caches promises. Drop rejected entries so another choice can retry.
-        for (const cache of [pkg.proxyCache, pkg.textureCache]) {
-          for (const [key, task] of cache) task.catch(() => {
-            if (cache.get(key) === task) cache.delete(key);
-          });
-        }
+        dropRejectedCaches(pkg);
         throw error;
       }
       if (ticket !== last) return;

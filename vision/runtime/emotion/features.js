@@ -42,7 +42,7 @@ const meanOf = (values) => (values.length ? values.reduce((sum, value) => sum + 
 export function pairStats(map, pair) {
   const left = map[pair[0]] ?? 0;
   const right = map[pair[1]] ?? 0;
-  return { left: round3(left), right: round3(right), mean: round3((left + right) / 2), diff: round3(Math.abs(left - right)) };
+  return { left: featureRound3(left), right: featureRound3(right), mean: featureRound3((left + right) / 2), diff: featureRound3(Math.abs(left - right)) };
 }
 
 /** 四个区域的均值与峰值。峰值用 95% 分位近似（避免单帧尖峰主导）。 */
@@ -51,7 +51,7 @@ export function regionStats(map) {
   for (const [name, keys] of Object.entries(REGIONS)) {
     const values = keys.map((key) => map[key] ?? 0).sort((a, b) => a - b);
     const peakIndex = Math.min(values.length - 1, Math.floor(values.length * 0.95));
-    out[name] = { mean: round3(meanOf(values)), peak: round3(values[peakIndex] ?? 0) };
+    out[name] = { mean: featureRound3(meanOf(values)), peak: featureRound3(values[peakIndex] ?? 0) };
   }
   return out;
 }
@@ -88,10 +88,10 @@ export function intensity(map, baseline = null) {
   let total = 0;
   for (const name of Object.keys(regions)) {
     const base = baseline?.[name]?.peak ?? baseline?.[name]?.mean ?? baseline?.[name] ?? 0.05;
-    perRegion[name] = round3(motion(regions[name].peak, base));
+    perRegion[name] = featureRound3(motion(regions[name].peak, base));
     total += perRegion[name];
   }
-  return { overall: round3(total / Object.keys(regions).length), perRegion };
+  return { overall: featureRound3(total / Object.keys(regions).length), perRegion };
 }
 
 /** 眨眼：取左右均值，同时给出左右是否分开（单眼眨是重要线索）。 */
@@ -100,6 +100,6 @@ export function blinkStats(map) {
   return { level: pair.mean, left: pair.left, right: pair.right, unilateral: pair.diff > 0.25 };
 }
 
-function round3(value) {
+function featureRound3(value) {
   return Math.round(value * 1000) / 1000;
 }

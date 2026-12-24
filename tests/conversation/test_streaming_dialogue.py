@@ -106,18 +106,26 @@ def test_stream_failure_after_first_sentence_returns_partial_prefix():
 
 
 def test_cancel_mid_stream_raises_turn_cancelled_without_releasing_more():
+    import threading
     sentences = []
     flag = {"cancel": False}
+    first_released = threading.Event()
 
     def stream(_context):
         yield "第一句。"
+        # 01.3 起读取者在独立线程读流：等第一句真正审核并送达后再触发取消。
+        assert first_released.wait(3)
         flag["cancel"] = True
         yield "第二句。"
+
+    def record(text, style):
+        sentences.append(text)
+        first_released.set()
 
     service.configure(store=DictMemoryStore(), generator=lambda _c: None,
                       reviewer=lambda _c, _cand: True, stream_generator=stream)
     c = ctx()
-    c["_stream_hooks"] = {"sentence": lambda text, style: sentences.append(text)}
+    c["_stream_hooks"] = {"sentence": record}
     with pytest.raises(TurnCancelled):
         service.respond(c, "你好。", lambda: flag["cancel"])
     assert sentences == ["第一句。"]

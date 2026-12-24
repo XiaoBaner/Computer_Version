@@ -219,14 +219,23 @@ export function bindMoments(stage, gaze, level, blink, mixer) {
   };
 }
 
-export function showLetter(lines, turns) {
+export function showLetter(lines, turns, source, options = {}) {
+  // 03.9: the reply card signs with the source role frozen for the session's
+  // turns; it must never impersonate Psyche for another role (e.g. Lin).
+  const src = source && typeof source === "object" ? source : {};
+  const roleName = typeof src.roleName === "string" && src.roleName ? src.roleName : "助手";
+  const roleId = typeof src.roleId === "string" ? src.roleId : "";
+  const brand = roleId === "psyche" ? "Psyche" : roleName;
+  const title = roleName + "的回信";
   const dialog=document.createElement("dialog");
   dialog.className="letter-wrap";
-  dialog.setAttribute("aria-label","普绪喀的回信");
-  dialog.innerHTML=`<article><header><span>Psyche</span><time></time></header>
-    <h2>普绪喀的回信</h2><section></section><footer>愿下次再见　·　普绪喀</footer></article>
-    <small>本机生成 · 关闭后清除，仅下载时保存图片</small>
-    <div><button type="button">收起并清除</button><button type="button" class="primary">生成图片</button></div>`;
+  dialog.dataset.sourceRole=roleId;
+  dialog.dataset.sourceName=roleName;
+  dialog.setAttribute("aria-label",title);
+  dialog.innerHTML=`<article><header><span>${brand} · 场景纪念卡</span><time></time></header>
+    <h2>${title}</h2><section></section><footer>愿下次再见　·　${roleName}</footer></article>
+    <small>本机生成 · 来源：${roleName} · 预览不保存；点“保存到本机”才写入本机档案</small>
+    <div><button type="button">收起并清除</button>${options.onSave ? '<button type="button" data-save-letter>保存到本机</button>' : ''}<button type="button" class="primary">生成图片</button></div>`;
   const stamp=new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"long",day:"numeric"}).format(new Date());
   const date=stamp+(turns?"　·　"+turns+" 次分享":"");
   dialog.querySelector("time").textContent=date;
@@ -234,6 +243,18 @@ export function showLetter(lines, turns) {
     const p=document.createElement("p");p.textContent=text;dialog.querySelector("section").append(p);
   }
   dialog.querySelector("button").onclick=()=>dialog.close();
+  const saveLetterBtn = dialog.querySelector("[data-save-letter]");
+  if (saveLetterBtn) saveLetterBtn.onclick=()=>{
+    if (options.needsOverwriteConfirm?.() && saveLetterBtn.dataset.confirm !== "1") {
+      saveLetterBtn.dataset.confirm = "1";
+      saveLetterBtn.textContent = "再次点击覆盖旧回信";
+      return;
+    }
+    let ok = false;
+    try { ok = options.onSave?.() === true; } catch (error) { ok = false; }
+    saveLetterBtn.disabled = true;
+    saveLetterBtn.textContent = ok ? "已保存到本机" : "未保存";
+  };
   dialog.onclose=()=>{dialog.remove();document.querySelector("#restart-session")?.focus()};
   dialog.querySelector(".primary").onclick=()=>{
     const image=document.createElement("canvas");
@@ -254,12 +275,12 @@ export function showLetter(lines, turns) {
     image.width=1000;image.height=405+rows.length*54;
     ctx.fillStyle="#faf4e5";ctx.fillRect(0,0,image.width,image.height);
     ctx.strokeStyle="#b8a77f";ctx.lineWidth=2;ctx.strokeRect(38,38,924,image.height-76);
-    ctx.fillStyle="#846644";ctx.font="28px serif";ctx.fillText("Psyche     /     "+date,96,120);
-    ctx.fillStyle="#284d40";ctx.font="bold 56px serif";ctx.fillText("普绪喀的回信",96,224);
+    ctx.fillStyle="#846644";ctx.font="28px serif";ctx.fillText(brand+"     /     "+date,96,120);
+    ctx.fillStyle="#284d40";ctx.font="bold 56px serif";ctx.fillText(title,96,224);
     ctx.fillStyle="#39382e";ctx.font="34px serif";
     rows.forEach((row,i)=>ctx.fillText(row,96,320+i*54));
-    ctx.textAlign="right";ctx.fillStyle="#476553";ctx.fillText("愿下次再见　·　普绪喀",900,image.height-102);
-    const link=document.createElement("a");link.download="普绪喀的回信-"+stamp+".png";
+    ctx.textAlign="right";ctx.fillStyle="#476553";ctx.fillText("愿下次再见　·　"+roleName,900,image.height-102);
+    const link=document.createElement("a");link.download=title+"-"+stamp+".png";
     const png=document.createElement("img");
     png.alt="回信图片，可右键或长按另存";
     png.src=image.toDataURL("image/png");

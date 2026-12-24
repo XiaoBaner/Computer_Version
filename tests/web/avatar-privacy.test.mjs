@@ -33,14 +33,14 @@ test("disabled or unknown consent never triggers archive writes or prevents sess
     const result = await closeRemoteSession(session, api.request);
     assert.deepEqual(api.calls, [close, consent]);
     if (enabled === false) assert.equal(result, "对话已结束。");
-    else assert.match(result, /未能确认/);
+    else assert.match(result, /服务端关闭未确认/);
   }
 });
 
 test("close errors are visible and independently handled, including consent revoked mid-close", async () => {
   for (const failure of [{ deletion: 403 }, { archive: 500 }]) {
     const api = backend(true, failure);
-    assert.match(await closeRemoteSession(session, api.request), /未能确认/);
+    assert.match(await closeRemoteSession(session, api.request), /服务端关闭未确认/);
     assert.deepEqual(api.calls, [close, consent, finish]);
   }
   const revoked = backend(true, { archive: 404 });
@@ -49,7 +49,7 @@ test("close errors are visible and independently handled, including consent revo
 
 test("no close APIs means local end only, with no network probes", async () => {
   const api = backend(true);
-  assert.match(await closeRemoteSession({ session_id: "s", features: {} }, api.request), /暂不支持/);
+  assert.match(await closeRemoteSession({ session_id: "s", features: {} }, api.request), /已在本页结束/);
   assert.deepEqual(api.calls, []);
 });
 

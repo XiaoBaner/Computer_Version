@@ -88,7 +88,8 @@ def preference_slot(kind, text, key):
     if kind != "preference":
         return None
     value = text.strip("，。！？,.!? ")
-    if (value in {"慢一点", "快一点", "按正常速度", "按正常速度就行", "正常速度"}
+    if (value in {"慢一点", "快一点", "按正常速度", "按正常速度就行", "正常速度",
+                  "说话正常", "恢复正常", "恢复到正常"}
             or re.fullmatch(r"(?:再|稍微|请|麻烦)?(?:慢|快)(?:一点|点|一些|些|儿)?", value)
             or any(term in value for term in (
                 "语速", "说慢", "说快", "说话慢", "说话快", "慢点说", "快点说",
@@ -173,6 +174,7 @@ CREATE TABLE IF NOT EXISTS conv_archive_summaries (
 _REQUIRED = object()
 _ARCHIVE_SESSION_LIMIT = 30
 _ARCHIVE_TURN_LIMIT = 150
+_ARCHIVE_SENTENCE_LIMIT = 12  # Matches policy.yml extended.max_sentences.
 _ARCHIVE_TEXT_LIMIT = 16_000  # Matches the final ASR input limit.
 _SUMMARY_FIELDS = {
     "people": re.compile(r"同学|同事|老师|室友|组员|家人|父母|朋友"),
@@ -459,7 +461,7 @@ class MemoryStore:
                     if item["text"] != value:
                         raise conflict("句子标识已绑定其他正文。")
                     return True
-            if len(entries) >= 8:
+            if len(entries) >= _ARCHIVE_SENTENCE_LIMIT:
                 raise invalid("单轮可保存句数超出服务端限额。")
             entries.append({"sentence_id": sentence, "text": value})
             db.execute("""UPDATE conv_archive_turns SET sentences=? WHERE uid=? AND sid=? AND turn_id=?""",

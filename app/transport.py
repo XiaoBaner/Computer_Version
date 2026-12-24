@@ -9,7 +9,7 @@ from functools import partial
 import json
 from queue import Empty, Queue, SimpleQueue
 import re
-from threading import BoundedSemaphore, Event, Lock
+from threading import BoundedSemaphore, Event, Lock, RLock, Thread
 import time
 from time import monotonic
 
@@ -34,6 +34,7 @@ from voice.asr import SegmentInfo
 from voice.catalog import normalize_role, role_allows_voice, VOICE_ROLE_GROUP
 
 from .archive_privacy import excluded_from_archive
+from .context_guard import apply_context
 from .chat_memory import memory_event
 from .media import enqueue_audio, synthesize_reply
 
@@ -48,6 +49,56 @@ _FINAL_GRACE_SECONDS = 1.0
 # 让 provider 先按自己的超时报错；真正卡死时再由这个兜底期限降级并取消合成。
 AUDIO_DEADLINE_SECONDS = 17.0
 UI_SCENES = {'lake', 'room', 'rainy', 'urban', 'dian', 'forest', 'hills', 'fog', 'dawn', 'sunset', 'night', 'city', 'rain', 'snow'}
+# Routes whose safety question/answer context must survive into the next turn.
+_ACTIVE_SAFETY_ROUTES = ("urgent", "urgent_medical", "urgent_others", "safety_check")
+
+
+class AsrEpochQueue:
+    """按 ASR 流代次隔离的回调队列（01.2 第 3 条 / T009–T010）。
+
+    每次打开 ASR 调用 ``open()`` 分配不可变代次；关闭/重置先 ``invalidate()``
+    再清理旧流。回调入队（``put``）与消费（``take``）两端都校验代次，旧流
+    迟到或与作废并发的事件既写不进当前流，也不会被当前流读到。
+    """
+
+    def __init__(self) -> None:
+        self._queue: SimpleQueue = SimpleQueue()
+        # 单调递增的流代次序号：invalidate() 后旧代次号永不复用，否则新流
+        # 拿到与旧流相同的编号，旧回调会重新匹配上。
+        self._seq = 0
+        self.epoch = 0
+
+    def open(self) -> int:
+        self._seq += 1
+        self.epoch = self._seq
+        return self.epoch
+
+    def invalidate(self) -> None:
+        self.epoch = 0
+        self.clear()
+
+    def clear(self) -> None:
+        while True:
+            try:
+                self._queue.get_nowait()
+            except Empty:
+                return
+
+    def put(self, epoch: int, kind: str, fields: object) -> bool:
+        if epoch <= 0 or epoch != self.epoch:
+            return False
+        self._queue.put((epoch, kind, fields))
+        return True
+
+    def take(self):
+        """取出下一条仍属于当前代次的事件；过期事件直接丢弃。"""
+        while True:
+            try:
+                epoch, kind, fields = self._queue.get_nowait()
+            except Empty:
+                return None
+            if self.epoch > 0 and epoch == self.epoch:
+                return epoch, kind, fields
 
 
 @dataclass
@@ -67,6 +118,8 @@ class Turn:
     audio_delivered: set = field(default_factory=set)
     playing: set = field(default_factory=set)
     archived: bool = False
+    archive_decided: bool = False
+    archived_sentences: set = field(default_factory=set)
     # --- incremental streaming (PR67) ---
     streaming: bool = False
     stream_events: Queue = field(default_factory=Queue)
@@ -80,12 +133,21 @@ class Turn:
     tts_active: bool = False
     tts_future: Future | None = None
     voice_id: str | None = None
+    # Per-turn frozen playback identity/rate snapshot (01.5 声线冻结): later
+    # session.ready changes apply to the next turn, never to this one.
+    role: str | None = None
+    voice: str | None = None
+    voice_param: str | None = None
+    speech_rate: float | None = None
     voice_style: str = "neutral"
     intent: str | None = None
     tts_index: int = 0
     timing: dict = field(default_factory=dict)
     sentences_timing: dict = field(default_factory=dict)
     finished_logged: bool = False
+    # 流式终止摘要（枚举与计数，不含正文）与已回执呈现的句子标识。
+    stream_summary: dict = field(default_factory=dict)
+    presented: set = field(default_factory=set)
 
 
 @dataclass
@@ -108,6 +170,13 @@ class LogicalSession:
         self.last_seen = monotonic()
         self.opened = False
         self.archive_enabled = False
+        # 归档开关/代次/待决回执由独立短锁保护，撤销不必等待 WebSocket
+        # 主循环持有的 self.lock（它可能正阻塞在慢归档事务上）。
+        self.archive_lock = RLock()
+        self.archive_generation = 0
+        # 待决归档回执：仅在已授权时暂存 (turn_id, sentence_id) → 正文/次序，
+        # 等最终资格确定后按原句序落库；撤销、退出、失效或轮次终止即清除。
+        self.archive_pending = {}
         self.last_turn_id = None
         self.active = None
         self.scene_id = "default"
@@ -122,6 +191,21 @@ class LogicalSession:
         self.voice = None
         self.role = "psyche"
         self.tts_degraded = False
+        # Withdrawn-but-not-deleted records stay visible in the store, yet this
+        # session must stop offering them to recall or the model until the user
+        # explicitly authorizes the same record again.
+        self.paused_memory_ids = set()
+        # Chat-scoped address overrides derived from explicit current-chat
+        # requests; kept only in this process and never written to the store.
+        self.session_address = None
+        self.session_paused_address = None
+        self.active_safety_route = None
+        self.safety_answer_open = False
+        # 当前待答的官方核实问题绑定轮号、句子标识与输入世代；只有逐句有效
+        # 交付完成才置 safety_answer_open，下一条正式输入消费一次即清。
+        self.safety_question_turn_id = None
+        self.safety_question_sentence_ids = set()
+        self.safety_question_generation = None
         # 一条消息对应一句助手文本；extended 一轮就有 6–12 句。240 条能覆盖
         # 两次摘要刷新之间的 10 个长回合，避免中途把用户刚说的目标挤掉。
         self.history = deque(maxlen=240)
@@ -163,8 +247,29 @@ class LogicalSession:
         self.affect_state = None
         self.observations.clear()
 
+    def clear_archive_pending(self, turn_id=None):
+        with self.archive_lock:
+            if turn_id is None:
+                self.archive_pending = {}
+                return
+            for key in [key for key in self.archive_pending if key[0] == turn_id]:
+                del self.archive_pending[key]
+
+    def revoke_archive(self):
+        """立即撤权并丢弃未提交回执，不等 WebSocket 主循环的 self.lock。"""
+        with self.archive_lock:
+            self.archive_enabled = False
+            self.archive_generation += 1
+            self.archive_pending = {}
+
+    def clear_safety_question(self):
+        self.safety_question_turn_id = None
+        self.safety_question_sentence_ids = set()
+        self.safety_question_generation = None
+
     def stop_turn(self):
         if self.active is not None:
+            self.clear_archive_pending(self.active.id)
             self.active.cancelled.set()
             if self.active.future is not None:
                 self.active.future.cancel()
@@ -173,6 +278,9 @@ class LogicalSession:
             if self.active.tts_future is not None:
                 self.active.tts_future.cancel()
             self.active.tts_queue.clear()
+            if self.safety_question_turn_id == self.active.id:
+                self.safety_answer_open = False
+                self.clear_safety_question()
             self.active = None
 
     def refresh_summary(self, logger, ctx, text, history):
@@ -190,10 +298,12 @@ class LogicalSession:
         state = self.affect_state
         if state is not None and now - state["at"] > _MODEL_RESULT_MAX_AGE_S:
             self.affect_state = state = None
-        return {
+        context = {
             "user_id": self.user_id, "session_id": self.id, "turn_id": turn_id,
             "input_id": input_id, "role": self.role,
             "background": {}, "history": list(self.history),
+            "active_safety_route": self.active_safety_route,
+            "safety_answer_open": self.safety_answer_open,
             "archive_enabled": self.archive_enabled, "decision_trace_sink": [],
             "turn_seq": self.turn_seq,
             "affect_state": deepcopy(state),
@@ -205,6 +315,13 @@ class LogicalSession:
                                  _MODEL_RESULT_MAX_AGE_S if item["event"] == "model_result" else 12
                              )],
         }
+        if self.paused_memory_ids:
+            context["paused_memory_ids"] = sorted(self.paused_memory_ids)
+        if self.session_address:
+            context["session_address"] = self.session_address
+        if self.session_paused_address:
+            context["session_paused_address"] = self.session_paused_address
+        return context
 
 
 class SessionRegistry:
@@ -235,6 +352,21 @@ class SessionRegistry:
                 session.last_seen = monotonic()
             return session
 
+    def clear_archive_pending(self, *, user_id=None, session_id=None, disable=False):
+        """清除匹配会话的待决归档并可选关闭其存档；不触碰其他用户/会话。"""
+        with self.lock:
+            sessions = list(self.sessions.values())
+        for session in sessions:
+            if user_id is not None and session.user_id != user_id:
+                continue
+            if session_id is not None and session.id != session_id:
+                continue
+            if disable:
+                session.revoke_archive()
+            else:
+                with session.lock:
+                    session.clear_archive_pending()
+
     def close_session(self, user_id, session_id, store):
         with self.lock:
             session = self.sessions.get(session_id)
@@ -243,6 +375,7 @@ class SessionRegistry:
                     store.delete_summary(user_id, session_id)
                     session.summary_sealed = True
                     session.stop_turn()
+                    session.revoke_archive()
                     session.owner = None
                     del self.pages[(user_id, session.page_id)]
                     del self.sessions[session_id]
@@ -296,12 +429,14 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     asr = None
     asr_failed = False
     legacy_asr = False
+    # 每次打开 ASR 分配独立代次；0 表示当前没有有效流。旧流的四类回调在
+    # 入队和消费两端都按代次作废，关闭不等待旧回调（01.2 第 3 条 / T009–010）。
+    asr_events = AsrEpochQueue()
     # 按首次收到 final 或 segment 的次序入队，后一句有分段时也不能越过
     # 等待分段的前一句。对应 segment 到达时补上时长和媒体时间戳。
     pending_asr: dict[str, _PendingAsrSegment] = {}
     speech_epoch = 0
     speech_onset_ms = -1
-    asr_events = SimpleQueue()
     voice_ids = {v["id"] for v in media.voices}
     # 一段用户话语可以跨很多 ASR 片段；只在 hold 到期/明确结束时提交一次。
     utterance = UtteranceBuffer(policy=DEFAULT_POLICY)
@@ -314,6 +449,11 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     def send(event_type, **fields):
         ws.send(json.dumps(dict(v=1, type=event_type, session_id=session_id, **fields),
                            ensure_ascii=False))
+
+    def voice_silent(turn):
+        # Quiet is text-only by policy (01.4): no synthesis, audio frames or
+        # fallback notice even though the page may be in voice-output mode.
+        return turn.ctx.get("_final_route") == "quiet"
 
     def error(code, message, *, retryable=False, **fields):
         send("session.error", code=code, message=message, retryable=retryable, **fields)
@@ -341,8 +481,14 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             item[key] = _now_ms()
 
     def init_timing(turn, reason):
-        turn.voice_id = (media.cloud_voice(logical.voice)
-                         or logical.voice or media.default_voice or "")
+        turn.role = logical.role
+        turn.voice = logical.voice
+        turn.voice_param = media.cloud_voice(logical.voice)
+        turn.voice_id = (turn.voice_param or logical.voice
+                         or media.default_voice or "")
+        # 语速因子不能在 service.respond 之前固化：视觉节奏（_visual_pacing）
+        # 与最终路由都在本轮 respond 内才写入 ctx。首次真正合成前再计算并缓存。
+        turn.speech_rate = None
         turn.timing = {
             "turnId": turn.id, "sentenceId": None,
             "sceneId": logical.client_scene or logical.scene_id,
@@ -366,6 +512,9 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         sentences = list(turn.sentences_timing.values())
         record["sentences"] = sentences
         record["audioQueue"] = [item for item in sentences if item.get("ttsRequestAt") is not None]
+        if turn.stream_summary:
+            # 已读/已批/已送由服务端流式摘要给出，已呈现取本连接的真实回执。
+            record["stream"] = {**turn.stream_summary, "presented": len(turn.presented)}
         logger.info("turn_timing %s", json.dumps(record, ensure_ascii=False))
 
     def cancel(turn_id, reason):
@@ -394,13 +543,124 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                            op, logical.id, exc.code)
             return False
 
+    def route_excluded_from_archive(turn):
+        return turn.ctx.get("_final_route") in service.SAFETY_ROUTES
+
     def can_archive(turn, reply):
-        if not logical.archive_enabled or not turn.text:
+        if (not logical.archive_enabled or not turn.text
+                or route_excluded_from_archive(turn)):
             return False
         # Use the summary policy for the entire archived turn, including the
         # approved sentences that may later be acknowledged as delivered.
         return not any(excluded_from_archive(text)
                        for text in [turn.text, *reply["sentences"]])
+
+    def archive_receipt(turn, sentence_id, text):
+        """处理一条已确认呈现（shown/ended）的句子回执。
+
+        最终资格尚未确定时，只在已授权会话内存暂存回执键与正文；资格确定
+        且通过后才按原句序落库。未授权或资格被拒时不缓存/不写入正文。
+        """
+        with logical.archive_lock:
+            if not logical.archive_enabled:
+                return
+            if route_excluded_from_archive(turn):
+                logical.clear_archive_pending(turn.id)
+                turn.archived = False
+                return
+            generation = logical.archive_generation
+            if turn.archive_decided:
+                if not turn.archived or sentence_id in turn.archived_sentences:
+                    return
+                if excluded_from_archive(turn.text) or excluded_from_archive(text):
+                    return
+                decided = True
+            else:
+                decided = False
+                if excluded_from_archive(turn.text) or excluded_from_archive(text):
+                    logical.clear_archive_pending(turn.id)
+                    return
+                key = (turn.id, sentence_id)
+                if key in logical.archive_pending:
+                    return
+                order = (turn.sentence_ids.index(sentence_id)
+                         if sentence_id in turn.sentence_ids else len(turn.sentence_ids))
+                logical.archive_pending[key] = {
+                    "turn_id": turn.id, "sentence_id": sentence_id,
+                    "text": text, "order": order,
+                }
+                return
+        if not decided:
+            return
+        if archive("archive_sentence", turn.id, sentence_id, text):
+            with logical.archive_lock:
+                if (logical.archive_enabled
+                        and logical.archive_generation == generation):
+                    turn.archived_sentences.add(sentence_id)
+                else:
+                    logical.clear_archive_pending(turn.id)
+                    turn.archived = False
+        else:
+            with logical.archive_lock:
+                logical.clear_archive_pending(turn.id)
+                turn.archived = False
+
+    def archive_decide(turn, reply):
+        """最终资格与有效回执两条件齐备后，按原句序落库。"""
+        with logical.archive_lock:
+            if turn.archive_decided:
+                return
+            turn.archive_decided = True
+            if not logical.archive_enabled:
+                logical.clear_archive_pending(turn.id)
+                turn.archived = False
+                return
+            generation = logical.archive_generation
+        if not can_archive(turn, reply):
+            with logical.archive_lock:
+                logical.clear_archive_pending(turn.id)
+                turn.archived = False
+            return
+        if not archive("archive_turn", turn.id, turn.text):
+            with logical.archive_lock:
+                logical.clear_archive_pending(turn.id)
+                turn.archived = False
+            return
+        with logical.archive_lock:
+            if (not logical.archive_enabled
+                    or logical.archive_generation != generation):
+                logical.clear_archive_pending(turn.id)
+                turn.archived = False
+                return
+            turn.archived = True
+            pending = sorted(
+                (item for key, item in logical.archive_pending.items()
+                 if key[0] == turn.id),
+                key=lambda item: (item["order"], item["sentence_id"]),
+            )
+        for item in pending:
+            with logical.archive_lock:
+                if (not logical.archive_enabled
+                        or logical.archive_generation != generation):
+                    logical.clear_archive_pending(turn.id)
+                    turn.archived = False
+                    break
+            if archive("archive_sentence", turn.id, item["sentence_id"], item["text"]):
+                with logical.archive_lock:
+                    if (logical.archive_enabled
+                            and logical.archive_generation == generation):
+                        turn.archived_sentences.add(item["sentence_id"])
+                        logical.archive_pending.pop(
+                            (turn.id, item["sentence_id"]), None)
+                    else:
+                        logical.clear_archive_pending(turn.id)
+                        turn.archived = False
+                        break
+            else:
+                with logical.archive_lock:
+                    logical.clear_archive_pending(turn.id)
+                    turn.archived = False
+                    break
 
     def publish(turn, reply):
         # Legacy (non-streaming) delivery path: kept byte-for-byte compatible for
@@ -408,14 +668,17 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if logical.active is not turn or turn.cancelled.is_set():
             return
         turn.intent = reply.get("intent")
-        if can_archive(turn, reply):
-            turn.archived = archive("archive_turn", turn.id, turn.text)
+        archive_decide(turn, reply)
+        silent = voice_silent(turn)
         for sentence in reply["sentences"]:
             sentence_id = uuid4().hex
             turn.pending[sentence_id] = sentence
             turn.sentence_ids.append(sentence_id)
-            send("reply.text", turn_id=turn.id, sentence_id=sentence_id,
-                 text=sentence, voice_style=reply["voice_style"])
+            fields = dict(turn_id=turn.id, sentence_id=sentence_id,
+                          text=sentence, voice_style=reply["voice_style"])
+            if silent:
+                fields["voice_silent"] = True
+            send("reply.text", **fields)
             timing_mark(turn, "sentenceReadyAt")
             if turn.timing.get("sentenceId") is None:
                 turn.timing["sentenceId"] = sentence_id
@@ -424,26 +687,28 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if trace:
             logger.info("对话审计 session_id=%s turn_id=%s decision=%s sentence_ids=%s",
                         logical.id, turn.id, trace[-1]["outcome"], ",".join(turn.pending))
-        if audio_output and turn.pending:
+        if audio_output and turn.pending and not silent:
             timing_mark(turn, "ttsRequestAt")
             for sentence_id in turn.pending:
                 timing_sentence(turn, sentence_id,
                                 "ttsRequestAt", len(turn.pending[sentence_id]))
             turn.audio_wait.extend(turn.pending)
             turn.audio_deadline = monotonic() + AUDIO_DEADLINE_SECONDS
-            rate = service.speech_rate_factor(turn.ctx, turn.text)
+            if turn.speech_rate is None:
+                turn.speech_rate = service.speech_rate_factor(turn.ctx, turn.text)
+            rate = turn.speech_rate
             plan_context = {
-                "reply_id": turn.id, "role": logical.role,
+                "reply_id": turn.id, "role": turn.role or "psyche",
                 "scene_id": turn.ctx.get("scene_id", logical.client_scene),
                 "intent": reply.get("intent"), "voice_style": reply["voice_style"],
                 "speech_rate": rate, "streaming": turn.streaming,
-                "voice_id": turn.voice_id or logical.voice,
+                "voice_id": turn.voice_id or turn.voice,
             }
             turn.audio_future = registry.submit(
                 synthesize_reply, media.synthesize, tuple(turn.pending.items()),
                 reply["voice_style"], rate, turn.cancelled.is_set,
                 partial(enqueue_audio, turn.audio, turn.cancelled.is_set),
-                media.cloud_voice(logical.voice),
+                turn.voice_param,
                 trim_silence=media.trim_silence,
                 voice_id=turn.voice_id or None,
                 plan_context=plan_context, position=0,
@@ -474,7 +739,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
 
     def pump_tts(turn):
         if (logical.active is not turn or turn.cancelled.is_set() or turn.audio_failed
-                or turn.tts_active or not turn.tts_queue
+                or voice_silent(turn) or turn.tts_active or not turn.tts_queue
                 or not audio_output or media.synthesize is None):
             return
         sentence_id, text = turn.tts_queue.popleft()
@@ -488,8 +753,10 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if sentence_id not in turn.audio_wait:
             turn.audio_wait.append(sentence_id)
         turn.audio_deadline = monotonic() + AUDIO_DEADLINE_SECONDS
-        rate = service.speech_rate_factor(turn.ctx, turn.text)
-        voice_param = media.cloud_voice(logical.voice)
+        if turn.speech_rate is None:
+            turn.speech_rate = service.speech_rate_factor(turn.ctx, turn.text)
+        rate = turn.speech_rate
+        voice_param = turn.voice_param
         cancelled_audio = lambda: turn.cancelled.is_set() or turn.audio_failed
         index = turn.tts_index
         turn.tts_index += 1
@@ -500,11 +767,11 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         else:
             total_hint = index + 1 + max(1, len(turn.tts_queue))
         plan_context = {
-            "reply_id": turn.id, "role": logical.role,
+            "reply_id": turn.id, "role": turn.role or "psyche",
             "scene_id": turn.ctx.get("scene_id", logical.client_scene),
             "intent": turn.intent or "pending", "voice_style": turn.voice_style,
             "speech_rate": rate, "streaming": turn.streaming,
-            "voice_id": turn.voice_id or logical.voice,
+            "voice_id": turn.voice_id or turn.voice,
         }
         turn.tts_future = registry.submit(
             synthesize_reply, media.synthesize, ((sentence_id, text),),
@@ -524,17 +791,21 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if sentence_id in turn.pending:
             return
         voice_style = voice_style or "neutral"
+        silent = voice_silent(turn)
         turn.pending[sentence_id] = text
         turn.voice_style = voice_style
         turn.stream_sentences.append(text)
         turn.sentence_ids.append(sentence_id)
-        send("reply.text", turn_id=turn.id, sentence_id=sentence_id, text=text,
-             voice_style=voice_style)
+        fields = dict(turn_id=turn.id, sentence_id=sentence_id, text=text,
+                      voice_style=voice_style)
+        if silent:
+            fields["voice_silent"] = True
+        send("reply.text", **fields)
         timing_mark(turn, "sentenceReadyAt")
         if turn.timing.get("sentenceId") is None:
             turn.timing["sentenceId"] = sentence_id
         timing_sentence(turn, sentence_id, "sentenceReadyAt", len(text))
-        if audio_output and media.synthesize is not None and not turn.audio_failed:
+        if audio_output and media.synthesize is not None and not turn.audio_failed and not silent:
             turn.tts_queue.append((sentence_id, text))
 
     def drain_stream(turn):
@@ -580,8 +851,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     def publish_streaming(turn, reply):
         if logical.active is not turn or turn.cancelled.is_set():
             return
-        if can_archive(turn, reply):
-            turn.archived = archive("archive_turn", turn.id, turn.text)
+        archive_decide(turn, reply)
         voice_style = reply.get("voice_style", "neutral")
         turn.intent = reply.get("intent")
         turn.generation_done = True
@@ -679,19 +949,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                           else "语音首包等待超时，已切换到字幕。")
 
     def remember_context(frame):
-        scene_id = frame.get("scene_id")
-        if isinstance(scene_id, str) and scene_id in UI_SCENES:
-            logical.client_scene = scene_id
-        discovered = frame.get("discovered")
-        if isinstance(discovered, list):
-            logical.discovered = [item for item in discovered
-                                  if isinstance(item, str) and 0 < len(item) <= 80][:64]
-        object_id = frame.get("object_id")
-        if isinstance(object_id, str) and 0 < len(object_id) <= 80:
-            logical.object_id = object_id
-        environment = frame.get("environment")
-        if isinstance(environment, str) and 0 < len(environment) <= 240:
-            logical.environment = environment
+        apply_context(logical, frame)
 
     def begin():
         if logical.opened:
@@ -700,7 +958,14 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         turn = Turn()
         turn.streaming = streaming_mode
         logical.opened = True
-        logical.archive_enabled = archive("start_archive_session")
+        with logical.archive_lock:
+            archive_generation = logical.archive_generation
+        archive_started = archive("start_archive_session")
+        with logical.archive_lock:
+            # A revocation that raced the delayed start must not be undone by
+            # its late result.
+            if logical.archive_generation == archive_generation:
+                logical.archive_enabled = archive_started
         logical.last_turn_id = turn.id
         logical.active = turn
         turn.ctx = logical.context(turn.id)
@@ -740,6 +1005,10 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             cancel(logical.active.id, "barge_in" if reason == "voice_input" else "new_input")
         logical.turn_seq += 1
         turn.ctx = logical.context(turn.id, input_id)
+        # Every accepted formal input consumes the delivered safety question
+        # exactly once; the snapshot above carries the pre-consumption value.
+        logical.safety_answer_open = False
+        logical.clear_safety_question()
         turn.ctx["scene_id"] = logical.client_scene
         turn.ctx["discovered_objects"] = list(logical.discovered)
         turn.ctx["object_id"] = logical.object_id or None
@@ -760,10 +1029,13 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 target.stream_events.put(("delta", fragment))
             def push_sentence(sentence, style, target=turn):
                 target.stream_events.put(("sentence", uuid4().hex, sentence, style))
+            def push_summary(summary, target=turn):
+                target.stream_summary = dict(summary or {})
             turn.ctx["_stream_hooks"] = {
                 "model_delta": push_model_delta,
                 "delta": push_delta,
                 "sentence": push_sentence,
+                "summary": push_summary,
             }
         seconds = (EXTENDED_TURN_SECONDS
                    if service.reply_mode(text) == service.EXTENDED else TURN_SECONDS)
@@ -817,15 +1089,46 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             error("MODEL_TIMEOUT", "暂时无法回复，请重新提交。", retryable=True, turn_id=turn.id)
         else:
             turn.future = None
+            route = turn.ctx.get("_final_route")
+            if route in _ACTIVE_SAFETY_ROUTES:
+                logical.active_safety_route = route
+                logical.safety_answer_open = False
+                logical.clear_safety_question()
+            elif route == "safety_clarified":
+                logical.active_safety_route = None
+                logical.safety_answer_open = False
+                logical.clear_safety_question()
+            elif route is not None:
+                logical.safety_answer_open = False
+                logical.clear_safety_question()
+            change = turn.ctx.get("_session_address_change")
+            if isinstance(change, tuple) and len(change) == 2:
+                op, name = change
+                if op == "set":
+                    logical.session_address = name
+                    if logical.session_paused_address == name:
+                        logical.session_paused_address = None
+                elif op == "clear":
+                    logical.session_address = None
+                    logical.session_paused_address = name
             if turn.streaming:
                 drain_stream(turn)
-            try:
-                result = memory_event(turn.ctx, turn.text, reply.get("memory_draft"))
-            except DomainError as exc:
-                error(exc.code, exc.message, retryable=exc.retryable, turn_id=turn.id)
+            if route in service.SAFETY_ROUTES:
+                result = None
             else:
-                if result:
-                    send(result[0], **result[1])
+                try:
+                    result = memory_event(turn.ctx, turn.text, reply.get("memory_draft"))
+                except DomainError as exc:
+                    error(exc.code, exc.message, retryable=exc.retryable, turn_id=turn.id)
+                    reply = {**reply, "intent": "listen", "voice_style": "neutral",
+                             "sentences": ["这次没保存成功，可以稍后重试。"], "memory_draft": None}
+                else:
+                    if result:
+                        if result[0] == "memory.revoke":
+                            logical.paused_memory_ids.add(result[1].get("memory_id"))
+                        elif result[0] == "memory.saved":
+                            logical.paused_memory_ids.discard(result[1].get("memory_id"))
+                        send(result[0], **result[1])
             if reply.get("intent") == "practice":
                 logical.scene_id = "practice"
                 if turn.timing:
@@ -836,6 +1139,11 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 publish_streaming(turn, reply)
             else:
                 publish(turn, reply)
+            if (route == "safety_check" and logical.active is turn
+                    and not turn.cancelled.is_set() and turn.sentence_ids):
+                logical.safety_question_turn_id = turn.id
+                logical.safety_question_sentence_ids = set(turn.sentence_ids)
+                logical.safety_question_generation = turn.ctx.get("turn_seq")
 
     def playback(frame):
         turn = logical.active
@@ -843,6 +1151,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if turn is None or turn.id != frame["turn_id"] or sentence_id not in turn.pending:
             return
         receipt = frame["state"]
+        if sentence_id in turn.sentence_ids:
+            turn.presented.add(sentence_id)
         if receipt in ("started", "shown"):
             timing_mark(turn, "captionShownAt")
             timing_sentence(turn, sentence_id, "captionShownAt")
@@ -854,34 +1164,61 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
             turn.playing.discard(sentence_id)
             if receipt == "ended":
                 timing_sentence(turn, sentence_id, "audioEndAt")
-            if turn.archived:
-                archive("archive_sentence", turn.id, sentence_id, text)
+            archive_receipt(turn, sentence_id, text)
             logical.history.append({"role": "assistant", "text": text,
                                     "turn_id": turn.id, "ts": time.time()})
             if not turn.pending:
                 if not turn.streaming or turn.generation_done:
+                    if (logical.safety_question_turn_id == turn.id
+                            and logical.safety_question_generation == turn.ctx.get("turn_seq")
+                            and logical.safety_question_generation == logical.turn_seq
+                            and logical.safety_question_sentence_ids
+                            and set(turn.sentence_ids) == logical.safety_question_sentence_ids
+                            and all(sid not in turn.pending
+                                    for sid in logical.safety_question_sentence_ids)):
+                        logical.safety_answer_open = True
+                        logical.clear_safety_question()
                     logical.stop_turn()
                     timing_mark(turn, "audioEndAt")
                     finish_timing(turn)
                     state(turn.id, "ready", receipt)
 
-    def enqueue_transcript(input_id, text, is_final):
-        asr_events.put(("transcript", (input_id, text, is_final)))
+    def enqueue_asr_event(epoch, kind, fields):
+        asr_events.put(epoch, kind, fields)  # 入队端按代次作废
 
-    def enqueue_speech(active, t_ms, level):
-        asr_events.put(("speech", (active, t_ms, level)))
+    def stream_callbacks(epoch):
+        def on_transcript(input_id, text, is_final):
+            enqueue_asr_event(epoch, "transcript", (input_id, text, is_final))
 
-    def enqueue_segment(info):
-        asr_events.put(("segment", info))
+        def on_speech(active, t_ms, level):
+            enqueue_asr_event(epoch, "speech", (active, t_ms, level))
 
-    def enqueue_asr_error(code, message, retryable):
-        asr_events.put(("error", (code, message, retryable)))
+        def on_segment(info):
+            enqueue_asr_event(epoch, "segment", info)
+
+        def on_error(code, message, retryable):
+            enqueue_asr_event(epoch, "error", (code, message, retryable))
+
+        return on_transcript, on_speech, on_segment, on_error
+
+    def close_asr_discard(old):
+        # 丢弃式关闭放在后台线程：旧流关闭慢或回调迟到都不能挡住新输入。
+        def run():
+            try:
+                old.close()
+            except Exception:
+                logger.exception("关闭旧 ASR 流失败，已忽略")
+
+        Thread(target=run, name="asr-close", daemon=True).start()
 
     def reset_audio_ingest():
         nonlocal asr, asr_failed, legacy_asr, voice_anchor, last_segment_voice_ms
         nonlocal speech_active, speech_onset_ms
         old = asr
         asr = None
+        # 先作废代次，再清队列、关旧流：旧流在 close 期间发出的任何回调都
+        # 无法写进新流，也不会闪现到界面或被提交。
+        asr_events.invalidate()
         legacy_asr = False
         asr_failed = False
         utterance.clear()
@@ -890,17 +1227,8 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         speech_onset_ms = -1
         voice_anchor = None
         last_segment_voice_ms = None
-        # Drop any queued callbacks/transcripts from the previous audio epoch.
-        while not asr_events.empty():
-            try:
-                asr_events.get_nowait()
-            except Empty:
-                break
         if old is not None:
-            try:
-                old.close()
-            except Exception:
-                logger.exception("关闭旧 ASR 流失败，已忽略")
+            close_asr_discard(old)
 
     def audio_input(frame):
         nonlocal asr, asr_failed, legacy_asr, voice_anchor
@@ -920,24 +1248,28 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 asr_failed = True
             return
         if asr is None:
+            stream_epoch = asr_events.open()
+            on_transcript, on_speech, on_segment, on_error = stream_callbacks(stream_epoch)
             try:
                 asr = media.open_asr(
-                    logical.id, enqueue_transcript,
-                    on_speech=enqueue_speech, on_segment=enqueue_segment,
-                    on_error=enqueue_asr_error,
+                    logical.id, on_transcript,
+                    on_speech=on_speech, on_segment=on_segment,
+                    on_error=on_error,
                 )
             except TypeError:
                 # 旧注入实现只有 on_transcript；退回“每个 final 立即提交”，
                 # 至少不会整条语音链路失效。
                 try:
-                    asr = media.open_asr(logical.id, enqueue_transcript,
-                                         on_error=enqueue_asr_error)
+                    asr = media.open_asr(logical.id, on_transcript,
+                                         on_error=on_error)
                     legacy_asr = True
                 except Exception:
+                    asr_events.invalidate()
                     error("ASR_UNAVAILABLE", "语音识别暂不可用，请稍后重试或检查麦克风权限。")
                     asr_failed = True
                     return
             except Exception:
+                asr_events.invalidate()
                 error("ASR_UNAVAILABLE", "语音识别暂不可用，请稍后重试或检查麦克风权限。")
                 asr_failed = True
                 return
@@ -949,13 +1281,15 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     def ignore_echo_or_backchannel(text):
         """回接词不算话轮；正在播的句子被 ASR 原样听见时按回声丢弃。
 
-        回声过滤不能只看“是不是子串”：真实打断常常只是复述句中几个字
-        （如“工作很累”），整句丢弃会让用户说了话却没有任何反应。整句
-        相同仍按回声处理（短句如“我在听”也拦得住）；子串则要求够长且
-        覆盖播出句的大部分。
+        过滤顺序：可靠回声、仍在播报的纯回接、已完整交付的正式核实问题
+        （完整肯定回答必须放行）、普通新输入。不能按字数一律丢弃，也不能
+        有待答问题就接受回声。回声过滤不能只看“是不是子串”：真实打断
+        常常只是复述句中几个字（如“工作很累”），整句丢弃会让用户说了话却
+        没有任何反应。整句相同仍按回声处理（短句如“我在听”也拦得住）；
+        子串则要求够长且覆盖播出句的大部分。
         """
         heard = heard_text(text)
-        if heard in {"", "嗯", "啊", "哦", "好", "嗯嗯", "对", "是的", "好的"}:
+        if not heard:
             return True
         turn = logical.active
         if turn is not None and turn.playing:
@@ -967,6 +1301,11 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                 if (len(heard) >= 8 and heard in line
                         and len(heard) * 10 >= len(line) * 6):
                     return True
+            if heard in {"嗯", "啊", "哦", "好", "嗯嗯", "对", "是的", "好的"}:
+                return True
+        if logical.safety_answer_open and service._confirms_current_danger(
+                text, (), True):
+            return False
         return False
 
     def open_utterance(now):
@@ -1026,10 +1365,10 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
     def deliver_asr():
         nonlocal speech_active, last_segment_voice_ms, speech_epoch, speech_onset_ms
         for _ in range(32):
-            try:
-                kind, fields = asr_events.get_nowait()
-            except Empty:
+            item = asr_events.take()
+            if item is None:
                 break
+            _epoch, kind, fields = item  # take() 已按当前代次过滤
             if kind == "error":
                 code, message, retryable = fields
                 if code == "AUDIO_GAP":
@@ -1288,6 +1627,7 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
                         timing_mark(logical.active, "cancelAt")
                         finish_timing(logical.active, "CONNECTION_CLOSED")
                     logical.stop_turn()
+                    logical.clear_archive_pending()
                     logical.owner = None
                     logical.clear_live_vision()
                     logical.last_seen = monotonic()
@@ -1299,4 +1639,5 @@ def serve(ws, user_id, registry, catalog, logger, media, vision_enabled):
         if checkpoint is not None:
             logical.refresh_summary(logger, checkpoint, "", checkpoint["history"])
         if asr is not None:
+            asr_events.invalidate()  # 先作废，再丢弃式关闭
             asr.close()

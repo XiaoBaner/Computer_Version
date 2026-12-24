@@ -70,7 +70,7 @@ export function bindPhotoEditor(trigger, apply) {
       signal.throwIfAborted();
       portrait=await analyze(canvas,signal,report);
       if (signal.aborted || !dialog.open) return;
-      apply(portrait);
+      await apply(portrait);
       portrait=null;
       dialog.close();
     } catch (err) {

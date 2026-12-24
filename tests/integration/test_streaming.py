@@ -527,12 +527,12 @@ def test_websocket_input_forwards_object_and_environment_context(origin_app):
 
         send(ws, sid, "input.text", input_id="ctx-obj-1", text="我在听音乐。",
              scene_id="room", object_id="room.record",
-             environment="scene=room;music=on;ducking=on;objects=room.record:playingx1")
+             environment="scene=room;music=on;ducking=on;objects=room.record:playing")
         reply = wait_for(ws, sid, "reply.text")
         assert reply["text"] == "好的，我在听。"
         assert captured == [{
             "scene_id": "room", "object_id": "room.record",
-            "environment": "scene=room;music=on;ducking=on;objects=room.record:playingx1",
+            "environment": "scene=room;music=on;ducking=on;objects=room.record:playing",
         }]
         send(ws, sid, "reply.playback", turn_id=reply["turn_id"],
              sentence_id=reply["sentence_id"], state="shown", t_ms=2)

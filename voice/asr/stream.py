@@ -172,6 +172,10 @@ class AsrStream:
         self._pending_samples = 0
         self._busy = False
         self._closed = False
+        # 丢弃式 close 先作废再停 worker：关闭期间/之后到达的 final、segment、
+        # speech、error 回调一律不得再外发（01.2 第 3 条 / T009–T010）。
+        self._discarded = False
+        self._final_lock = threading.Lock()
         self._backlog_gap = False
 
         self._clock_samples = 0
@@ -266,11 +270,16 @@ class AsrStream:
             return True
 
     def close(self) -> None:
-        """Discard pending audio and stop the worker; safe to call twice."""
+        """丢弃式关闭：作废当前流、丢弃排队音频，不交付 final；可重复调用。
+
+        与正常尾段 ``finalize()`` 分开：只有仍有效时的 finalize 可以交付一次
+        final，close 期间由旧 worker 产生的任何回调都被作废。
+        """
 
         with self._cond:
             if self._closed:
                 return
+            self._discarded = True
             self._closed = True
             self._pending.clear()
             self._pending_samples = 0
@@ -285,6 +294,27 @@ class AsrStream:
             self._backend.close()
         except Exception:  # pragma: no cover - defensive
             self._logger.exception("closing ASR backend failed")
+
+    def finalize(self, timeout: Optional[float] = None) -> bool:
+        """正常尾段收尾：处理完排队音频，若有语音段则交付一次 final。
+
+        只在流仍有效时生效；丢弃式 ``close()``、已不可用或没有语音段时
+        返回 ``False``。重复调用不会重复交付。
+        """
+
+        if not self.flush(timeout):
+            return False
+        with self._final_lock:
+            with self._cond:
+                if (
+                    self._closed
+                    or self._discarded
+                    or self._disabled
+                    or self._segment is None
+                ):
+                    return False
+            self._finalize(self._last_t_ms)
+            return True
 
     @property
     def available(self) -> bool:
@@ -397,9 +427,13 @@ class AsrStream:
             self._pre_roll_samples -= oldest.samples
 
     def _activate(self, block: _Block, level: float) -> None:
-        self._segment = _Segment(input_id=self._new_input_id(),
-                                 onset_t_ms=self._speech_onset_t_ms)
+        segment = _Segment(input_id=self._new_input_id(),
+                           onset_t_ms=self._speech_onset_t_ms)
+        self._segment = segment
         self._partial_text = ""
+        # 激活前已送 ASR 的连续有声样点计入一次（01.2 第 4 条 / T011）：
+        # 只数预卷尾部、属于本次连续起音的那几块；更早静音和独立噪声不计。
+        run_samples = self._speech_run_samples
         self._speech_run_samples = 0
         self._bump("segments")
         try:
@@ -417,6 +451,13 @@ class AsrStream:
         pre_roll = list(self._pre_roll)
         self._pre_roll.clear()
         self._pre_roll_samples = 0
+        tail_voiced = 0
+        for item in reversed(pre_roll):
+            if _rms_level(item.pcm) >= self._vad_threshold:
+                tail_voiced += item.samples
+            else:
+                break
+        segment.voiced_samples += min(run_samples, tail_voiced)
         for item in pre_roll:
             if self._disabled or self._segment is None:
                 return
@@ -516,7 +557,7 @@ class AsrStream:
 
     def _emit_transcript(self, text: str, is_final: bool) -> None:
         segment = self._segment
-        if segment is None or not text:
+        if self._discarded or segment is None or not text:
             return
         try:
             self._on_transcript(segment.input_id, text, is_final)
@@ -524,7 +565,7 @@ class AsrStream:
             self._logger.exception("on_transcript callback failed")
 
     def _emit_segment(self, info: SegmentInfo) -> None:
-        if self._on_segment is None:
+        if self._discarded or self._on_segment is None:
             return
         try:
             self._on_segment(info)
@@ -532,7 +573,7 @@ class AsrStream:
             self._logger.exception("on_segment callback failed")
 
     def _emit_speech(self, active: bool, t_ms: int, level: float) -> None:
-        if self._on_speech is None:
+        if self._discarded or self._on_speech is None:
             return
         try:
             self._on_speech(active, int(t_ms), max(0.0, min(1.0, float(level))))
@@ -540,6 +581,8 @@ class AsrStream:
             self._logger.exception("on_speech callback failed")
 
     def _emit_error(self, code: str, message: str, retryable: bool) -> None:
+        if self._discarded:
+            return
         if self._on_error is None:
             self._logger.warning("%s: %s", code, message)
             return

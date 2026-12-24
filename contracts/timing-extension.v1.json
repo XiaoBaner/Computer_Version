@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "extension": "avatar.timing",
+  "common": {
+    "ext": "extension",
+    "v": "version",
+    "type": "string",
+    "session_id": "string",
+    "connection_epoch": "uint"
+  },
+  "types": {
+    "version": {
+      "const": 1
+    },
+    "extension": {
+      "enum": [
+        "avatar.timing"
+      ]
+    },
+    "string": {
+      "type": "string",
+      "minLength": 1
+    },
+    "uint": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "viseme": {
+      "enum": [
+        "A",
+        "O",
+        "E",
+        "I",
+        "U",
+        "NV",
+        "M",
+        "F",
+        "L",
+        "WQ",
+        "CLOSED"
+      ]
+    },
+    "sample_rate": {
+      "enum": [
+        16000,
+        22050,
+        24000
+      ]
+    },
+    "capability": {
+      "enum": [
+        "syllable-timing.v1"
+      ]
+    },
+    "capability_list": {
+      "type": "array",
+      "items": "capability",
+      "minItems": 1,
+      "maxItems": 8
+    },
+    "segment": {
+      "type": "object",
+      "required": {
+        "start_sample": "uint",
+        "end_sample": "uint",
+        "viseme": "viseme"
+      },
+      "optional": {}
+    },
+    "segments": {
+      "type": "array",
+      "items": "segment",
+      "maxItems": 512
+    }
+  },
+  "messages": {
+    "timing.offer": {
+      "from": [
+        "server"
+      ],
+      "required": {
+        "capabilities": "capability_list",
+        "max_intervals": "uint"
+      },
+      "optional": {}
+    },
+    "timing.accept": {
+      "from": [
+        "client"
+      ],
+      "required": {
+        "capability": "capability"
+      },
+      "optional": {}
+    },
+    "timing.confirm": {
+      "from": [
+        "server"
+      ],
+      "required": {
+        "capability": "capability"
+      },
+      "optional": {}
+    },
+    "timing.reject": {
+      "from": [
+        "server"
+      ],
+      "required": {
+        "capability": "capability"
+      },
+      "optional": {
+        "reason": "string"
+      }
+    },
+    "reply.timing": {
+      "from": [
+        "server"
+      ],
+      "required": {
+        "turn_id": "string",
+        "sentence_id": "string",
+        "media_generation": "uint",
+        "sample_rate": "sample_rate",
+        "segments": "segments"
+      },
+      "optional": {
+        "total_samples": "uint"
+      }
+    }
+  }
+}

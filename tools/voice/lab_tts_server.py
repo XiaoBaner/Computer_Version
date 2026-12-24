@@ -90,7 +90,26 @@ models: dict[str, object] = {}   # backend → IndexTTS2
 # 不能像旧版那样把 threading.Lock 跨 yield 持有：客户端断线后生成器若没有
 # 被及时关闭，锁会永远留在“已 yield、未 resume”的生成器里，后续请求全部
 # 拿到 200 响应头却没有音频。队列 + 取消事件不会出现这种泄漏。
-TASKS: "queue.Queue[Task]" = queue.Queue(maxsize=32)
+class TaskQueue(queue.Queue):
+    """FIFO task queue with immediate removal of a still-queued task.
+
+    Cancelling a queued request must release its queue slot at once instead of
+    waiting for the single model worker to dequeue and skip it later.
+    """
+
+    def remove(self, task_id: str):
+        with self.mutex:
+            for task in self.queue:
+                if task is not None and getattr(task, "task_id", None) == task_id:
+                    self.queue.remove(task)
+                    if self.unfinished_tasks:
+                        self.unfinished_tasks -= 1
+                    self.not_full.notify()
+                    return task
+            return None
+
+
+TASKS: "TaskQueue" = TaskQueue(maxsize=32)
 ACTIVE: dict[str, object] = {"task_id": None, "request_id": None, "started": 0.0}
 PENDING: dict[str, "Task"] = {}
 WORKER: dict[str, object] = {"alive": False}
@@ -363,6 +382,14 @@ def cancel(task_id: str, authorization: str | None = Header(default=None)):
     if task is None:
         return {"ok": True, "cancelled": False, "reason": "unknown_or_finished"}
     task.cancel.set()
+    # Queued task: remove the queue key now, wake its HTTP waiter, and free the
+    # single queue slot before the worker finishes the current task.
+    queued = TASKS.remove(task_id) if hasattr(TASKS, "remove") else None
+    if queued is not None:
+        with _STATE:
+            PENDING.pop(task_id, None)
+        _finish(queued)
+        return {"ok": True, "cancelled": True, "task_id": task_id, "queued": True}
     return {"ok": True, "cancelled": True, "task_id": task_id}
 
 

@@ -1,4 +1,4 @@
-const WORKER_VERSION = "e6f8a524847fb470";
+const WORKER_VERSION = "b6cb755b2cd20188";
 /** 生成文件：不要直接编辑。源文件是 signals.js + calibrate.js + emotion/*.js + emotion.js + pipeline.js + worker.classic.body.js */
 /* eslint-disable */
 /**
@@ -205,7 +205,7 @@ function headPose(landmarks) {
   const yaw = ((nose.x - eyeMidX) / eyeSpan) * 25;
 
   const chinDx = Math.abs(chin.y - eyeMidY) || 1;
-  const pitch = clamp((nose.y - eyeMidY) / chinDx, 0, 1) * 2 - 1;
+  const pitch = clampRange((nose.y - eyeMidY) / chinDx, 0, 1) * 2 - 1;
 
   // roll：两眼外角连线的倾角（度）。歪头就是这条线变斜。
   let roll = 0;
@@ -239,7 +239,7 @@ function eyeGaze(landmarks) {
   const leftCenterX = (lOut.x + lIn.x) / 2;
   const rightCenterX = (rIn.x + rOut.x) / 2;
   const offsetX = (lIris.x - leftCenterX + (rIris.x - rightCenterX)) / 2;
-  const gazeX = clamp(offsetX / halfWidth, -1, 1);
+  const gazeX = clampRange(offsetX / halfWidth, -1, 1);
 
   const lUp = pick(landmarks, LM.leftEyeUpper);
   const lDown = pick(landmarks, LM.leftEyeLower);
@@ -254,7 +254,7 @@ function eyeGaze(landmarks) {
       const leftCenterY = (lUp.y + lDown.y) / 2;
       const rightCenterY = (rUp.y + rDown.y) / 2;
       const offsetY = (lIris.y - leftCenterY + (rIris.y - rightCenterY)) / 2;
-      gazeY = clamp(offsetY / halfHeight, -1, 1);
+      gazeY = clampRange(offsetY / halfHeight, -1, 1);
     }
   }
 
@@ -262,7 +262,7 @@ function eyeGaze(landmarks) {
   // 这种值不能当"用户一直没看屏幕"，按契约"无虹膜时 gaze=null，不编造"处理。
   if (Math.abs(gazeX) >= 0.98) return null;
   // 来源必须显式标注：事件检测只接受虹膜来源（blendshape 回退值饱和不可信）
-  return { gazeX: round3(gazeX), gazeY: gazeY === null ? null : round3(gazeY), source: "iris" };
+  return { gazeX: signalRound3(gazeX), gazeY: gazeY === null ? null : signalRound3(gazeY), source: "iris" };
 }
 
 /**
@@ -292,8 +292,8 @@ function gazeFromBlendshapes(map) {
   // 与虹膜一致：饱和值不可信（实测真机导出里出现过常驻 ±1），按不可用处理
   if (Math.abs(horizontal) >= 0.98) return null;
   return {
-    gazeX: clamp(horizontal, -1, 1),
-    gazeY: clamp(vertical, -1, 1),
+    gazeX: clampRange(horizontal, -1, 1),
+    gazeY: clampRange(vertical, -1, 1),
     source: "blendshape",
   };
 }
@@ -383,6 +383,47 @@ function createSignalTracker(options = {}) {
   /** M5：最近 windowMs 内的原始嘴部活动，用来给出可解释的窗口统计。 */
   const windowBuffer = [];
 
+  /**
+   * 无人脸/复位时的完整调试快照。不能靠展开上一帧 lastDebug 生成：
+   * 否则会复制上一帧的亮度、视线和嘴部活动，看起来像丢脸后仍在推断情绪。
+   * 当前帧未测到的字段一律写 null 或中性值。
+   */
+  function noFaceDebug(t, brightness, windowStats) {
+    return {
+      t_ms: t,
+      face: false,
+      raw: 0,
+      smoothed: 0,
+      mouthActive: false,
+      mouthAbove: 0,
+      yaw: 0,
+      yawPeak: 0,
+      yawRaw: 0,
+      roll: 0,
+      yawRatio: 0,
+      eyeSpan: 0,
+      yawDev: 0,
+      yawSpeed: 0,
+      yawDelta: 0,
+      headSignal: 0,
+      yawSigned: 0,
+      headTurned: false,
+      quality: "unavailable",
+      reasons: ["no_face"],
+      brightness: typeof brightness === "number" ? Math.round(brightness) : null,
+      faceRatio: 0,
+      centerX: 0.5,
+      centerY: 0.5,
+      gazeX: null,
+      gazeY: null,
+      lookingAtCamera: false,
+      window: windowStats ?? { ms: thresholds.windowMs, frames: 0, mean: 0, activeRatio: 0, floor: 0 },
+      mouthFloor: 0,
+      mouthGateOn: thresholds.mouthOn,
+      mouthGateOff: thresholds.mouthOff,
+    };
+  }
+
   function updateWindow(t, raw) {
     windowBuffer.push({ t, raw });
     const cutoff = t - thresholds.windowMs;
@@ -393,9 +434,9 @@ function createSignalTracker(options = {}) {
     return {
       ms: thresholds.windowMs,
       frames: windowBuffer.length,
-      mean: round3(total / count),
-      activeRatio: round3(active / count),
-      floor: round3(quantile(windowBuffer.map((item) => item.raw), 0.25)),
+      mean: signalRound3(total / count),
+      activeRatio: signalRound3(active / count),
+      floor: signalRound3(quantile(windowBuffer.map((item) => item.raw), 0.25)),
     };
   }
 
@@ -409,7 +450,7 @@ function createSignalTracker(options = {}) {
     const cap = thresholds.mouthOn + thresholds.mouthFloorMax;
     const on = Math.min(cap, Math.max(thresholds.mouthOn, floor + thresholds.mouthRise));
     const off = Math.max(thresholds.mouthOff, on - thresholds.mouthHysteresis);
-    return { floor: round3(floor), on: round3(on), off: round3(off) };
+    return { floor: signalRound3(floor), on: signalRound3(on), off: signalRound3(off) };
   }
 
   function quantile(values, q) {
@@ -461,7 +502,7 @@ function createSignalTracker(options = {}) {
     lastEmit = { mouth_motion: -Infinity, head_turn: -Infinity, unavailable: -Infinity };
     firstMs = null;
     windowBuffer.length = 0;
-    lastDebug = { ...lastDebug, face: false, reasons: ["no_face"], quality: "unavailable" };
+    lastDebug = noFaceDebug(null, null, null);
   }
 
   /** 只读快照：不参与判定，纯给调试面板/日志用。 */
@@ -486,26 +527,7 @@ function createSignalTracker(options = {}) {
       // 从未见过脸时从第一帧开始计时，避免一开页面就报不可用
       const base = lastFaceMs === -Infinity ? firstMs : lastFaceMs;
       const gap = t - base;
-      lastDebug = {
-        t_ms: t,
-        face: false,
-        raw: 0,
-        smoothed: round3(smoothedMouth),
-        mouthActive: false,
-        mouthAbove: 0,
-        yaw: 0,
-        yawSigned: 0,
-        headTurned: false,
-        quality: "unavailable",
-        reasons: ["no_face"],
-        brightness: frame.brightness ?? null,
-        faceRatio: 0,
-        centerX: 0.5,
-        gazeX: null,
-        gazeY: null,
-        lookingAtCamera: false,
-        window: updateWindow(t, 0),
-      };
+      lastDebug = noFaceDebug(t, frame.brightness, updateWindow(t, 0));
       if (!unavailableSent && gap >= thresholds.faceGraceMs && t - lastEmit.unavailable >= thresholds.unavailableCooldownMs) {
         unavailableSent = true;
         lastEmit.unavailable = t;
@@ -539,6 +561,8 @@ function createSignalTracker(options = {}) {
     // 嘴部：起判点按"这个人静息时的基线"自适应抬高，再用「原始值连续 N 帧超阈」消抖。
     // 释放用 EMA 回落 + 原始值同时低，避免在阈值附近抖动。
     const gate = mouthGate();
+    let mouthEndedEvent = null;
+    let headEndedEvent = null;
     if (!mouthActive) {
       if (raw >= gate.on) {
         mouthAbove += 1;
@@ -559,15 +583,15 @@ function createSignalTracker(options = {}) {
       if (smoothedMouth <= gate.off && raw <= gate.off) {
         mouthActive = false;
         mouthAbove = 0;
-        return {
+        mouthEndedEvent = {
           t_ms: t,
           event: "mouth_motion",
           quality,
-          confidence: round3(clamp01(mouthPeak)),
+          confidence: signalRound3(clamp01(mouthPeak)),
           phase: "end",
           start_ms: mouthStartMs,
           peak_ms: mouthPeakMs,
-          peak_value: round3(clamp01(mouthPeak)),
+          peak_value: signalRound3(clamp01(mouthPeak)),
           end_ms: t,
           duration_ms: t - mouthStartMs,
         };
@@ -577,108 +601,112 @@ function createSignalTracker(options = {}) {
     // 头部：只在"从回正到偏开"的跨越时刻发一条
     const yaw = pose ? Math.abs(pose.yaw - yawOffset) : 0;
     const yawSigned = pose ? pose.yaw : 0;
-    if (pose) {
-      // 慢速参考跟随当前姿势；dev = 相对它的瞬时偏移（转头就是一次 dev 突变）
-      yawRef = yawRef === null ? yawSigned : yawRef + (yawSigned - yawRef) * thresholds.yawRefAlpha;
-    }
-    const yawDev = pose ? Math.abs(yawSigned - (yawRef ?? yawSigned)) : 0;
+    const yawRefNext = pose
+      ? (yawRef === null ? yawSigned : yawRef + (yawSigned - yawRef) * thresholds.yawRefAlpha)
+      : yawRef;
+    const yawDev = pose ? Math.abs(yawSigned - (yawRefNext ?? yawSigned)) : 0;
     // 角速度：快速转头时参考来不及跟，靠它兜住（噪声一般在 0.03 以下）
     const yawDelta = pose && prevYawSigned !== null ? yawSigned - prevYawSigned : 0;
     const yawSpeed = Math.abs(yawDelta);
-    if (pose) prevYawSigned = yawSigned;
     // 起判只用相对参考的偏移：帧间速度会把 1% 的左右抖动放大成“转头”
     const headSignal = yawDev;
     // 比较结束后再更新，避免自己和自己比
     const lastDelta = prevYawDelta;
 
-    if (!headTurned) {
-      // 起判要“同一方向连续两帧”：单帧尖峰与正负交替都不算转头。
-      const dir = pose ? Math.sign(yawSigned - (yawRef ?? yawSigned)) : 0;
-      if (headSignal >= thresholds.yawOn && dir !== 0) {
-        if (dir === headDir) headDirRun += 1;
-        else { headDir = dir; headDirRun = 1; }
-        if (headDirRun >= thresholds.headFramesToArm) {
-          headTurned = true;
-          lastHeadEventAt = t;
-          headPeak = headSignal;
-          headStartMs = t;
-          headPeakMs = t;
+    if (!mouthEndedEvent) {
+      if (pose) {
+        // 慢速参考跟随当前姿势；dev = 相对它的瞬时偏移（转头就是一次 dev 突变）
+        yawRef = yawRefNext;
+        prevYawSigned = yawSigned;
+      }
+      if (!headTurned) {
+        // 起判要“同一方向连续两帧”：单帧尖峰与正负交替都不算转头。
+        const dir = pose ? Math.sign(yawSigned - (yawRef ?? yawSigned)) : 0;
+        if (headSignal >= thresholds.yawOn && dir !== 0) {
+          if (dir === headDir) headDirRun += 1;
+          else { headDir = dir; headDirRun = 1; }
+          if (headDirRun >= thresholds.headFramesToArm) {
+            headTurned = true;
+            lastHeadEventAt = t;
+            headPeak = headSignal;
+            headStartMs = t;
+            headPeakMs = t;
+          }
+        } else {
+          headDir = 0;
+          headDirRun = 0;
         }
       } else {
-        headDir = 0;
-        headDirRun = 0;
+        if (headSignal > headPeak) {
+          headPeak = headSignal;
+          headPeakMs = t;
+        }
+        // 释放：偏移回到静息水平，或头已经回到绝对中心（基线已归零），
+        // 且没有正在发生的大幅移动。这样"转右→回正→转左"不会只报一次。
+        const centered = Math.abs(yawSigned) <= thresholds.yawOff;
+        // 换向：上一帧在往一个方向转、这一帧往反方向转。
+        // 连续左右扫头时速度始终不小，靠它把"每一次转头"切开。
+        const reversed =
+          Math.sign(yawDelta) !== 0 &&
+          Math.sign(lastDelta) !== 0 &&
+          Math.sign(yawDelta) !== Math.sign(lastDelta) &&
+          Math.abs(lastDelta) >= thresholds.yawFastOn * 0.5 &&
+          Math.abs(yawDelta) >= thresholds.yawOn * 0.5;
+        if ((yawDev <= thresholds.yawOff || centered || reversed) && (yawSpeed <= 0.12 || reversed)) {
+          const wasEmitted = headEmitted;
+          headTurned = false;
+          lastHeadEventAt = t;
+          headAbove = 0;
+          headEmitted = false;
+          headEndedEvent = wasEmitted
+            ? {
+              t_ms: t,
+              event: "head_turn",
+              quality,
+              confidence: signalRound3(clamp01(headPeak / 10)),
+              phase: "end",
+              start_ms: headStartMs,
+              peak_ms: headPeakMs,
+              peak_value: signalRound3(headPeak),
+              end_ms: t,
+              duration_ms: t - headStartMs,
+            }
+            : null;
+          headPeak = 0;
+        }
       }
-    } else {
-      if (headSignal > headPeak) {
-        headPeak = headSignal;
-        headPeakMs = t;
-      }
-      // 释放：偏移回到静息水平，或头已经回到绝对中心（基线已归零），
-      // 且没有正在发生的大幅移动。这样"转右→回正→转左"不会只报一次。
-      const centered = Math.abs(yawSigned) <= thresholds.yawOff;
-      // 换向：上一帧在往一个方向转、这一帧往反方向转。
-      // 连续左右扫头时速度始终不小，靠它把"每一次转头"切开。
-      const reversed =
-        Math.sign(yawDelta) !== 0 &&
-        Math.sign(lastDelta) !== 0 &&
-        Math.sign(yawDelta) !== Math.sign(lastDelta) &&
-        Math.abs(lastDelta) >= thresholds.yawFastOn * 0.5 &&
-        Math.abs(yawDelta) >= thresholds.yawOn * 0.5;
-      if ((yawDev <= thresholds.yawOff || centered || reversed) && (yawSpeed <= 0.12 || reversed)) {
-        const wasEmitted = headEmitted;
-        headTurned = false;
-        lastHeadEventAt = t;
-        headAbove = 0;
-        headEmitted = false;
-        const ended = wasEmitted
-          ? {
-            t_ms: t,
-            event: "head_turn",
-            quality,
-            confidence: round3(clamp01(headPeak / 10)),
-            phase: "end",
-            start_ms: headStartMs,
-            peak_ms: headPeakMs,
-            peak_value: round3(headPeak),
-            end_ms: t,
-            duration_ms: t - headStartMs,
-          }
-          : null;
-        headPeak = 0;
-        if (ended) return ended;
-      }
+      if (pose && !headEndedEvent) prevYawDelta = yawDelta;
     }
-    if (pose) prevYawDelta = yawDelta;
 
     // M4：每帧都更新调试快照（含命中的具体依据），与是否发事件无关
     lastDebug = {
       t_ms: t,
       face: true,
-      raw: round3(raw),
-      smoothed: round3(smoothedMouth),
+      raw: signalRound3(raw),
+      smoothed: signalRound3(smoothedMouth),
       mouthActive,
       mouthAbove,
-      yaw: round3(yaw),
+      yaw: signalRound3(yaw),
       // 本轮流头的峰值偏航：现场调阈值时最有用
-      yawPeak: round3(headPeak),
+      yawPeak: signalRound3(headPeak),
       // 最原始的输入：用来区分"帧没更新"与"算法算错"
-      yawRaw: pose ? round3(pose.yaw) : 0,
-      roll: pose ? round3(pose.roll ?? 0) : 0,
-      yawRatio: pose ? round3(pose.yawRatio ?? 0) : 0,
-      eyeSpan: pose ? round3(pose.eyeSpan ?? 0) : 0,
-      yawDev: round3(yawDev),
-      yawSpeed: round3(yawSpeed),
-      yawDelta: round3(yawDelta),
-      headSignal: round3(headSignal),
+      yawRaw: pose ? signalRound3(pose.yaw) : 0,
+      roll: pose ? signalRound3(pose.roll ?? 0) : 0,
+      yawRatio: pose ? signalRound3(pose.yawRatio ?? 0) : 0,
+      eyeSpan: pose ? signalRound3(pose.eyeSpan ?? 0) : 0,
+      yawDev: signalRound3(yawDev),
+      yawSpeed: signalRound3(yawSpeed),
+      yawDelta: signalRound3(yawDelta),
+      headSignal: signalRound3(headSignal),
       // 带符号的原始偏航：个人基线要它，取绝对值会丢符号
-      yawSigned: pose ? round3(pose.yaw) : 0,
+      yawSigned: pose ? signalRound3(pose.yaw) : 0,
       headTurned,
       quality,
       reasons: reasons.length ? reasons : [],
       brightness: typeof frame.brightness === "number" ? Math.round(frame.brightness) : null,
-      faceRatio: box ? round3(box.area) : 0,
-      centerX: box ? round3(box.centerX) : 0.5,
-      centerY: box ? round3(box.centerY) : 0.5,
+      faceRatio: box ? signalRound3(box.area) : 0,
+      centerX: box ? signalRound3(box.centerX) : 0.5,
+      centerY: box ? signalRound3(box.centerY) : 0.5,
       // M3：视线代理（不是真实视点，只表示"眼睛可能朝哪边"）
       gazeX: gaze ? gaze.gazeX : null,
       gazeY: gaze ? gaze.gazeY : null,
@@ -694,18 +722,27 @@ function createSignalTracker(options = {}) {
       mouthGateOff: gate.off,
     };
 
+    // 低光/过曝/脸太小等不可信帧只在本地更新状态机和调试值，不产生任何肯定动作观察；
+    // 既有外发活动的撤销由 devices/emotion 按同一快照发协议终止或 unavailable（V007）。
+    // 单纯偏头（turned_away）本身就是 head_turn 的判据来源，保持原转头事件行为。
+    if (quality !== "good" && reasons.some((reason) => reason !== "turned_away")) return null;
+
+    // 结束事件也必须在返回前留下当帧调试值，不能沿用上一帧的 lastDebug。
+    if (mouthEndedEvent) return mouthEndedEvent;
+    if (headEndedEvent) return headEndedEvent;
+
     if (mouthActive && t - lastEmit.mouth_motion >= thresholds.cooldownMs) {
       lastEmit.mouth_motion = t;
       return {
         t_ms: t,
         event: "mouth_motion",
         quality,
-        confidence: round3(clamp01(Math.max(raw, smoothedMouth))),
+        confidence: signalRound3(clamp01(Math.max(raw, smoothedMouth))),
         // 持续张嘴：按冷却刷新同一条事件（start 不变、peak 更新、尚未结束）
         phase: "start",
         start_ms: mouthStartMs,
         peak_ms: mouthPeakMs,
-        peak_value: round3(clamp01(mouthPeak)),
+        peak_value: signalRound3(clamp01(mouthPeak)),
         end_ms: null,
       };
     }
@@ -717,11 +754,11 @@ function createSignalTracker(options = {}) {
         t_ms: t,
         event: "head_turn",
         quality,
-        confidence: round3(clamp01(yaw / (thresholds.yawOn * 2))),
+        confidence: signalRound3(clamp01(yaw / (thresholds.yawOn * 2))),
         phase: "start",
         start_ms: headStartMs,
         peak_ms: headPeakMs,
-        peak_value: round3(headPeak),
+        peak_value: signalRound3(headPeak),
         end_ms: null,
       };
     }
@@ -779,7 +816,7 @@ function createSignalTracker(options = {}) {
   };
 }
 
-function clamp(value, low, high) {
+function clampRange(value, low, high) {
   return Math.min(high, Math.max(low, value));
 }
 
@@ -788,7 +825,7 @@ function clamp01(value) {
   return Math.min(1, Math.max(0, value));
 }
 
-function round3(value) {
+function signalRound3(value) {
   return Math.round(value * 1000) / 1000;
 }
 
@@ -1071,7 +1108,7 @@ const meanOf = (values) => (values.length ? values.reduce((sum, value) => sum + 
 function pairStats(map, pair) {
   const left = map[pair[0]] ?? 0;
   const right = map[pair[1]] ?? 0;
-  return { left: round3(left), right: round3(right), mean: round3((left + right) / 2), diff: round3(Math.abs(left - right)) };
+  return { left: featureRound3(left), right: featureRound3(right), mean: featureRound3((left + right) / 2), diff: featureRound3(Math.abs(left - right)) };
 }
 
 /** 四个区域的均值与峰值。峰值用 95% 分位近似（避免单帧尖峰主导）。 */
@@ -1080,7 +1117,7 @@ function regionStats(map) {
   for (const [name, keys] of Object.entries(REGIONS)) {
     const values = keys.map((key) => map[key] ?? 0).sort((a, b) => a - b);
     const peakIndex = Math.min(values.length - 1, Math.floor(values.length * 0.95));
-    out[name] = { mean: round3(meanOf(values)), peak: round3(values[peakIndex] ?? 0) };
+    out[name] = { mean: featureRound3(meanOf(values)), peak: featureRound3(values[peakIndex] ?? 0) };
   }
   return out;
 }
@@ -1117,10 +1154,10 @@ function intensity(map, baseline = null) {
   let total = 0;
   for (const name of Object.keys(regions)) {
     const base = baseline?.[name]?.peak ?? baseline?.[name]?.mean ?? baseline?.[name] ?? 0.05;
-    perRegion[name] = round3(motion(regions[name].peak, base));
+    perRegion[name] = featureRound3(motion(regions[name].peak, base));
     total += perRegion[name];
   }
-  return { overall: round3(total / Object.keys(regions).length), perRegion };
+  return { overall: featureRound3(total / Object.keys(regions).length), perRegion };
 }
 
 /** 眨眼：取左右均值，同时给出左右是否分开（单眼眨是重要线索）。 */
@@ -1129,7 +1166,7 @@ function blinkStats(map) {
   return { level: pair.mean, left: pair.left, right: pair.right, unilateral: pair.diff > 0.25 };
 }
 
-function round3(value) {
+function featureRound3(value) {
   return Math.round(value * 1000) / 1000;
 }
 
@@ -1184,7 +1221,7 @@ function weighted(map, table) {
 
 function topEvidence(map, table, limit = 2) {
   return table
-    .map(([key, weight]) => ({ key, contribution: round3((map[key] ?? 0) * weight) }))
+    .map(([key, weight]) => ({ key, contribution: affectRound3((map[key] ?? 0) * weight) }))
     .filter((item) => item.contribution > 0.01)
     .sort((a, b) => b.contribution - a.contribution)
     .slice(0, limit);
@@ -1202,7 +1239,7 @@ function estimateAffect(map) {
 
   // 分母加 0.25 是"静息下限"：面部完全不动时也把比值压到接近 0，而不是放大噪声
   const evidence = positive + negative;
-  const valence = clamp(-1, 1, (positive - negative) / Math.max(0.25, evidence + 0.25));
+  const valence = affectClamp(-1, 1, (positive - negative) / Math.max(0.25, evidence + 0.25));
   const arousal = clamp01(arousalRaw);
 
   // 正负证据同时很强：净效价接近 0，但"强度"不等于"结论可信"。
@@ -1222,9 +1259,9 @@ function estimateAffect(map) {
     .slice(0, 3);
 
   return {
-    valence: round3(valence),
-    arousal: round3(arousal),
-    confidence: round3(confidence),
+    valence: affectRound3(valence),
+    arousal: affectRound3(arousal),
+    confidence: affectRound3(confidence),
     source: AFFECT_SOURCE,
     conflict,
     evidence: evidenceList,
@@ -1251,11 +1288,11 @@ function checkConsistency(affect, labels = [], { minScore = 0.4 } = {}) {
     : { status: "conflict", detail: `标签 ${top.label_id} 与动作直算方向相反（valence=${affect.valence}）` };
 }
 
-function clamp(low, high, value) {
+function affectClamp(low, high, value) {
   return Math.min(high, Math.max(low, value));
 }
 
-function round3(value) {
+function affectRound3(value) {
   return Math.round(value * 1000) / 1000;
 }
 
@@ -1347,9 +1384,9 @@ function createEventDetector({ thresholds = {} } = {}) {
       if (!limit) continue;
       // 视线代理不可靠时（blendshape 回退）不产生 gaze_aversion，避免“一直移开”
       if (kind === "gaze_aversion" && gazeSource === "blendshape") continue;
-      let value = round3(valueOf(kind, { map, gaze, head }));
+      let value = eventRound3(valueOf(kind, { map, gaze, head }));
       // 抬眉相对于这个人的静息基线，而不是全组固定值
-      if (kind === "brow_flash") value = Math.max(0, round3(value - (Number.isFinite(browBaseline) ? browBaseline : 0)));
+      if (kind === "brow_flash") value = Math.max(0, eventRound3(value - (Number.isFinite(browBaseline) ? browBaseline : 0)));
       const current = active.get(kind);
 
       if (!current) {
@@ -1423,7 +1460,7 @@ function createEventDetector({ thresholds = {} } = {}) {
   return { update, reset, flush, activeKinds: () => Array.from(active.keys()) };
 }
 
-function round3(value) {
+function eventRound3(value) {
   return Math.round(value * 1000) / 1000;
 }
 
@@ -1644,7 +1681,7 @@ function createGestureDetector({ thresholds = {} } = {}) {
         state: "end",
         start_ms: startMs,
         peak_ms: peakPoint.t,
-        peak_value: round3(span),
+        peak_value: gestureRound3(span),
         end_ms: t_ms,
         duration_ms: t_ms - startMs,
       };
@@ -1673,7 +1710,7 @@ function createGestureDetector({ thresholds = {} } = {}) {
         state: "end",
         start_ms: tilt.startMs,
         peak_ms: tilt.peakMs,
-        peak_value: round3(tilt.peak),
+        peak_value: gestureRound3(tilt.peak),
         end_ms: t_ms,
         duration_ms: t_ms - tilt.startMs,
       };
@@ -1706,7 +1743,7 @@ function createGestureDetector({ thresholds = {} } = {}) {
   return { update, reset };
 }
 
-function round3(value) {
+function gestureRound3(value) {
   return Math.round(value * 1000) / 1000;
 }
 // 仅对默认规则打分。参数是工程初值，不是心理学诊断阈值。
@@ -1957,7 +1994,7 @@ function summarize(samples, options = {}) {
       verdict: "unavailable",
       reason: "face_missing",
       frames: total,
-      visibility: round3(visibility),
+      visibility: calibrateRound3(visibility),
       advice: "确认摄像头对着人、光线足够，再重新打开页面；期间角色仍可只用文字/语音开场。",
     };
   }
@@ -1968,11 +2005,11 @@ function summarize(samples, options = {}) {
   const centers = faces.map((sample) => sample.centerX);
   const gazes = faces.map((sample) => sample.gazeX).filter((value) => value !== null);
 
-  const faceRatio = { mean: round3(mean(ratios) ?? 0), min: round3(Math.min(...ratios)), max: round3(Math.max(...ratios)) };
-  const brightness = brightnesses.length ? round3(mean(brightnesses)) : null;
-  const yaw = { mean: round3(mean(yaws) ?? 0), max: round3(Math.max(...yaws)) };
-  const centerX = round3(mean(centers) ?? 0.5);
-  const gazeX = gazes.length ? round3(mean(gazes)) : null;
+  const faceRatio = { mean: calibrateRound3(mean(ratios) ?? 0), min: calibrateRound3(Math.min(...ratios)), max: calibrateRound3(Math.max(...ratios)) };
+  const brightness = brightnesses.length ? calibrateRound3(mean(brightnesses)) : null;
+  const yaw = { mean: calibrateRound3(mean(yaws) ?? 0), max: calibrateRound3(Math.max(...yaws)) };
+  const centerX = calibrateRound3(mean(centers) ?? 0.5);
+  const gazeX = gazes.length ? calibrateRound3(mean(gazes)) : null;
 
   const reasons = [];
   if (settings.insufficient) {
@@ -1997,8 +2034,8 @@ function summarize(samples, options = {}) {
   // 头部偏航基线：只看"有脸"的帧，不看质量——否则质量被判 low 时永远采不到 good 帧，
   // 基线就永远建立不起来（实测会死锁：偏头→low→没有基线→一直偏头）
   const yawBaseline = {
-    mean: round3(mean(faces.map((sample) => Math.abs(sample.yaw))) ?? 0),
-    signed: round3(mean(faces.map((sample) => sample.yaw)) ?? 0),
+    mean: calibrateRound3(mean(faces.map((sample) => Math.abs(sample.yaw))) ?? 0),
+    signed: calibrateRound3(mean(faces.map((sample) => sample.yaw)) ?? 0),
   };
 
   /** 给页面的动作建议（角色初始注视与构图） */
@@ -2020,7 +2057,7 @@ function summarize(samples, options = {}) {
     reasons,
     frames: total,
     faceFrames: faces.length,
-    visibility: round3(visibility),
+    visibility: calibrateRound3(visibility),
     faceRatio,
     brightness,
     yaw,
@@ -2060,7 +2097,7 @@ function buildBaseline(faces, settings) {
       .filter((value) => Number.isFinite(value))
       .sort((a, b) => a - b);
     if (!series.length) continue;
-    values[key] = round3(series[Math.floor(series.length / 2)]);
+    values[key] = calibrateRound3(series[Math.floor(series.length / 2)]);
   }
   if (Object.keys(values).length === 0) return null;
 
@@ -2068,7 +2105,7 @@ function buildBaseline(faces, settings) {
     frames: chosen.length,
     values,
     // 头部偏航：mean 是 |yaw| 的均值，signed 用来做个人基线偏移
-    yaw: { mean: round3(mean(faces.map((s) => Math.abs(s.yaw))) ?? 0), signed: round3(mean(faces.map((s) => s.yaw)) ?? 0) },
+    yaw: { mean: calibrateRound3(mean(faces.map((s) => Math.abs(s.yaw))) ?? 0), signed: calibrateRound3(mean(faces.map((s) => s.yaw)) ?? 0) },
     // 与 features.regionStats 同口径的区域聚合，直接喂给 intensity()
     regions: regionStats(values),
   };
@@ -2108,7 +2145,7 @@ function isDrifted(sample, calibration, thresholds = {}) {
   return { stale: reasons.length > 0, reasons };
 }
 
-function round3(value) {
+function calibrateRound3(value) {
   return Math.round(value * 1000) / 1000;
 }
 
@@ -2483,11 +2520,16 @@ function createEmotionTracker({
 
     let sorted = null;
     let weak = true;
+    let originMeta = null;
     if (lateLabels) {
       // 异步结果回来了：只要不过期就用它（这时不再重复请求）
       if (t_ms - lateLabels.t_ms <= lateMaxAgeMs) {
         sorted = lateLabels.sorted;
         weak = lateLabels.weak;
+        originMeta = {
+          frameSeq: lateLabels.frameSeq,
+          cameraEpoch: lateLabels.cameraEpoch,
+        };
       }
       lateLabels = null;
     } else if (labelDue) {
@@ -2500,16 +2542,28 @@ function createEmotionTracker({
       ...(motion ? { temporalEvidence: motion.evidence } : {}),
     });
       if (scores && typeof scores.then === "function") {
-        // 真实 ONNX 的 run() 是异步的：记下请求时间，结果回来后存进 lateLabels，
+        // 真实 ONNX 的 run() 是异步的：记下请求时间与原始帧标识，结果回来后存进 lateLabels，
         // 由下一次 update 落库（帧循环不阻塞，过程量照常 12 Hz 输出）。
         const requestT = t_ms;
-        pendingRequest = { t_ms: requestT };
+        pendingRequest = {
+          t_ms: requestT,
+          frameSeq: extras.frameSeq,
+          cameraEpoch: extras.cameraEpoch,
+        };
         Promise.resolve(scores)
           .then((resolved) => {
             if (!pendingRequest || pendingRequest.t_ms !== requestT) return; // 已被更新的请求取代
+            const requestMeta = pendingRequest;
             pendingRequest = null;
             const computed = scoresToSorted(fuseClipLK(resolved, quality === "good" && extras.lkClip, requestT));
-            if (computed) lateLabels = { t_ms: requestT, ...computed };
+            if (computed) {
+              lateLabels = {
+                t_ms: requestT,
+                frameSeq: requestMeta.frameSeq,
+                cameraEpoch: requestMeta.cameraEpoch,
+                ...computed,
+              };
+            }
           })
           .catch((error) => {
             pendingRequest = null;
@@ -2666,6 +2720,9 @@ function createEmotionTracker({
       head,
       mouth,
       quality_heartbeat: qualityHeartbeat,
+      // 异步标签的原始帧世代/帧序：主线程/Worker 用它组装 model_result 的迟到校验
+      ...(originMeta && originMeta.frameSeq !== undefined ? { origin_frame_seq: originMeta.frameSeq } : {}),
+      ...(originMeta && originMeta.cameraEpoch !== undefined ? { origin_camera_epoch: originMeta.cameraEpoch } : {}),
       ...(motion ? { temporal: motion.evidence, temporal_events: completed.splice(0) } : {}),
     };
   }
@@ -2707,6 +2764,10 @@ function fuseClipLK(scores, clip, time) {
 
 
 
+function isFrameAdmitted(snapshot) {
+  return Boolean(snapshot && snapshot.eligible === true && !snapshot.calibrating && !snapshot.stale);
+}
+
 function createPipeline(options = {}) {
   const tracker = createSignalTracker({ thresholds: options.thresholds });
 
@@ -2718,9 +2779,113 @@ function createPipeline(options = {}) {
   // 联调五段：已采样 → 已计算 → 已接纳 → 已送达 → 已采用
   const counters = { sampled: 0, computed: 0, accepted: 0, delivered: 0, adopted: 0 };
   let lastFrameAt = null;
+  let lastFrame = null;
+  let frameSeq = 0;
+  let cameraEpoch = Number.isFinite(options.cameraEpoch) ? options.cameraEpoch : 0;
   const expiredMs = Number.isFinite(options.expiredMs) ? options.expiredMs : 1000;
+  // 独立看门狗：完全停帧时不能等下一帧到达才撤销旧状态（05.1.4 / V013）。
+  // 计时器与时钟可注入，测试用假钟和假计时器即可精确验证 1000/1001ms 边界。
+  const clockNow = typeof options.now === "function"
+    ? options.now
+    : () => (typeof performance !== "undefined" && typeof performance.now === "function"
+      ? performance.now()
+      : Date.now());
+  function defaultSetTimer(fn, ms) {
+    if (typeof setTimeout === "function") {
+      const id = setTimeout(fn, ms);
+      if (id && typeof id.unref === "function") id.unref();
+      return id;
+    }
+    return null;
+  }
+  function defaultClearTimer(id) {
+    if (typeof clearTimeout === "function") clearTimeout(id);
+  }
+  const timerSet = typeof options.setTimeout === "function" ? options.setTimeout : defaultSetTimer;
+  const timerClear = typeof options.clearTimeout === "function" ? options.clearTimeout : defaultClearTimer;
+  const watchdogEnabled = options.watchdog !== false && Number.isFinite(expiredMs) && expiredMs > 0;
+  let watchdogTimer = null;
+  let watchdogSeenAt = null;
+  let watchdogFrameT = null;
+  let expiredSinceLastFrame = false;
   let driftStreak = 0;
   const driftFrames = Math.max(1, options.driftFrames ?? 5);
+  // 异步模型结果只能引用本代次内曾经满足准入条件的帧；只保留有界历史，
+  // 防止旧帧/旧代次结果写进新会话（V010）。
+  const frameStates = new Map();
+  const maxFrameStates = 128;
+  // 兼容旧调用：从未喂过帧、也没有换过代次时允许无帧标识的 model_result；
+  // 一旦有过帧、reset 或代次切换，迟到结果必须带可验证的当前帧标识。
+  let allowUnframedModelResult = true;
+
+  function rememberFrame(snapshot) {
+    frameStates.set(snapshot.frameSeq, snapshot);
+    while (frameStates.size > maxFrameStates) {
+      const oldest = frameStates.keys().next().value;
+      frameStates.delete(oldest);
+    }
+  }
+
+  function clearWatchdog() {
+    if (watchdogTimer !== null) {
+      try { timerClear(watchdogTimer); } catch { /* ignore */ }
+      watchdogTimer = null;
+    }
+  }
+
+  function armWatchdog(frameTMs) {
+    clearWatchdog();
+    if (!watchdogEnabled || expiredSinceLastFrame) return;
+    if (calibration && !calibrationReported) return;
+    watchdogSeenAt = clockNow();
+    watchdogFrameT = frameTMs;
+    watchdogTimer = timerSet(fireWatchdog, expiredMs + 1);
+    if (watchdogTimer === undefined) watchdogTimer = null;
+  }
+
+  function fireWatchdog() {
+    watchdogTimer = null;
+    if (!watchdogEnabled || expiredSinceLastFrame) return;
+    if (calibration && !calibrationReported) return; // 校准期内绝不外发观察
+    const now = clockNow();
+    const elapsed = watchdogSeenAt === null ? expiredMs + 1 : now - watchdogSeenAt;
+    if (elapsed <= expiredMs) {
+      // 假钟/系统时钟尚未跨过严格大于 expiredMs 的边界：补一次定时
+      watchdogTimer = timerSet(fireWatchdog, expiredMs + 1 - Math.max(0, elapsed));
+      if (watchdogTimer === undefined) watchdogTimer = null;
+      return;
+    }
+    tracker.reset();
+    expiredSinceLastFrame = true;
+    const expiredAt = (watchdogFrameT === null ? 0 : watchdogFrameT) + elapsed;
+    lastFrameAt = expiredAt;
+    counters.computed += 1;
+    const expired = {
+      t_ms: expiredAt,
+      event: "unavailable",
+      quality: "unavailable",
+      confidence: 0,
+      reasons: ["expired"],
+    };
+    const base = tracker.debug();
+    const snapshot = makeSnapshot(base, {
+      cameraEpoch,
+      frameSeq,
+      t_ms: expiredAt,
+      face: false,
+      quality: "unavailable",
+      reasons: ["expired"],
+      calibrating: false,
+      stale: false,
+      eligible: false,
+      driftStreak,
+      unavailableReason: "expired",
+    });
+    lastFrame = snapshot;
+    rememberFrame(snapshot);
+    if (options.onObservation) { options.onObservation(expired); counters.delivered += 1; }
+    if (options.onDebug) options.onDebug(snapshot, expired);
+  }
 
   function driftSample(snapshot) {
     return {
@@ -2732,15 +2897,49 @@ function createPipeline(options = {}) {
 
   /** 漂移持续 driftFrames 帧 → 重新采一次基线（旧基线先留用，新基线到了再替换） */
   function checkDrift(snapshot) {
-    if (!calibration || !calibrationReported || !calibrationSummary) return;
+    if (!calibration || !calibrationReported || !calibrationSummary) return null;
+    // 无脸帧不参与构图漂移统计：缺脸时亮度/脸框/偏航本来就不该和基线比，
+    // 否则持续丢脸会被误判成"光照变化"而反复重校。无脸计时由 signal tracker 独立负责。
+    if (!snapshot || snapshot.face !== true) {
+      driftStreak = 0;
+      return null;
+    }
     const drift = isDrifted(driftSample(snapshot), calibrationSummary, options.driftThresholds);
     driftStreak = drift.stale ? driftStreak + 1 : 0;
-    if (driftStreak < driftFrames) return;
+    if (driftStreak < driftFrames) return null;
     driftStreak = 0;
     calibration = createCalibration(calibrationOptions);
     calibrationReported = false;
     calibrationSummary = null;
     options.onCalibrationStale?.(drift.reasons);
+    return drift.reasons ?? [];
+  }
+
+  function makeSnapshot(base, fields) {
+    const reasons = Object.freeze([...(base?.reasons ?? fields.reasons ?? [])]);
+    const snapshot = {
+      ...base,
+      ...fields,
+      reasons,
+    };
+    if (snapshot.face !== true) {
+      snapshot.face = false;
+      snapshot.gazeX = null;
+      snapshot.gazeY = null;
+      snapshot.lookingAtCamera = false;
+      snapshot.brightness = snapshot.brightness ?? null;
+      if (snapshot.faceRatio === undefined) snapshot.faceRatio = 0;
+      if (snapshot.centerX === undefined) snapshot.centerX = 0.5;
+      if (snapshot.centerY === undefined) snapshot.centerY = 0.5;
+    }
+    return Object.freeze(snapshot);
+  }
+
+  function unavailableReasonFor({ expired, face, reasons, quality }) {
+    if (expired) return "expired";
+    if (!face) return "no_face";
+    if (quality === "low" || quality === "unavailable") return reasons?.[0] ?? "quality";
+    return null;
   }
 
   return {
@@ -2750,26 +2949,53 @@ function createPipeline(options = {}) {
      */
     feed(frame) {
       counters.sampled += 1;
+      frameSeq += 1;
+      allowUnframedModelResult = false;
+      clearWatchdog();
+      const wasExpired = expiredSinceLastFrame;
+      expiredSinceLastFrame = false;
       const gap = lastFrameAt === null ? 0 : frame.t_ms - lastFrameAt;
       lastFrameAt = frame.t_ms;
       // 校准窗口内不对外发事件：此时还没有个人基线，"没动"也可能被判成转头
-      const calibrating = Boolean(calibration && !calibrationReported);
+      const calibratingAtStart = Boolean(calibration && !calibrationReported);
       // 断流/关镜：超过 expiredMs 没有新帧，先作废旧状态并明确报 expired，
       // 不能把"很久没数据"混在"低质"或"无脸"里。
       // 校准期内则绝不外发任何观察（包括 unavailable），但仍把该帧送入校准采样。
+      // 看门狗已在外发过同一段断流的 expired 时，恢复帧不再重复报，直接重建成新状态。
       if (gap > expiredMs) {
         tracker.reset();
-        if (!calibrating) {
+        if (!calibratingAtStart && !wasExpired) {
           counters.computed += 1;
           const expired = { t_ms: frame.t_ms, event: "unavailable", quality: "unavailable", confidence: 0, reasons: ["expired"] };
+          const base = tracker.debug();
+          const snapshot = makeSnapshot(base, {
+            cameraEpoch,
+            frameSeq,
+            t_ms: frame.t_ms,
+            face: false,
+            quality: "unavailable",
+            reasons: ["expired"],
+            calibrating: false,
+            stale: false,
+            eligible: true,
+            driftStreak,
+            unavailableReason: "expired",
+          });
+          lastFrame = snapshot;
+          rememberFrame(snapshot);
+          expiredSinceLastFrame = true;
           if (options.onObservation) { options.onObservation(expired); counters.delivered += 1; }
+          if (options.onDebug) options.onDebug(snapshot, expired);
           return expired;
         }
       }
-      const observation = tracker.push(frame);
+      const pushed = tracker.push(frame);
       counters.computed += 1;
       const snapshot = tracker.debug();
 
+      let observation = pushed;
+      let staleReasons = null;
+      let revocation = null;
       if (calibration && !calibrationReported) {
         calibration.add({
           t_ms: frame.t_ms,
@@ -2796,19 +3022,74 @@ function createPipeline(options = {}) {
           );
           options.onCalibration?.(calibrationSummary);
         }
+        // 初始校准帧（包括刚好完成校准的这一帧）一律不准出：
+        // 本帧开始仍在校准，下一张有效帧才允许对外。
+        observation = null;
       } else if (calibration) {
-        checkDrift(snapshot);
+        staleReasons = checkDrift(snapshot);
+        if (staleReasons) {
+          // 触发重校的帧本身不产生任何肯定观察；但重校优先撤销已送出的旧状态，
+          // 不等待新基线：当帧发出一条协议 unavailable 撤销（05.1.2 / V009）。
+          observation = null;
+          revocation = {
+            t_ms: frame.t_ms,
+            event: "unavailable",
+            quality: "unavailable",
+            confidence: 0,
+            reasons: ["recalibration", ...staleReasons],
+          };
+        }
       }
 
-      if (calibrating) {
-        // 判据照常回传（页面要显示"校准中"），但不发事件
-        if (options.onDebug) options.onDebug(snapshot, null);
+      // 触发重校后 calibration 已重置，需要从状态重新判断本帧的准入。
+      const staleTriggered = Boolean(
+        calibration && !calibrationReported && !calibratingAtStart
+      );
+      const blockedCalibration = calibratingAtStart || staleTriggered;
+      const eligible = !blockedCalibration;
+      // 校准帧的观察已在上面清空；这里只保留非校准期的观察。
+      if (blockedCalibration) observation = null;
+      const frameSnapshot = makeSnapshot(snapshot, {
+        cameraEpoch,
+        frameSeq,
+        t_ms: frame.t_ms,
+        face: snapshot.face === true,
+        quality: snapshot.quality ?? "unavailable",
+        calibrating: blockedCalibration,
+        stale: staleTriggered,
+        eligible,
+        driftStreak,
+        staleReasons: Object.freeze([...(staleReasons ?? [])]),
+        reasons: snapshot.reasons ?? [],
+        unavailableReason: unavailableReasonFor({
+          expired: false,
+          face: snapshot.face === true,
+          reasons: snapshot.reasons ?? [],
+          quality: snapshot.quality,
+        }),
+      });
+      lastFrame = frameSnapshot;
+      rememberFrame(frameSnapshot);
+
+      if (blockedCalibration) {
+        if (revocation) {
+          // 重校触发帧可以发协议撤销，但绝不发任何肯定观察。
+          counters.delivered += 1;
+          if (options.onObservation) options.onObservation(revocation);
+          if (options.onDebug) options.onDebug(frameSnapshot, revocation);
+          armWatchdog(frame.t_ms);
+          return revocation;
+        }
+        // 判据照常回传（页面要显示"校准中"），但不发任何肯定观察
+        if (options.onDebug) options.onDebug(frameSnapshot, null);
+        armWatchdog(frame.t_ms);
         return null;
       }
       if (observation && observation.quality !== "unavailable") counters.accepted += 1;
       if (observation && options.onObservation) { options.onObservation(observation); counters.delivered += 1; }
       // M4：每帧都回调判据快照（与是否发事件无关），供调试面板展示依据
-      if (options.onDebug) options.onDebug(snapshot, observation);
+      if (options.onDebug) options.onDebug(frameSnapshot, observation);
+      armWatchdog(frame.t_ms);
       return observation;
     },
 
@@ -2817,12 +3098,31 @@ function createPipeline(options = {}) {
       // 校准还没结束就拿到了表情标签：此时还没有个人基线，先不对外发，
       // 否则开局会先冒一条 model_result（neutral），看着像"系统自己判断了情绪"
       if (calibration && !calibrationReported) return null;
+      const hasSeq = Boolean(payload && payload.frameSeq !== undefined);
+      const hasEpoch = Boolean(payload && payload.cameraEpoch !== undefined);
+      // 当前代次永远以 pipeline 为准；旧代次 payload 即使帧序碰巧相同也丢弃。
+      if (hasEpoch && payload.cameraEpoch !== cameraEpoch) return null;
+      if (!lastFrame) {
+        if (!allowUnframedModelResult || hasSeq || hasEpoch) return null;
+      } else {
+        // 异步结果只能在当前帧仍满足准入条件、且最近一帧质量/人脸合格时落地。
+        if (lastFrame.cameraEpoch !== cameraEpoch) return null;
+        if (lastFrame.eligible !== true || lastFrame.stale === true) return null;
+        if (lastFrame.quality !== "good" || lastFrame.face !== true) return null;
+        if (hasSeq) {
+          const origin = frameStates.get(payload.frameSeq);
+          if (!origin) return null;
+          if (origin.cameraEpoch !== cameraEpoch) return null;
+          if (origin.eligible !== true || origin.stale === true) return null;
+          if (origin.quality !== "good" || origin.face !== true) return null;
+        }
+      }
       const observation = tracker.pushModelResult(payload);
       if (observation) {
         counters.accepted += 1;
         counters.adopted += 1;
       }
-      if (options.onObservation) { options.onObservation(observation); counters.delivered += 1; }
+      if (observation && options.onObservation) { options.onObservation(observation); counters.delivered += 1; }
       return observation;
     },
 
@@ -2840,6 +3140,36 @@ function createPipeline(options = {}) {
         );
         options.onCalibration?.(calibrationSummary);
       }
+    },
+
+    /** 更新相机代次（重连/换设备时递增）；旧代次的迟到结果不会再通过准入 */
+    setCameraEpoch(epoch) {
+      if (Number.isFinite(epoch) && epoch !== cameraEpoch) {
+        cameraEpoch = epoch;
+        // 旧代次的帧、活动状态与基线全部作废；新代次需要重新准入/校准。
+        clearWatchdog();
+        expiredSinceLastFrame = false;
+        tracker.reset();
+        lastFrame = null;
+        lastFrameAt = null;
+        driftStreak = 0;
+        frameStates.clear();
+        allowUnframedModelResult = false;
+        if (options.calibrateMs > 0) {
+          calibration = createCalibration(calibrationOptions);
+          calibrationReported = false;
+          calibrationSummary = null;
+        }
+      }
+      return cameraEpoch;
+    },
+
+    get cameraEpoch() {
+      return cameraEpoch;
+    },
+
+    get lastFrame() {
+      return lastFrame;
     },
 
     /** 五段计数快照（只读副本，联调/测试用） */
@@ -2866,13 +3196,20 @@ function createPipeline(options = {}) {
       return calibrationSummary?.yawBaseline ?? null;
     },
 
-    /** 最近一帧的判据快照 */
+    /** 最近一帧的判据快照（含准入状态） */
     debug() {
-      return tracker.debug();
+      return lastFrame ?? tracker.debug();
     },
 
     reset() {
+      clearWatchdog();
+      expiredSinceLastFrame = false;
       tracker.reset();
+      lastFrame = null;
+      lastFrameAt = null;
+      driftStreak = 0;
+      frameStates.clear();
+      allowUnframedModelResult = false;
     },
 
     get state() {
@@ -3015,6 +3352,228 @@ function createBudgetGovernor({ budgetMs = 90, degradeAfter = 6, recoverAfter = 
 }
 
 /**
+ * 本地视觉资源清单与探测工具（主线程 / 页面适配层共用，纯 JS，可被 Node 单测）。
+ *
+ * 本地模式只允许从同源本地资源目录加载脚本、WASM 与权重，禁止隐式回退 CDN。
+ * HEAD 成功不代表 GET 成功：真正加载时仍可能 404 / 错 MIME / 截断 / 离线，
+ * 这里提供可单独测试的 HEAD+GET 探测，并把缺件整理成可展示的清单。
+ */
+
+const DEFAULT_LOCAL_MODELS_ROOT = "/vision/runtime/models";
+
+/** 部署包必须齐全的本地视觉文件（相对 models root）。 */
+const LOCAL_VISION_FILES = Object.freeze([
+  "vendor/vision_bundle.mjs",
+  "vendor/vision_bundle.js",
+  "wasm/vision_wasm_internal.js",
+  "wasm/vision_wasm_internal.wasm",
+  "wasm/vision_wasm_nosimd_internal.js",
+  "wasm/vision_wasm_nosimd_internal.wasm",
+  "face_landmarker.task",
+]);
+
+const LOCAL_FILE_SET = new Set(LOCAL_VISION_FILES);
+const LOCAL_DIRS = new Set(["wasm", "vendor"]);
+const MIME_RULES = [
+  { test: /\.(mjs|js)$/i, accept: /(?:java|ecma)script|text\/plain/i, description: "JavaScript MIME" },
+  { test: /\.wasm$/i, accept: /application\/wasm|application\/octet-stream/i, description: "application/wasm MIME" },
+  { test: /\.task$/i, accept: /application\/octet-stream|application\/binary|model/i, description: "二进制模型 MIME" },
+];
+
+function normalizeRoot(modelsRoot) {
+  if (typeof modelsRoot !== "string" || !modelsRoot.trim()) {
+    throw new Error("本地视觉资源目录不能为空");
+  }
+  const root = modelsRoot.trim();
+  if (/^[a-z][a-z0-9+.-]*:/i.test(root) || root.startsWith("//") || root.includes("\\")) {
+    throw new Error(`本地视觉资源目录必须是同源本地路径：${modelsRoot}`);
+  }
+  if (!root.startsWith("/")) throw new Error(`本地视觉资源目录必须以 / 开头：${modelsRoot}`);
+  return root.replace(/\/+$/, "");
+}
+
+/**
+ * 把资源值解析成同源本地清单路径；拒绝外域 URL、协议相对地址、反斜杠与 ..。
+ * 返回规范化后的同源绝对路径（默认根 /vision/runtime/models）。
+ */
+function resolveLocalAsset(value, modelsRoot = DEFAULT_LOCAL_MODELS_ROOT) {
+  const root = normalizeRoot(modelsRoot);
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error("本地视觉资源路径不能为空");
+  }
+  const raw = value.trim();
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//") || raw.includes("\\") ||
+      raw.includes("?") || raw.includes("#") || raw.includes("\0")) {
+    throw new Error(`拒绝非本地视觉资源：${value}`);
+  }
+  let rel;
+  if (raw === root) rel = "";
+  else if (raw.startsWith(root + "/")) rel = raw.slice(root.length + 1);
+  else if (!raw.startsWith("/")) rel = raw.replace(/^\.\//, "");
+  else throw new Error(`拒绝不在本地视觉资源目录内的路径：${value}`);
+  if (rel.includes("..") || rel.startsWith("/") || rel.includes("//")) {
+    throw new Error(`拒绝越界的本地视觉资源路径：${value}`);
+  }
+  if (rel === "" || LOCAL_DIRS.has(rel)) return `${root}/${rel}`.replace(/\/$/, "");
+  if (!LOCAL_FILE_SET.has(rel)) {
+    throw new Error(`本地视觉资源不在清单内：${value}`);
+  }
+  return `${root}/${rel}`;
+}
+
+function localAssetPaths(modelsRoot = DEFAULT_LOCAL_MODELS_ROOT) {
+  const root = normalizeRoot(modelsRoot);
+  const resolve = (rel) => resolveLocalAsset(`${root}/${rel}`, root);
+  return {
+    modelsRoot: root,
+    moduleUrl: resolve("vendor/vision_bundle.mjs"),
+    umdUrlLocal: resolve("vendor/vision_bundle.js"),
+    wasmRoot: `${root}/wasm`,
+    modelUrl: resolve("face_landmarker.task"),
+    files: LOCAL_VISION_FILES.map((rel) => `${root}/${rel}`),
+  };
+}
+
+class VisionModelMissingError extends Error {
+  constructor(missingFiles = [], detail = "") {
+    const files = (Array.isArray(missingFiles) ? missingFiles : [missingFiles]).filter(Boolean);
+    const list = files.length ? files.join("、") : "本地视觉资源";
+    const suffix = detail ? `（${detail}）` : "";
+    super(`本地视觉模型缺失或不可用：${list}${suffix}。请由部署者安装本地视觉资源包后重试；仍可继续文字对话。`);
+    this.name = "VisionModelMissingError";
+    this.code = "VISION_LOCAL_ASSET_MISSING";
+    this.missingFiles = files;
+    this.detail = detail;
+  }
+}
+
+/** 把加载期异常统一包装成可展示的缺件错误（不吞掉真正的非资源错误类型）。 */
+function toVisionModelMissingError(error, fallbackFiles = []) {
+  if (error instanceof VisionModelMissingError) return error;
+  const files = Array.isArray(error?.missingFiles) && error.missingFiles.length
+    ? error.missingFiles
+    : fallbackFiles;
+  return new VisionModelMissingError(files, error?.message ? String(error.message) : "");
+}
+
+function mimeAcceptable(rel, contentType) {
+  const mime = String(contentType || "").split(";")[0].trim().toLowerCase();
+  if (!mime) return true; // 某些静态服务器省略 Content-Type；交给实际解析失败兜底
+  if (mime === "text/html") return false;
+  const rule = MIME_RULES.find((item) => item.test.test(rel));
+  return rule ? rule.accept.test(mime) : true;
+}
+
+async function readBodyLength(response) {
+  try {
+    if (response.body && typeof response.body.getReader === "function") {
+      const reader = response.body.getReader();
+      let total = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) total += Number(value.byteLength ?? value.length ?? 0);
+      }
+      try { await reader.cancel(); } catch { /* ignore */ }
+      return total;
+    }
+    if (typeof response.arrayBuffer === "function") {
+      const buffer = await response.arrayBuffer();
+      return Number(buffer?.byteLength ?? 0);
+    }
+  } catch {
+    return -1;
+  }
+  return 0;
+}
+
+/**
+ * 探测全部本地视觉清单文件。
+ * verifyGet=true（默认）时 HEAD 成功之后还会验证 GET 的状态、MIME 与非空响应体，
+ * 用来发现"HEAD 200 但 GET 404/错 MIME/截断/离线"的部署缺陷。
+ */
+async function probeLocalAssets(fetchImpl, {
+  modelsRoot = DEFAULT_LOCAL_MODELS_ROOT,
+  files = LOCAL_VISION_FILES,
+  verifyGet = true,
+} = {}) {
+  if (typeof fetchImpl !== "function") throw new Error("probeLocalAssets 需要 fetch 函数");
+  const root = normalizeRoot(modelsRoot);
+  const details = [];
+  const missingFiles = [];
+  const failedFiles = [];
+
+  for (const entry of files) {
+    const rel = typeof entry === "string" ? entry : entry.rel;
+    const localUrl = `${root}/${rel}`;
+    const detail = {
+      file: rel,
+      url: localUrl,
+      head: null,
+      get: null,
+      ok: false,
+      reason: null,
+    };
+    try {
+      resolveLocalAsset(localUrl, root);
+    } catch (error) {
+      detail.reason = String(error.message || error);
+      missingFiles.push(rel);
+      failedFiles.push(detail);
+      details.push(detail);
+      continue;
+    }
+    try {
+      // redirect:"error"：同源本地资源一旦返回 3xx，fetch 直接失败，绝不跟随到外域。
+      const head = await fetchImpl(localUrl, { method: "HEAD", cache: "no-store", redirect: "error" });
+      detail.head = head.status;
+      if (head.redirected) {
+        detail.reason = "HEAD 拒绝重定向";
+      } else if (!head.ok) {
+        detail.reason = `HEAD ${head.status}`;
+      } else if (verifyGet) {
+        const get = await fetchImpl(localUrl, { method: "GET", cache: "no-store", redirect: "error" });
+        detail.get = get.status;
+        const contentType = get.headers?.get?.("content-type") || "";
+        const rawLength = get.headers?.get?.("content-length");
+        const declaredLength = rawLength === null || rawLength === undefined || rawLength === ""
+          ? NaN
+          : Number(rawLength);
+        if (get.redirected) {
+          detail.reason = "GET 拒绝重定向";
+        } else if (!get.ok) {
+          detail.reason = `GET ${get.status}`;
+        } else if (!mimeAcceptable(rel, contentType)) {
+          detail.reason = `GET 错误 MIME: ${contentType || "unknown"}`;
+        } else if (Number.isFinite(declaredLength) && declaredLength <= 0) {
+          detail.reason = "GET 内容为空/截断";
+        } else {
+          const bodyLength = await readBodyLength(get);
+          if (bodyLength <= 0) {
+            detail.reason = "GET 响应体为空/被截断";
+          } else if (Number.isFinite(declaredLength) && bodyLength !== declaredLength) {
+            detail.reason = `GET 响应体被截断（声明 ${declaredLength} 字节，实际 ${bodyLength} 字节）`;
+          } else {
+            detail.ok = true;
+          }
+        }
+      } else {
+        detail.ok = true;
+      }
+    } catch (error) {
+      detail.reason = `请求失败: ${String(error?.message || error)}`;
+    }
+    if (!detail.ok) {
+      if (!missingFiles.includes(rel)) missingFiles.push(rel);
+      failedFiles.push(detail);
+    }
+    details.push(detail);
+  }
+
+  return { ok: missingFiles.length === 0, missingFiles, failedFiles, details, modelsRoot: root };
+}
+
+/**
  * classic worker 的主体（被 tools/build_worker.mjs 拼到 signals.js + pipeline.js 之后）。
  *
  * 为什么必须是 classic worker：
@@ -3063,22 +3622,56 @@ function visionStage(name, from, t0) {
   });
 }
 
-/** 先试本地 vendor，再退回 CDN。importScripts 是同步的，失败用 try/catch 切。 */
+function visionMissingAsset(message, files) {
+  var error = new Error(message);
+  error.code = "VISION_LOCAL_ASSET_MISSING";
+  error.missingFiles = files || [];
+  return error;
+}
+
+/** 本地模式只允许清单内的本地 UMD；不再隐式回退 CDN。 */
 function visionLoadUmd(config, t0) {
-  var local = config.umdUrlLocal || "models/vendor/vision_bundle.js";
+  var local = config.umdUrlLocal || "/vision/runtime/models/vendor/vision_bundle.js";
   try {
     self.importScripts(local);
   } catch (e1) {
-    if (config.umdUrlRemote) self.importScripts(config.umdUrlRemote);
-    else throw e1;
+    if (config.localOnly === false && config.umdUrlRemote) self.importScripts(config.umdUrlRemote);
+    else {
+      throw visionMissingAsset(
+        "本地视觉模型缺失或不可用：" + local + "。请由部署者安装本地视觉资源包后重试；仍可继续文字对话。",
+        [local]
+      );
+    }
   }
-  if (!self.Vision) throw new Error("vision_bundle.js 加载后没有暴露 Vision 全局对象");
+  if (!self.Vision) {
+    throw visionMissingAsset(
+      "本地视觉模型缺失或不可用：" + local + "（vision_bundle.js 未暴露 Vision 全局对象）。仍可继续文字对话。",
+      [local]
+    );
+  }
   visionStage("umd(importScripts)", t0, t0);
 }
 
 async function visionInit(config) {
   visionConfig = config;
   var t0 = performance.now();
+
+  // 本地模式：加载前先做 HEAD+GET 全量探测（拒绝重定向/错误 MIME/截断），
+  // 真实缺件名随业务 error 回传页面；两条路径共用 local-assets.js。
+  if (config.localOnly !== false && config.preflight !== false &&
+      typeof fetch === "function" && typeof probeLocalAssets === "function") {
+    var preflight = await probeLocalAssets(fetch, {
+      modelsRoot: typeof DEFAULT_LOCAL_MODELS_ROOT === "string" ? DEFAULT_LOCAL_MODELS_ROOT : "/vision/runtime/models",
+      verifyGet: true,
+    });
+    if (!preflight.ok) {
+      throw visionMissingAsset(
+        "本地视觉模型缺失或不可用：" + preflight.missingFiles.join("、") +
+        "。请由部署者安装本地视觉资源包后重试；仍可继续文字对话。",
+        preflight.missingFiles
+      );
+    }
+  }
 
   visionProbe = new OffscreenCanvas(config.probeSize || 32, config.probeSize || 32);
   visionProbeCtx = visionProbe.getContext("2d", { willReadFrequently: true });
@@ -3087,6 +3680,10 @@ async function visionInit(config) {
   visionPipeline = createPipeline({
     thresholds: config.thresholds,
     calibrateMs: config.calibrateMs || 0,
+    cameraEpoch: config.cameraEpoch,
+    now: function () {
+      return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+    },
     onCalibration: function (result) {
       // 校准结束后强制第一条标签：否则校准期的 lastLabel 会让稳定输入只剩一条分类
       if (visionEmotion) visionEmotion.forceNextLabel();
@@ -3139,20 +3736,45 @@ async function visionInit(config) {
   visionStage("umd", t, t0);
 
   t = performance.now();
-  var fileset = await self.Vision.FilesetResolver.forVisionTasks(config.wasmRoot);
+  try {
+    var fileset = await self.Vision.FilesetResolver.forVisionTasks(config.wasmRoot);
+  } catch (eFileset) {
+    if (config.localOnly !== false) {
+      throw visionMissingAsset(
+        "本地视觉 WASM 缺失或不可用：" + config.wasmRoot + "（" + String(eFileset && eFileset.message ? eFileset.message : eFileset) + "）。仍可继续文字对话。",
+        [
+          config.wasmRoot + "/vision_wasm_internal.js",
+          config.wasmRoot + "/vision_wasm_internal.wasm",
+          config.wasmRoot + "/vision_wasm_nosimd_internal.js",
+          config.wasmRoot + "/vision_wasm_nosimd_internal.wasm",
+        ]
+      );
+    }
+    throw eFileset;
+  }
   visionStage("fileset", t, t0);
 
   t = performance.now();
-  visionLandmarker = await self.Vision.FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: config.modelUrl, delegate: config.delegate },
-    runningMode: "VIDEO",
-    numFaces: config.numFaces || 1,
-    outputFaceBlendshapes: true,
-    outputFacialTransformationMatrixes: true,
-    minFaceDetectionConfidence: 0.5,
-    minFacePresenceConfidence: 0.5,
-    minTrackingConfidence: 0.5,
-  });
+  try {
+    visionLandmarker = await self.Vision.FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: config.modelUrl, delegate: config.delegate },
+      runningMode: "VIDEO",
+      numFaces: config.numFaces || 1,
+      outputFaceBlendshapes: true,
+      outputFacialTransformationMatrixes: true,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    });
+  } catch (eModel) {
+    if (config.localOnly !== false) {
+      throw visionMissingAsset(
+        "本地视觉模型缺失或不可用：" + config.modelUrl + "（" + String(eModel && eModel.message ? eModel.message : eModel) + "）。仍可继续文字对话。",
+        [config.modelUrl]
+      );
+    }
+    throw eModel;
+  }
   visionStage("createFromOptions(wasm编译+模型)", t, t0);
 
   self.postMessage({ type: "ready", totalMs: Math.round(performance.now() - t0) });
@@ -3166,10 +3788,13 @@ self.onmessage = async function (event) {
     try {
       await visionInit(message.config);
     } catch (error) {
-      self.postMessage({
+      var initError = {
         type: "error",
         message: String(error && error.message ? error.message : error),
-      });
+      };
+      if (error && error.code) initError.code = error.code;
+      if (error && error.missingFiles) initError.missingFiles = error.missingFiles;
+      self.postMessage(initError);
     }
     return;
   }
@@ -3210,8 +3835,8 @@ self.onmessage = async function (event) {
         plan: plan,
       };
       visionPipeline.feed(frame);
-      if (visionEmotion && !frame.blendshapes && visionConfig.emotionTemporal === true) visionEmotion.reset();
-      var snapshot = visionPipeline.debug();
+      var snapshot = visionPipeline.lastFrame || visionPipeline.debug();
+      var admitted = isFrameAdmitted(snapshot);
       var head = null;
       try { head = headPose(face); } catch (e) { head = null; }
       var gaze = null;
@@ -3222,10 +3847,47 @@ self.onmessage = async function (event) {
         plan: plan,
         speaking: message.speaking === true,
         qualityReasons: snapshot.reasons || [],
+        frameSeq: snapshot.frameSeq,
+        cameraEpoch: snapshot.cameraEpoch,
       };
       var model = null;
-      if (visionEmotion && frame.blendshapes) {
-        model = visionEmotion.update(frame.blendshapes, tMs, snapshot.quality, extras);
+      if (visionEmotion) {
+        if (admitted) {
+          // 准入帧才更新表情/事件；无脸也传 null，让 detector 按协议收尾活动。
+          model = visionEmotion.update(frame.blendshapes || null, tMs, snapshot.quality, extras);
+          if (model) {
+            // 与主线程同序：先让 pipeline 外发 model_result，再回传 12 Hz state，
+            // 这样两条路径在同一帧上的 vision seq 顺序一致。
+            if (model.emit_model_result && model.labels.length > 0) {
+              var payload = {
+                t_ms: model.t_ms,
+                labels: model.labels,
+                model_version: model.model_version,
+                quality: snapshot.quality,
+                frameSeq: model.origin_frame_seq !== undefined ? model.origin_frame_seq : snapshot.frameSeq,
+                cameraEpoch: model.origin_camera_epoch !== undefined ? model.origin_camera_epoch : snapshot.cameraEpoch,
+              };
+              var extended = [
+                "regions", "asym", "intensity", "affect", "events", "blink", "gaze", "head",
+                "emission_status", "label_version", "source", "baseline_frames",
+              ];
+              for (var i = 0; i < extended.length; i++) {
+                if (model[extended[i]] !== undefined) payload[extended[i]] = model[extended[i]];
+              }
+              visionPipeline.pushModelResult(payload);
+            }
+            if (visionConfig && visionConfig.stateStream) {
+              self.postMessage({ type: "state", state: Object.assign({}, model, { quality: snapshot.quality }) });
+            }
+          }
+        } else if (snapshot.stale) {
+          // 触发重校帧：不产生任何肯定观察，只撤销已送出的旧表达活动。
+          var flushed = visionEmotion.update(null, tMs, "unavailable", extras);
+          if (flushed && visionConfig && visionConfig.stateStream) {
+            self.postMessage({ type: "state", state: Object.assign({}, flushed, { quality: "unavailable" }) });
+          }
+          if (visionEmotion.forceNextLabel) visionEmotion.forceNextLabel();
+        }
       }
       // 会话聚合与 emotion/model 解耦：无脸/unavailable/emotion:false 也喂样本
       if (visionReporter) {
@@ -3239,29 +3901,6 @@ self.onmessage = async function (event) {
           gazeX,
           gazeSource: model && model.gaze ? model.gaze.source : (gaze ? gaze.source : null),
         });
-      }
-      if (model) {
-        // 弱证据不发 model_result（labels 必须非空；未知结果不触发分类反馈）
-        // 12 Hz 过程量回传：页面录制基线报告需要（只在页面传了 onEmotion 时才开）
-        if (visionConfig && visionConfig.stateStream) {
-          self.postMessage({ type: "state", state: Object.assign({}, model, { quality: snapshot.quality }) });
-        }
-        if (model.emit_model_result && model.labels.length > 0) {
-          var payload = {
-            t_ms: model.t_ms,
-            labels: model.labels,
-            model_version: model.model_version,
-            quality: snapshot.quality,
-          };
-          var extended = [
-            "regions", "asym", "intensity", "affect", "events", "blink", "gaze", "head",
-            "emission_status", "label_version", "source", "baseline_frames",
-          ];
-          for (var i = 0; i < extended.length; i++) {
-            if (model[extended[i]] !== undefined) payload[extended[i]] = model[extended[i]];
-          }
-          visionPipeline.pushModelResult(payload);
-        }
       }
       // M4：页面开了调试面板时才回传判据快照
       if (visionConfig && visionConfig.debug) {

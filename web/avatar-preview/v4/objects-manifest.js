@@ -163,5 +163,9 @@ window.SCENE_OBJECTS = {
   ]
 };
 
-// All hotspots are DOM objects now (unified hit-test). Kept empty for backward compatibility.
-window.SCENE_HOTSPOTS = {};
+// Three extra discovery hotspots beyond the 40 interactive objects.
+window.SCENE_HOTSPOTS = {
+  lake: { discoveryKey: 'lake.water', label: '湖面' },
+  dian: { discoveryKey: 'dian.water', label: '滇池水面' },
+  urban: { discoveryKey: 'urban.snow', label: '路边积雪' }
+};

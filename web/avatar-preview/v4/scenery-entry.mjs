@@ -29,8 +29,9 @@ export function initSceneryEntry() {
     <div class="view-strip"><img alt=""></div>
     <div class="choice-body">
       <h2 id="scenery-title">选择场景或获取环境建议</h2>
-      <p class="choice-desc" data-scenery-model-note>自动识别场景需要额外的本地 Places365 模型包；模型缺失时入口会禁用，不会回退后假装识别成功。也可以直接手选实拍背景，或按当地时间配景。</p>
-      <button type="button" class="scenery-primary capture-view" disabled>允许取景（自动识别模型未就绪）</button>
+      <p class="choice-desc" data-scenery-model-note>自动识别场景需要本地场景识别模型；不可用时不会假装识别成功。也可以直接手选实拍背景，或按当地时间配景。</p>
+      <button type="button" class="scenery-primary capture-view" hidden disabled>允许短暂取景（本机自动识别）</button>
+      <p class="scenery-unavailable" role="status" hidden>自动识别暂不可用</p>
       <button type="button" class="scenery-ghost local-view"></button>
       <details class="pick-photo"><summary>手选实拍背景 · 14 张</summary><div class="pick-grid"></div></details>
       <button type="button" class="scenery-ghost keep-room">使用原来的房间</button>
@@ -48,6 +49,7 @@ export function initSceneryEntry() {
 
   const strip = panel.querySelector('.view-strip img');
   const captureButton = panel.querySelector('.capture-view');
+  const unavailableNote = panel.querySelector('.scenery-unavailable');
   const modelNote = panel.querySelector('[data-scenery-model-note]');
   const localButton = panel.querySelector('.local-view');
   const details = panel.querySelector('.pick-photo');
@@ -84,13 +86,26 @@ export function initSceneryEntry() {
   function renderSceneModel(status) {
     sceneModel = status;
     const ready = status?.ready === true;
+    captureButton.hidden = !ready;
     captureButton.disabled = !ready;
-    captureButton.textContent = ready ? '允许取景（本机自动识别）' : '自动识别不可用（缺少本地模型包）';
+    captureButton.textContent = ready ? '允许短暂取景（本机自动识别）' : '允许短暂取景（本机自动识别）';
+    if (unavailableNote) {
+      unavailableNote.hidden = ready;
+      unavailableNote.textContent = '自动识别暂不可用';
+    }
     modelNote.textContent = ready
-      ? '允许后，摄像头会短暂开启，在本机取一帧用本地 Places365 模型判断室内或室外。页面不展示、不保存或上传取景画面。对话摄像头单独控制。'
+      ? '允许后，摄像头会短暂开启，在本机取一帧用本地场景识别模型判断室内或室外。页面不展示、不保存或上传取景画面。对话摄像头单独控制。'
       : placesModelFailureMessage(status)
-        + ' 不会回退后声称识别成功；请手选实拍背景或按当地时间配景。';
+        + ' 可改用手选实拍背景或按当地时间配景。';
     modelNote.dataset.error = ready ? 'false' : 'true';
+    const chip = document.getElementById('scene-recognition');
+    if (chip) {
+      chip.textContent = ready ? '自动识别可用' : '自动识别暂不可用';
+      chip.dataset.ready = ready ? 'true' : 'false';
+    }
+    window.__psycheSceneModelStatus = {
+      ready, reason: status?.reason || null,
+    };
   }
 
   function openChoice() {
@@ -98,8 +113,13 @@ export function initSceneryEntry() {
     localButton.textContent = '不用摄像头，按' + CITY + '当地时间与天气配景（手动建议）';
     strip.src = bgUrl(choosePhoto(currentStyle(), CITY, 'clear'));
     details.open = false;
-    renderSceneModel({ ready: false, missing: ['检查中'] });
-    placesModelStatus().then(renderSceneModel).catch(() => renderSceneModel({ ready: false, missing: ['预检失败'] }));
+    captureButton.hidden = true;
+    captureButton.disabled = true;
+    if (unavailableNote) unavailableNote.hidden = true;
+    modelNote.textContent = '正在检查自动识别状态…';
+    placesModelStatus().then(renderSceneModel).catch(() => renderSceneModel({
+      ready: false, reason: 'readiness_unavailable', missing: [], mismatched: [],
+    }));
     if (!panel.open) panel.showModal();
   }
 
@@ -185,7 +205,7 @@ export function initSceneryEntry() {
         // P0-09: never claim auto recognition succeeded when the local model
         // package is missing; fail visibly instead of falling back silently.
         hideLoading();
-        toast('自动识别不可用', '缺少本地 Places365 模型包，请手选场景或按当地时间配景。');
+        toast('自动识别暂不可用', '可改用手选实景背景或按当地时间配景。');
         return;
       }
       let frame;
@@ -239,11 +259,21 @@ export function initSceneryEntry() {
     event.preventDefault();
     choose('city');
   });
+  function cancel() {
+    generation++;
+    release();
+    hideLoading();
+    if (panel.open) {
+      try { panel.close(); } catch (error) {}
+    }
+  }
   window.addEventListener('pagehide', () => { generation++; release(); hideLoading(); });
 
   window.__psycheOpenScenery = openChoice;
-  if (new URLSearchParams(location.search).get('live') === '1') {
-    setTimeout(openChoice, 180);
-  }
-  return { open: openChoice, choose };
+  // Probe readiness for the visible status chip only; never open the dialog or
+  // request camera/location permission without an explicit user action.
+  placesModelStatus().then(renderSceneModel).catch(() => renderSceneModel({
+    ready: false, reason: 'readiness_unavailable', missing: [], mismatched: [],
+  }));
+  return { open: openChoice, choose, cancel };
 }

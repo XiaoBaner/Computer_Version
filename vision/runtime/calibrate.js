@@ -105,7 +105,7 @@ export function summarize(samples, options = {}) {
       verdict: "unavailable",
       reason: "face_missing",
       frames: total,
-      visibility: round3(visibility),
+      visibility: calibrateRound3(visibility),
       advice: "确认摄像头对着人、光线足够，再重新打开页面；期间角色仍可只用文字/语音开场。",
     };
   }
@@ -116,11 +116,11 @@ export function summarize(samples, options = {}) {
   const centers = faces.map((sample) => sample.centerX);
   const gazes = faces.map((sample) => sample.gazeX).filter((value) => value !== null);
 
-  const faceRatio = { mean: round3(mean(ratios) ?? 0), min: round3(Math.min(...ratios)), max: round3(Math.max(...ratios)) };
-  const brightness = brightnesses.length ? round3(mean(brightnesses)) : null;
-  const yaw = { mean: round3(mean(yaws) ?? 0), max: round3(Math.max(...yaws)) };
-  const centerX = round3(mean(centers) ?? 0.5);
-  const gazeX = gazes.length ? round3(mean(gazes)) : null;
+  const faceRatio = { mean: calibrateRound3(mean(ratios) ?? 0), min: calibrateRound3(Math.min(...ratios)), max: calibrateRound3(Math.max(...ratios)) };
+  const brightness = brightnesses.length ? calibrateRound3(mean(brightnesses)) : null;
+  const yaw = { mean: calibrateRound3(mean(yaws) ?? 0), max: calibrateRound3(Math.max(...yaws)) };
+  const centerX = calibrateRound3(mean(centers) ?? 0.5);
+  const gazeX = gazes.length ? calibrateRound3(mean(gazes)) : null;
 
   const reasons = [];
   if (settings.insufficient) {
@@ -145,8 +145,8 @@ export function summarize(samples, options = {}) {
   // 头部偏航基线：只看"有脸"的帧，不看质量——否则质量被判 low 时永远采不到 good 帧，
   // 基线就永远建立不起来（实测会死锁：偏头→low→没有基线→一直偏头）
   const yawBaseline = {
-    mean: round3(mean(faces.map((sample) => Math.abs(sample.yaw))) ?? 0),
-    signed: round3(mean(faces.map((sample) => sample.yaw)) ?? 0),
+    mean: calibrateRound3(mean(faces.map((sample) => Math.abs(sample.yaw))) ?? 0),
+    signed: calibrateRound3(mean(faces.map((sample) => sample.yaw)) ?? 0),
   };
 
   /** 给页面的动作建议（角色初始注视与构图） */
@@ -168,7 +168,7 @@ export function summarize(samples, options = {}) {
     reasons,
     frames: total,
     faceFrames: faces.length,
-    visibility: round3(visibility),
+    visibility: calibrateRound3(visibility),
     faceRatio,
     brightness,
     yaw,
@@ -208,7 +208,7 @@ function buildBaseline(faces, settings) {
       .filter((value) => Number.isFinite(value))
       .sort((a, b) => a - b);
     if (!series.length) continue;
-    values[key] = round3(series[Math.floor(series.length / 2)]);
+    values[key] = calibrateRound3(series[Math.floor(series.length / 2)]);
   }
   if (Object.keys(values).length === 0) return null;
 
@@ -216,7 +216,7 @@ function buildBaseline(faces, settings) {
     frames: chosen.length,
     values,
     // 头部偏航：mean 是 |yaw| 的均值，signed 用来做个人基线偏移
-    yaw: { mean: round3(mean(faces.map((s) => Math.abs(s.yaw))) ?? 0), signed: round3(mean(faces.map((s) => s.yaw)) ?? 0) },
+    yaw: { mean: calibrateRound3(mean(faces.map((s) => Math.abs(s.yaw))) ?? 0), signed: calibrateRound3(mean(faces.map((s) => s.yaw)) ?? 0) },
     // 与 features.regionStats 同口径的区域聚合，直接喂给 intensity()
     regions: regionStats(values),
   };
@@ -256,6 +256,6 @@ export function isDrifted(sample, calibration, thresholds = {}) {
   return { stale: reasons.length > 0, reasons };
 }
 
-function round3(value) {
+function calibrateRound3(value) {
   return Math.round(value * 1000) / 1000;
 }

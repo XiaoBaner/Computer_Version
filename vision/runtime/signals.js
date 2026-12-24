@@ -202,7 +202,7 @@ export function headPose(landmarks) {
   const yaw = ((nose.x - eyeMidX) / eyeSpan) * 25;
 
   const chinDx = Math.abs(chin.y - eyeMidY) || 1;
-  const pitch = clamp((nose.y - eyeMidY) / chinDx, 0, 1) * 2 - 1;
+  const pitch = clampRange((nose.y - eyeMidY) / chinDx, 0, 1) * 2 - 1;
 
   // roll：两眼外角连线的倾角（度）。歪头就是这条线变斜。
   let roll = 0;
@@ -236,7 +236,7 @@ export function eyeGaze(landmarks) {
   const leftCenterX = (lOut.x + lIn.x) / 2;
   const rightCenterX = (rIn.x + rOut.x) / 2;
   const offsetX = (lIris.x - leftCenterX + (rIris.x - rightCenterX)) / 2;
-  const gazeX = clamp(offsetX / halfWidth, -1, 1);
+  const gazeX = clampRange(offsetX / halfWidth, -1, 1);
 
   const lUp = pick(landmarks, LM.leftEyeUpper);
   const lDown = pick(landmarks, LM.leftEyeLower);
@@ -251,7 +251,7 @@ export function eyeGaze(landmarks) {
       const leftCenterY = (lUp.y + lDown.y) / 2;
       const rightCenterY = (rUp.y + rDown.y) / 2;
       const offsetY = (lIris.y - leftCenterY + (rIris.y - rightCenterY)) / 2;
-      gazeY = clamp(offsetY / halfHeight, -1, 1);
+      gazeY = clampRange(offsetY / halfHeight, -1, 1);
     }
   }
 
@@ -259,7 +259,7 @@ export function eyeGaze(landmarks) {
   // 这种值不能当"用户一直没看屏幕"，按契约"无虹膜时 gaze=null，不编造"处理。
   if (Math.abs(gazeX) >= 0.98) return null;
   // 来源必须显式标注：事件检测只接受虹膜来源（blendshape 回退值饱和不可信）
-  return { gazeX: round3(gazeX), gazeY: gazeY === null ? null : round3(gazeY), source: "iris" };
+  return { gazeX: signalRound3(gazeX), gazeY: gazeY === null ? null : signalRound3(gazeY), source: "iris" };
 }
 
 /**
@@ -289,8 +289,8 @@ export function gazeFromBlendshapes(map) {
   // 与虹膜一致：饱和值不可信（实测真机导出里出现过常驻 ±1），按不可用处理
   if (Math.abs(horizontal) >= 0.98) return null;
   return {
-    gazeX: clamp(horizontal, -1, 1),
-    gazeY: clamp(vertical, -1, 1),
+    gazeX: clampRange(horizontal, -1, 1),
+    gazeY: clampRange(vertical, -1, 1),
     source: "blendshape",
   };
 }
@@ -380,6 +380,47 @@ export function createSignalTracker(options = {}) {
   /** M5：最近 windowMs 内的原始嘴部活动，用来给出可解释的窗口统计。 */
   const windowBuffer = [];
 
+  /**
+   * 无人脸/复位时的完整调试快照。不能靠展开上一帧 lastDebug 生成：
+   * 否则会复制上一帧的亮度、视线和嘴部活动，看起来像丢脸后仍在推断情绪。
+   * 当前帧未测到的字段一律写 null 或中性值。
+   */
+  function noFaceDebug(t, brightness, windowStats) {
+    return {
+      t_ms: t,
+      face: false,
+      raw: 0,
+      smoothed: 0,
+      mouthActive: false,
+      mouthAbove: 0,
+      yaw: 0,
+      yawPeak: 0,
+      yawRaw: 0,
+      roll: 0,
+      yawRatio: 0,
+      eyeSpan: 0,
+      yawDev: 0,
+      yawSpeed: 0,
+      yawDelta: 0,
+      headSignal: 0,
+      yawSigned: 0,
+      headTurned: false,
+      quality: "unavailable",
+      reasons: ["no_face"],
+      brightness: typeof brightness === "number" ? Math.round(brightness) : null,
+      faceRatio: 0,
+      centerX: 0.5,
+      centerY: 0.5,
+      gazeX: null,
+      gazeY: null,
+      lookingAtCamera: false,
+      window: windowStats ?? { ms: thresholds.windowMs, frames: 0, mean: 0, activeRatio: 0, floor: 0 },
+      mouthFloor: 0,
+      mouthGateOn: thresholds.mouthOn,
+      mouthGateOff: thresholds.mouthOff,
+    };
+  }
+
   function updateWindow(t, raw) {
     windowBuffer.push({ t, raw });
     const cutoff = t - thresholds.windowMs;
@@ -390,9 +431,9 @@ export function createSignalTracker(options = {}) {
     return {
       ms: thresholds.windowMs,
       frames: windowBuffer.length,
-      mean: round3(total / count),
-      activeRatio: round3(active / count),
-      floor: round3(quantile(windowBuffer.map((item) => item.raw), 0.25)),
+      mean: signalRound3(total / count),
+      activeRatio: signalRound3(active / count),
+      floor: signalRound3(quantile(windowBuffer.map((item) => item.raw), 0.25)),
     };
   }
 
@@ -406,7 +447,7 @@ export function createSignalTracker(options = {}) {
     const cap = thresholds.mouthOn + thresholds.mouthFloorMax;
     const on = Math.min(cap, Math.max(thresholds.mouthOn, floor + thresholds.mouthRise));
     const off = Math.max(thresholds.mouthOff, on - thresholds.mouthHysteresis);
-    return { floor: round3(floor), on: round3(on), off: round3(off) };
+    return { floor: signalRound3(floor), on: signalRound3(on), off: signalRound3(off) };
   }
 
   function quantile(values, q) {
@@ -458,7 +499,7 @@ export function createSignalTracker(options = {}) {
     lastEmit = { mouth_motion: -Infinity, head_turn: -Infinity, unavailable: -Infinity };
     firstMs = null;
     windowBuffer.length = 0;
-    lastDebug = { ...lastDebug, face: false, reasons: ["no_face"], quality: "unavailable" };
+    lastDebug = noFaceDebug(null, null, null);
   }
 
   /** 只读快照：不参与判定，纯给调试面板/日志用。 */
@@ -483,26 +524,7 @@ export function createSignalTracker(options = {}) {
       // 从未见过脸时从第一帧开始计时，避免一开页面就报不可用
       const base = lastFaceMs === -Infinity ? firstMs : lastFaceMs;
       const gap = t - base;
-      lastDebug = {
-        t_ms: t,
-        face: false,
-        raw: 0,
-        smoothed: round3(smoothedMouth),
-        mouthActive: false,
-        mouthAbove: 0,
-        yaw: 0,
-        yawSigned: 0,
-        headTurned: false,
-        quality: "unavailable",
-        reasons: ["no_face"],
-        brightness: frame.brightness ?? null,
-        faceRatio: 0,
-        centerX: 0.5,
-        gazeX: null,
-        gazeY: null,
-        lookingAtCamera: false,
-        window: updateWindow(t, 0),
-      };
+      lastDebug = noFaceDebug(t, frame.brightness, updateWindow(t, 0));
       if (!unavailableSent && gap >= thresholds.faceGraceMs && t - lastEmit.unavailable >= thresholds.unavailableCooldownMs) {
         unavailableSent = true;
         lastEmit.unavailable = t;
@@ -536,6 +558,8 @@ export function createSignalTracker(options = {}) {
     // 嘴部：起判点按"这个人静息时的基线"自适应抬高，再用「原始值连续 N 帧超阈」消抖。
     // 释放用 EMA 回落 + 原始值同时低，避免在阈值附近抖动。
     const gate = mouthGate();
+    let mouthEndedEvent = null;
+    let headEndedEvent = null;
     if (!mouthActive) {
       if (raw >= gate.on) {
         mouthAbove += 1;
@@ -556,15 +580,15 @@ export function createSignalTracker(options = {}) {
       if (smoothedMouth <= gate.off && raw <= gate.off) {
         mouthActive = false;
         mouthAbove = 0;
-        return {
+        mouthEndedEvent = {
           t_ms: t,
           event: "mouth_motion",
           quality,
-          confidence: round3(clamp01(mouthPeak)),
+          confidence: signalRound3(clamp01(mouthPeak)),
           phase: "end",
           start_ms: mouthStartMs,
           peak_ms: mouthPeakMs,
-          peak_value: round3(clamp01(mouthPeak)),
+          peak_value: signalRound3(clamp01(mouthPeak)),
           end_ms: t,
           duration_ms: t - mouthStartMs,
         };
@@ -574,108 +598,112 @@ export function createSignalTracker(options = {}) {
     // 头部：只在"从回正到偏开"的跨越时刻发一条
     const yaw = pose ? Math.abs(pose.yaw - yawOffset) : 0;
     const yawSigned = pose ? pose.yaw : 0;
-    if (pose) {
-      // 慢速参考跟随当前姿势；dev = 相对它的瞬时偏移（转头就是一次 dev 突变）
-      yawRef = yawRef === null ? yawSigned : yawRef + (yawSigned - yawRef) * thresholds.yawRefAlpha;
-    }
-    const yawDev = pose ? Math.abs(yawSigned - (yawRef ?? yawSigned)) : 0;
+    const yawRefNext = pose
+      ? (yawRef === null ? yawSigned : yawRef + (yawSigned - yawRef) * thresholds.yawRefAlpha)
+      : yawRef;
+    const yawDev = pose ? Math.abs(yawSigned - (yawRefNext ?? yawSigned)) : 0;
     // 角速度：快速转头时参考来不及跟，靠它兜住（噪声一般在 0.03 以下）
     const yawDelta = pose && prevYawSigned !== null ? yawSigned - prevYawSigned : 0;
     const yawSpeed = Math.abs(yawDelta);
-    if (pose) prevYawSigned = yawSigned;
     // 起判只用相对参考的偏移：帧间速度会把 1% 的左右抖动放大成“转头”
     const headSignal = yawDev;
     // 比较结束后再更新，避免自己和自己比
     const lastDelta = prevYawDelta;
 
-    if (!headTurned) {
-      // 起判要“同一方向连续两帧”：单帧尖峰与正负交替都不算转头。
-      const dir = pose ? Math.sign(yawSigned - (yawRef ?? yawSigned)) : 0;
-      if (headSignal >= thresholds.yawOn && dir !== 0) {
-        if (dir === headDir) headDirRun += 1;
-        else { headDir = dir; headDirRun = 1; }
-        if (headDirRun >= thresholds.headFramesToArm) {
-          headTurned = true;
-          lastHeadEventAt = t;
-          headPeak = headSignal;
-          headStartMs = t;
-          headPeakMs = t;
+    if (!mouthEndedEvent) {
+      if (pose) {
+        // 慢速参考跟随当前姿势；dev = 相对它的瞬时偏移（转头就是一次 dev 突变）
+        yawRef = yawRefNext;
+        prevYawSigned = yawSigned;
+      }
+      if (!headTurned) {
+        // 起判要“同一方向连续两帧”：单帧尖峰与正负交替都不算转头。
+        const dir = pose ? Math.sign(yawSigned - (yawRef ?? yawSigned)) : 0;
+        if (headSignal >= thresholds.yawOn && dir !== 0) {
+          if (dir === headDir) headDirRun += 1;
+          else { headDir = dir; headDirRun = 1; }
+          if (headDirRun >= thresholds.headFramesToArm) {
+            headTurned = true;
+            lastHeadEventAt = t;
+            headPeak = headSignal;
+            headStartMs = t;
+            headPeakMs = t;
+          }
+        } else {
+          headDir = 0;
+          headDirRun = 0;
         }
       } else {
-        headDir = 0;
-        headDirRun = 0;
+        if (headSignal > headPeak) {
+          headPeak = headSignal;
+          headPeakMs = t;
+        }
+        // 释放：偏移回到静息水平，或头已经回到绝对中心（基线已归零），
+        // 且没有正在发生的大幅移动。这样"转右→回正→转左"不会只报一次。
+        const centered = Math.abs(yawSigned) <= thresholds.yawOff;
+        // 换向：上一帧在往一个方向转、这一帧往反方向转。
+        // 连续左右扫头时速度始终不小，靠它把"每一次转头"切开。
+        const reversed =
+          Math.sign(yawDelta) !== 0 &&
+          Math.sign(lastDelta) !== 0 &&
+          Math.sign(yawDelta) !== Math.sign(lastDelta) &&
+          Math.abs(lastDelta) >= thresholds.yawFastOn * 0.5 &&
+          Math.abs(yawDelta) >= thresholds.yawOn * 0.5;
+        if ((yawDev <= thresholds.yawOff || centered || reversed) && (yawSpeed <= 0.12 || reversed)) {
+          const wasEmitted = headEmitted;
+          headTurned = false;
+          lastHeadEventAt = t;
+          headAbove = 0;
+          headEmitted = false;
+          headEndedEvent = wasEmitted
+            ? {
+              t_ms: t,
+              event: "head_turn",
+              quality,
+              confidence: signalRound3(clamp01(headPeak / 10)),
+              phase: "end",
+              start_ms: headStartMs,
+              peak_ms: headPeakMs,
+              peak_value: signalRound3(headPeak),
+              end_ms: t,
+              duration_ms: t - headStartMs,
+            }
+            : null;
+          headPeak = 0;
+        }
       }
-    } else {
-      if (headSignal > headPeak) {
-        headPeak = headSignal;
-        headPeakMs = t;
-      }
-      // 释放：偏移回到静息水平，或头已经回到绝对中心（基线已归零），
-      // 且没有正在发生的大幅移动。这样"转右→回正→转左"不会只报一次。
-      const centered = Math.abs(yawSigned) <= thresholds.yawOff;
-      // 换向：上一帧在往一个方向转、这一帧往反方向转。
-      // 连续左右扫头时速度始终不小，靠它把"每一次转头"切开。
-      const reversed =
-        Math.sign(yawDelta) !== 0 &&
-        Math.sign(lastDelta) !== 0 &&
-        Math.sign(yawDelta) !== Math.sign(lastDelta) &&
-        Math.abs(lastDelta) >= thresholds.yawFastOn * 0.5 &&
-        Math.abs(yawDelta) >= thresholds.yawOn * 0.5;
-      if ((yawDev <= thresholds.yawOff || centered || reversed) && (yawSpeed <= 0.12 || reversed)) {
-        const wasEmitted = headEmitted;
-        headTurned = false;
-        lastHeadEventAt = t;
-        headAbove = 0;
-        headEmitted = false;
-        const ended = wasEmitted
-          ? {
-            t_ms: t,
-            event: "head_turn",
-            quality,
-            confidence: round3(clamp01(headPeak / 10)),
-            phase: "end",
-            start_ms: headStartMs,
-            peak_ms: headPeakMs,
-            peak_value: round3(headPeak),
-            end_ms: t,
-            duration_ms: t - headStartMs,
-          }
-          : null;
-        headPeak = 0;
-        if (ended) return ended;
-      }
+      if (pose && !headEndedEvent) prevYawDelta = yawDelta;
     }
-    if (pose) prevYawDelta = yawDelta;
 
     // M4：每帧都更新调试快照（含命中的具体依据），与是否发事件无关
     lastDebug = {
       t_ms: t,
       face: true,
-      raw: round3(raw),
-      smoothed: round3(smoothedMouth),
+      raw: signalRound3(raw),
+      smoothed: signalRound3(smoothedMouth),
       mouthActive,
       mouthAbove,
-      yaw: round3(yaw),
+      yaw: signalRound3(yaw),
       // 本轮流头的峰值偏航：现场调阈值时最有用
-      yawPeak: round3(headPeak),
+      yawPeak: signalRound3(headPeak),
       // 最原始的输入：用来区分"帧没更新"与"算法算错"
-      yawRaw: pose ? round3(pose.yaw) : 0,
-      roll: pose ? round3(pose.roll ?? 0) : 0,
-      yawRatio: pose ? round3(pose.yawRatio ?? 0) : 0,
-      eyeSpan: pose ? round3(pose.eyeSpan ?? 0) : 0,
-      yawDev: round3(yawDev),
-      yawSpeed: round3(yawSpeed),
-      yawDelta: round3(yawDelta),
-      headSignal: round3(headSignal),
+      yawRaw: pose ? signalRound3(pose.yaw) : 0,
+      roll: pose ? signalRound3(pose.roll ?? 0) : 0,
+      yawRatio: pose ? signalRound3(pose.yawRatio ?? 0) : 0,
+      eyeSpan: pose ? signalRound3(pose.eyeSpan ?? 0) : 0,
+      yawDev: signalRound3(yawDev),
+      yawSpeed: signalRound3(yawSpeed),
+      yawDelta: signalRound3(yawDelta),
+      headSignal: signalRound3(headSignal),
       // 带符号的原始偏航：个人基线要它，取绝对值会丢符号
-      yawSigned: pose ? round3(pose.yaw) : 0,
+      yawSigned: pose ? signalRound3(pose.yaw) : 0,
       headTurned,
       quality,
       reasons: reasons.length ? reasons : [],
       brightness: typeof frame.brightness === "number" ? Math.round(frame.brightness) : null,
-      faceRatio: box ? round3(box.area) : 0,
-      centerX: box ? round3(box.centerX) : 0.5,
-      centerY: box ? round3(box.centerY) : 0.5,
+      faceRatio: box ? signalRound3(box.area) : 0,
+      centerX: box ? signalRound3(box.centerX) : 0.5,
+      centerY: box ? signalRound3(box.centerY) : 0.5,
       // M3：视线代理（不是真实视点，只表示"眼睛可能朝哪边"）
       gazeX: gaze ? gaze.gazeX : null,
       gazeY: gaze ? gaze.gazeY : null,
@@ -691,18 +719,27 @@ export function createSignalTracker(options = {}) {
       mouthGateOff: gate.off,
     };
 
+    // 低光/过曝/脸太小等不可信帧只在本地更新状态机和调试值，不产生任何肯定动作观察；
+    // 既有外发活动的撤销由 devices/emotion 按同一快照发协议终止或 unavailable（V007）。
+    // 单纯偏头（turned_away）本身就是 head_turn 的判据来源，保持原转头事件行为。
+    if (quality !== "good" && reasons.some((reason) => reason !== "turned_away")) return null;
+
+    // 结束事件也必须在返回前留下当帧调试值，不能沿用上一帧的 lastDebug。
+    if (mouthEndedEvent) return mouthEndedEvent;
+    if (headEndedEvent) return headEndedEvent;
+
     if (mouthActive && t - lastEmit.mouth_motion >= thresholds.cooldownMs) {
       lastEmit.mouth_motion = t;
       return {
         t_ms: t,
         event: "mouth_motion",
         quality,
-        confidence: round3(clamp01(Math.max(raw, smoothedMouth))),
+        confidence: signalRound3(clamp01(Math.max(raw, smoothedMouth))),
         // 持续张嘴：按冷却刷新同一条事件（start 不变、peak 更新、尚未结束）
         phase: "start",
         start_ms: mouthStartMs,
         peak_ms: mouthPeakMs,
-        peak_value: round3(clamp01(mouthPeak)),
+        peak_value: signalRound3(clamp01(mouthPeak)),
         end_ms: null,
       };
     }
@@ -714,11 +751,11 @@ export function createSignalTracker(options = {}) {
         t_ms: t,
         event: "head_turn",
         quality,
-        confidence: round3(clamp01(yaw / (thresholds.yawOn * 2))),
+        confidence: signalRound3(clamp01(yaw / (thresholds.yawOn * 2))),
         phase: "start",
         start_ms: headStartMs,
         peak_ms: headPeakMs,
-        peak_value: round3(headPeak),
+        peak_value: signalRound3(headPeak),
         end_ms: null,
       };
     }
@@ -776,7 +813,7 @@ export function createSignalTracker(options = {}) {
   };
 }
 
-export function clamp(value, low, high) {
+export function clampRange(value, low, high) {
   return Math.min(high, Math.max(low, value));
 }
 
@@ -785,6 +822,6 @@ export function clamp01(value) {
   return Math.min(1, Math.max(0, value));
 }
 
-export function round3(value) {
+export function signalRound3(value) {
   return Math.round(value * 1000) / 1000;
 }

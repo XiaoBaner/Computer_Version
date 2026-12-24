@@ -31,7 +31,7 @@ export function cameraFailureState(error) {
 // 其它事件直接相减（clock.js 只在模块加载时取一次原点）。
 export function bindDevices(bootstrap, session, {
   startCapture, startVision, onVisionObservation, onCameraState, nowMs = () => 0,
-  shouldSuppressAudio, onMicrophoneState, resetAudioEpoch, videoTimeoutMs = 3000,
+  shouldSuppressAudio, onMicrophoneState, onMicrophoneIntent, resetAudioEpoch, videoTimeoutMs = 3000,
 }) {
   const microphone = document.querySelector("#microphone");
   const camera = document.querySelector("#camera");
@@ -46,14 +46,23 @@ export function bindDevices(bootstrap, session, {
   const affectEnabled = bootstrap.features.vision_revision >= 2;
   let microphoneRequest = 0;
   let cameraRequest = 0;
+  // 每次采集会话的代次；旧代次回调即使迟到也绝不能写进新会话（V010）。
+  let cameraEpoch = 0;
   let cameraPromise = null;
   let cameraAbort = null;
   let cameraState = "off";
   let stopCapture;
   let stopVision;
   let cameraStream;
-  let unavailable = false;
+  // 已外发但尚未结束的表达/动作活动（按 kind），以及各作用域已发过的 unavailable，
+  // 用于低光/失脸时只撤销一次、不伪造结束、不吞掉另一作用域的不可用事件。
+  const outboundActivities = new Set();
+  const unavailableScopes = new Set();
+  // 是否已外发过可被后端采纳的 good affect_state（置信度达到服务端新鲜度门槛）。
+  // 之后若进入低质，必须发协议 unavailable 撤销，不能让旧建议在低光里继续生效（V007）。
+  let outboundGood = false;
   let audioSuppressed = false;
+  let sendClosed = false;
   let visionSeq = 0;
   let reason;
 
@@ -79,22 +88,100 @@ export function bindDevices(bootstrap, session, {
     ].join(" · ");
   }
 
-  function observe(event) {
+  function eventPhase(event) {
+    return event?.state ?? event?.phase;
+  }
+
+  function trackOutboundEvents(events) {
+    if (!Array.isArray(events)) return;
+    for (const item of events) {
+      const kind = item?.kind;
+      if (typeof kind !== "string" || !kind) continue;
+      const phase = eventPhase(item);
+      if (phase === "start") outboundActivities.add(kind);
+      else if (phase === "end") outboundActivities.delete(kind);
+    }
+  }
+
+  function observe(event, scope = "observation") {
     // 关掉摄像头后仍可能有一条排队中的观察回调到达；除了撤回信号本身，
     // 一律不再上报，否则服务端会把 vision_at 重新置为可用、面板也会被回填。
-    if (event.event !== "unavailable" && !camera.checked) return;
-    if (event.event === "unavailable" && unavailable) return;
-    const fields = affectEnabled ? event : Object.fromEntries(
-      Object.entries(event).filter(([key]) => V1_FRAME_KEYS.includes(key)),
+    if (event.event !== "unavailable" && !camera.checked) return false;
+    // 低质帧绝不能经观察通道送出肯定事件；无论它和情绪通道谁先到（V007）。
+    if (scope !== "expression" && event.event !== "unavailable" && (event.quality ?? "good") !== "good") {
+      return false;
+    }
+    if (event.event === "unavailable" && unavailableScopes.has(scope)) return false;
+    const { reasons: _reasons, ...wireEvent } = event;
+    const fields = affectEnabled ? wireEvent : Object.fromEntries(
+      Object.entries(wireEvent).filter(([key]) => Object.prototype.hasOwnProperty.call(wireEvent, key) && V1_FRAME_KEYS.includes(key)),
     );
     if (session.emit("vision.event", { ...fields, seq: visionSeq++ })) {
-      unavailable = event.event === "unavailable";
+      if (event.event === "unavailable") {
+        unavailableScopes.add(scope);
+        outboundGood = false;
+      } else {
+        unavailableScopes.clear();
+        trackOutboundEvents(fields.events ?? event.events);
+        if (scope === "expression" && event.event === "affect_state"
+          && (event.quality ?? "good") === "good" && Number(event.confidence) >= 0.4) {
+          outboundGood = true;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function revokeExpression(state) {
+    // 协议只支持 unavailable 作为不可用撤销；不伪造 end 事件，也不带 affect。
+    observe({
+      t_ms: Math.max(0, Math.round(state.t_ms ?? nowMs())),
+      event: "unavailable",
+      quality: "unavailable",
+      confidence: 0,
+    }, "expression");
+    outboundActivities.clear();
+    outboundGood = false;
+  }
+
+  function reportState(state) {
+    if (!affectEnabled || !state) return;
+    const quality = state.quality ?? "good";
+    if (quality === "good") {
+      if (state.affect) observe(toAffectObservation(state), "expression");
+      return;
+    }
+    const events = Array.isArray(state.events) ? state.events : [];
+    const closing = events.filter((item) => (
+      item && typeof item.kind === "string" && outboundActivities.has(item.kind)
+        && eventPhase(item) === "end"
+    ));
+    if (quality === "unavailable") {
+      if (outboundActivities.size === 0 && closing.length === 0 && !outboundGood) return;
+      revokeExpression(state);
+      return;
+    }
+    if (quality === "low") {
+      if (closing.length > 0 && state.affect) {
+        // 低光用协议支持的 affect_state(low) + closing end 收尾，绝不伪造成 good。
+        const observation = toAffectObservation({ ...state, events: closing, quality: "low" });
+        observe(observation, "expression");
+        outboundActivities.clear();
+        outboundGood = false;
+        return;
+      }
+      if (outboundGood) revokeExpression(state);
     }
   }
 
   function cameraUnavailable(force = false) {
-    if (force) unavailable = false;
-    observe({ t_ms: Math.max(0, Math.round(nowMs())), event: "unavailable", quality: "unavailable", confidence: 0 });
+    if (force) {
+      unavailableScopes.clear();
+      outboundActivities.clear();
+      outboundGood = false;
+    }
+    observe({ t_ms: Math.max(0, Math.round(nowMs())), event: "unavailable", quality: "unavailable", confidence: 0 }, "availability");
   }
 
   function setCameraState(state, message = "", notify = true) {
@@ -115,6 +202,10 @@ export function bindDevices(bootstrap, session, {
     if (error?.name === "NotSupportedError") return "当前浏览器或环境不支持摄像头，仍可继续对话。";
     if (error?.name === "OverconstrainedError") return "没有找到符合要求的摄像头，仍可继续对话。";
     if (error?.name === "VideoNotReadyError") return "摄像头画面未能开始，仍可继续对话。";
+    if (error?.name === "VisionModelMissingError" || error?.code === "VISION_LOCAL_ASSET_MISSING") {
+      return String(error?.message || "本地视觉模型缺失或不可用，仍可继续文字对话。");
+    }
+    if (error?.code === "VISION_INIT_TIMEOUT") return "视觉模块初始化超时，仍可继续文字对话。";
     return "视觉模块未能启动（模型或网络），仍可继续对话。";
   }
 
@@ -124,6 +215,9 @@ export function bindDevices(bootstrap, session, {
     cameraStream?.getTracks().forEach((track) => { try { track.stop(); } catch (error) {} });
     cameraStream = undefined;
     if (video) video.srcObject = null;
+    // 关镜/断流/撤权后旧活动不再有效，等下一次显式开启重新累计。
+    outboundActivities.clear();
+    outboundGood = false;
   }
 
   function withTimeout(value, ms, name, signal) {
@@ -176,6 +270,7 @@ export function bindDevices(bootstrap, session, {
     cameraPromise = null;
     if (!active && cameraState === "off") { updateStatus(); return Promise.resolve(false); }
     if (cameraState !== "off") setCameraState("stopping");
+    cameraEpoch += 1;
     stopCamera();
     cameraUnavailable(true);
     reason = undefined;
@@ -190,6 +285,7 @@ export function bindDevices(bootstrap, session, {
     if (cameraState === "on" && cameraStream && stopVision && camera.checked) return Promise.resolve(true);
     camera.checked = true;
     const request = ++cameraRequest;
+    const epoch = ++cameraEpoch;
     try { cameraAbort?.abort(); } catch (error) {}
     const abort = typeof AbortController === "function" ? new AbortController() : null;
     cameraAbort = abort;
@@ -227,6 +323,7 @@ export function bindDevices(bootstrap, session, {
           track.addEventListener("ended", () => {
             if (request !== cameraRequest) return;
             cameraRequest += 1;
+            cameraEpoch += 1;
             try { cameraAbort?.abort(); } catch (error) {}
             cameraAbort = null;
             camera.checked = false;
@@ -249,17 +346,19 @@ export function bindDevices(bootstrap, session, {
           if (cameraStream === stream) { stopCamera(); rollback(stream); }
           return false;
         }
-        const live = () => current() && cameraStream === stream && liveTrack(stream);
+        const live = () => current() && epoch === cameraEpoch && cameraStream === stream && liveTrack(stream);
         const stop = await startVision(video, (event) => {
           if (!live()) return;
           const observation = { ...event, t_ms: Math.round(event.t_ms) };
           onVisionObservation?.(observation);
-          observe(observation);
+          // Device/stream unavailable and tracker unavailable share one
+          // availability scope; expression revoke keeps its own scope so a
+          // no-face frame can still close an outbound expression once.
+          observe(observation, "availability");
         }, live, (state) => {
-          if (live() && affectEnabled && state?.quality === "good" && state.affect) {
-            observe(toAffectObservation(state));
-          }
-        });
+          if (!live()) return;
+          reportState(state);
+        }, { signal: abort?.signal, cameraEpoch: epoch });
         if (!live()) {
           try { stop?.(); } catch (error) {}
           if (cameraStream === stream) { stopCamera(); rollback(stream); }
@@ -276,6 +375,7 @@ export function bindDevices(bootstrap, session, {
         camera.checked = false;
         try { cameraAbort?.abort(); } catch (e) {}
         cameraAbort = null;
+        cameraEpoch += 1;
         stopCamera();
         rollback(acquired);
         cameraUnavailable(true);
@@ -305,48 +405,105 @@ export function bindDevices(bootstrap, session, {
     setCameraState("unsupported", reason);
   }
   updateStatus();
-  microphone.addEventListener("change", async () => {
-    const request = ++microphoneRequest;
-    stopCapture?.();
-    stopCapture = undefined;
-    reason = undefined;
+
+  // ---- 麦克风：单一状态更新函数（01.2 第 1 条 / T001–T002） ----
+  // 关麦时同步完成：标记用户意图（由 onMicrophoneIntent 回调写回）、使当前
+  // 捕获批次失效、关发送闸、停轨道与 Worklet、清队列，最后刷新控件。
+  function captureOptions(request) {
+    return {
+      onAudio: (frame, meta = {}) => {
+        if (request !== microphoneRequest || sendClosed) return;
+        const bypass = meta.bypassSuppress === true;
+        const suppress = !bypass && !!shouldSuppressAudio?.();
+        if (suppress) { audioSuppressed = true; return; }
+        if (audioSuppressed || meta.batchStart) {
+          audioSuppressed = false;
+          resetAudioEpoch?.();
+        }
+        session.emit("input.audio", { ...frame });
+      },
+      onInterrupt: (turn) => {
+        if (request === microphoneRequest && !sendClosed) session.interrupt("barge_in", turn);
+      },
+      getActiveTurn: session.getActiveTurn,
+      // 自动监听且播报中才在采集层缓冲候选帧；其它时候直通。
+      shouldBuffer: () => !!shouldSuppressAudio?.(),
+      // 轨道被系统结束时采集层已 stop 并清了候选帧；这里同步界面状态。
+      onEnded: () => {
+        if (request !== microphoneRequest) return;
+        microphoneRequest += 1;
+        sendClosed = true;
+        audioSuppressed = false;
+        microphone.checked = false;
+        stopCapture = undefined;
+        onMicrophoneState?.(false, null);
+        reason = "麦克风已断开，可重新勾选。";
+        updateStatus();
+      },
+    };
+  }
+
+  function disableMicrophone(source = "user") {
+    if (source === "user") onMicrophoneIntent?.(false, "user");
+    microphoneRequest += 1; // 使当前批次和迟到的权限回调全部失效
+    sendClosed = true;      // 同步关发送闸
     audioSuppressed = false;
-    if (microphone.checked) {
+    microphone.checked = false;
+    const stop = stopCapture;
+    stopCapture = undefined;
+    try { stop?.(); } catch (error) {}
+    reason = undefined;
+    onMicrophoneState?.(false, null);
+    updateStatus();
+    return Promise.resolve(false);
+  }
+
+  function enableMicrophone(source = "user") {
+    if (source === "user") onMicrophoneIntent?.(true, "user");
+    if (!canCapture) return Promise.resolve(false);
+    if (microphone.checked && stopCapture) return Promise.resolve(true);
+    const request = ++microphoneRequest;
+    microphone.checked = true;
+    sendClosed = false;
+    audioSuppressed = false;
+    reason = undefined;
+    // A new capture session starts a new audio epoch; seq is assigned only at
+    // the transport boundary after a frame is actually sent.
+    resetAudioEpoch?.();
+    const promise = (async () => {
       try {
-        // A new capture session starts a new audio epoch; seq is assigned only at
-        // the transport boundary after a frame is actually sent.
-        resetAudioEpoch?.();
-        const stop = await startCapture({
-          onAudio: (frame) => {
-            if (request !== microphoneRequest) return;
-            // Half-duplex auto-listen: keep the capture stream ready but do
-            // not upload frames while the avatar is speaking (echo suppression).
-            const suppress = !!shouldSuppressAudio?.();
-            if (suppress) { audioSuppressed = true; return; }
-            if (audioSuppressed) {
-              audioSuppressed = false;
-              resetAudioEpoch?.();
-            }
-            session.emit("input.audio", { ...frame });
-          },
-          onInterrupt: (turn) => {
-            if (request === microphoneRequest) session.interrupt("barge_in", turn);
-          },
-          getActiveTurn: session.getActiveTurn,
-        });
-        if (request !== microphoneRequest) return stop();
+        const stop = await startCapture(captureOptions(request));
+        if (request !== microphoneRequest || !microphone.checked || sendClosed) {
+          // 权限挂起期间用户已关麦：迟到的轨道立即 stop，不申请不重试。
+          try { stop?.(); } catch (error) {}
+          return false;
+        }
         stopCapture = stop;
         onMicrophoneState?.(true, null);
+        return true;
       } catch (error) {
-        if (request !== microphoneRequest) return;
+        if (request !== microphoneRequest) return false;
         microphone.checked = false;
+        sendClosed = true;
         reason = "麦克风不可用，可继续键盘输入。";
         onMicrophoneState?.(false, error);
+        return false;
+      } finally {
+        if (request === microphoneRequest) updateStatus();
       }
-    } else {
-      onMicrophoneState?.(false, null);
-    }
+    })();
     updateStatus();
+    return promise;
+  }
+
+  function clearCaptureBuffer() {
+    try { stopCapture?.clearBuffer?.(); } catch (error) {}
+  }
+
+  microphone.addEventListener("change", () => {
+    reason = undefined;
+    if (microphone.checked) return enableMicrophone("user");
+    return disableMicrophone("user");
   }, { signal: listeners.signal });
   camera.addEventListener("change", () => {
     if (camera.checked) return enableCamera();
@@ -359,11 +516,18 @@ export function bindDevices(bootstrap, session, {
     enableCamera,
     disableCamera,
     cameraState: () => cameraState,
+    cameraEpoch: () => cameraEpoch,
+    enableMicrophone,
+    disableMicrophone,
+    clearCaptureBuffer,
+    microphoneOn: () => !!(microphone.checked && stopCapture),
     // P1-04: connection loss releases every local track and vision loop; the
     // user must visibly re-enable camera/microphone after reconnect.
     disconnect(message = "连接中断，摄像头与麦克风已关闭。") {
       microphoneRequest += 1;
       cameraRequest += 1;
+      cameraEpoch += 1;
+      sendClosed = true;
       try { cameraAbort?.abort(); } catch (error) {}
       cameraAbort = null;
       cameraPromise = null;
@@ -387,10 +551,13 @@ export function bindDevices(bootstrap, session, {
     dispose() {
       microphoneRequest += 1;
       cameraRequest += 1;
+      cameraEpoch += 1;
+      sendClosed = true;
       try { cameraAbort?.abort(); } catch (error) {}
       cameraAbort = null;
       cameraPromise = null;
       camera.checked = false;
+      microphone.checked = false;
       const wasActive = cameraState !== "off";
       listeners.abort();
       stopCapture?.();

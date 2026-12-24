@@ -571,6 +571,16 @@
         "source_turn_id": "string"
       }
     },
+    "memory.revoke": {
+      "from": [
+        "server"
+      ],
+      "required": {
+        "memory_id": "string",
+        "kind": "memory_kind",
+        "text": "string"
+      }
+    },
     "session.error": {
       "from": [
         "server"

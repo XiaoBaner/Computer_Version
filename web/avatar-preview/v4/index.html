@@ -146,6 +146,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
 
     <div class="top">
       <div class="brand-pill glass" id="brand-pill"><span class="word">Psyche</span><span class="dot"></span><span class="st" id="brand-status">本地原型 · 未连接</span></div>
+      <button type="button" id="menu-toggle" class="mobile-only glass" aria-label="打开菜单" aria-expanded="false">菜单</button>
       <div class="menu-pill glass" id="menu-pill">
         <span class="it" id="menu-voice" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M9 18V5l10-2v13M9 9l10-2M6 18a3 3 0 1 0 3-3v3"/></svg>声音</span>
         <span class="it" id="bg-switch" role="button" tabindex="0" title="选择背景"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-4 3 2 4-5 5 6"/></svg>背景</span>
@@ -157,14 +158,37 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
     </div>
     <div class="time-card glass dark" id="time-card"><div class="time" id="time">--:--</div><div class="wx"><i id="wx-icon">◷</i><span id="wx-text">正在读取时间与天气…</span></div></div>
     <div class="state-chip glass" id="state-chip"><span class="dot"></span><span id="state-text">字幕流预览</span><span class="wave"><i></i><i></i><i></i><i></i><i></i></span></div>
+    <div class="scene-chip glass dark" id="scene-recognition" role="status" aria-live="polite">自动识别检测中</div>
+    <div class="capability-chip glass" id="capability-chip" hidden role="status" aria-live="polite">
+      <span id="dialogue-status">正在检查对话能力…</span>
+      <button type="button" id="capability-retry">重试</button>
+    </div>
 
     <div class="flow" id="flow">
       <div class="prev" id="flow-prev">你好。</div>
       <div class="current" id="flow-current"></div>
       <div class="next" id="flow-next" hidden></div>
       <div class="bar"><i id="flow-bar"></i></div>
-      <div class="meta"><span class="wv"><i></i><i></i><i></i><i></i><i></i></span><span id="flow-meta">普绪喀 · 字幕流预览 · 第 2 句</span></div>
+      <div class="meta"><span class="wv"><i></i><i></i><i></i><i></i><i></i></span><span id="flow-meta">普绪喀 · 字幕流预览</span></div>
     </div>
+
+    <div id="mode-bar" class="mode-bar glass" role="group" aria-label="对话模式">
+      <span class="mode-label">模式</span>
+      <button type="button" data-mode="listen" aria-pressed="false" aria-disabled="true" disabled>先听我说</button>
+      <button type="button" data-mode="organize" aria-pressed="false" aria-disabled="true" disabled>梳理思路</button>
+      <button type="button" data-mode="rehearse" aria-pressed="false" aria-disabled="true" disabled>练习表达</button>
+      <span id="mode-note" class="mode-note" role="status" hidden>快捷方式不可用，仍可直接输入。</span>
+      <span id="mode-status" class="mode-status" role="status" aria-live="polite">普通聊天</span>
+    </div>
+    <div id="mode-popover" class="popover glass" hidden role="dialog" aria-modal="false" aria-label="切换对话模式">
+      <h3 id="mode-title">切换对话模式</h3>
+      <p id="mode-instruction" class="mode-instruction"></p>
+      <p class="mode-hint">确认后会把上面这句完整指令作为一条普通消息发送；输入框里的草稿会原样保留。</p>
+      <div class="row"><button type="button" data-mode-cancel>取消</button><button type="button" id="mode-confirm" data-mode-confirm>发送这条指令</button></div>
+    </div>
+    <div id="reply-feedback" class="reply-feedback glass dark" role="status" aria-live="polite" hidden></div>
+    <div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="state-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
     <form class="dock glass" id="dock" autocomplete="off">
       <input class="type" id="v4-input" type="text" maxlength="500" placeholder="说说你此刻的想法…" aria-label="给普绪喀发消息" enterkeyhint="send">
@@ -175,10 +199,21 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
       <button type="button" class="tp off" id="v4-cam" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4M3 3l18 18"/></svg><span id="v4-cam-label">摄像头关</span></button>
       <button type="button" class="tp off" id="v4-speak" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg><span id="v4-speak-label">语音不可用</span></button>
       <button type="button" class="tp" id="v4-interrupt" disabled><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg><span>打断</span></button>
+      <button type="button" class="new-chat" id="v4-new-chat" hidden>开始新对话</button>
     </form>
+    <div id="draft-status" class="draft-status glass" hidden role="status" aria-live="polite">未发送</div>
+    <section id="unsent-panel" class="unsent-panel glass" hidden role="region" aria-label="上次未发送">
+      <h3>上次未发送</h3>
+      <p class="unsent-hint">这些内容没有传到新会话，可以逐条恢复到输入框或丢弃。</p>
+      <ul id="unsent-list"></ul>
+      <div id="unsent-merge" class="unsent-merge" hidden role="alertdialog" aria-modal="false" aria-label="合并草稿">
+        <p>输入框里已有草稿，要把这条未发送内容合并到草稿吗？</p>
+        <div class="row"><button type="button" data-merge-cancel>取消</button><button type="button" data-merge-confirm>合并到草稿</button></div>
+      </div>
+    </section>
     <div id="live-hidden" style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden" aria-hidden="true">
-      <label id="microphone-option" hidden><input id="microphone" type="checkbox"></label>
-      <label id="camera-option" hidden><input id="camera" type="checkbox"></label>
+      <label id="microphone-option" hidden><input id="microphone" type="checkbox" tabindex="-1"></label>
+      <label id="camera-option" hidden><input id="camera" type="checkbox" tabindex="-1"></label>
       <p id="device-status" role="status"></p>
       <video id="observation-video" muted playsinline></video>
     </div>
@@ -204,10 +239,22 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
       <div class="defense-head"><b>答辩技术面板</b><span>实时观测</span></div>
       <div id="defense-body"></div>
     </aside>
+    <div id="preview-banner" class="preview-banner" hidden role="status">
+      <div class="preview-banner-copy">
+        <strong>本地预览，不会发送消息</strong>
+        <span>仅展示本地界面与示例；不连接真实会话，不上传草稿，也不调用远端语音。</span>
+      </div>
+      <a id="preview-return" href="/user">返回真实对话</a>
+    </div>
+    <section id="preview-examples" class="preview-examples glass" hidden aria-label="本地示例">
+      <h3>本地示例</h3>
+      <ul id="preview-example-list"></ul>
+      <p id="preview-example-note" class="hint">示例仅在本地预览中显示，不会发送到任何服务。</p>
+    </section>
     <div class="foot-note">可用键盘输入 · 摄像头已关闭</div>
     <div class="design-note">PSYCHE · v4 · 点击「背景」选择 14 个场景 · 点击场景里的真实物件试试</div>
     <div id="boot-error" class="boot-error glass" hidden role="alertdialog" aria-labelledby="boot-error-title" aria-describedby="boot-error-msg">
-      <h3 id="boot-error-title">无法连接真实会话</h3>
+      <h3 id="boot-error-title">暂时无法连接</h3>
       <p id="boot-error-msg" role="status"></p>
       <div class="boot-error-row">
         <button type="button" id="boot-retry">重试</button>
@@ -234,6 +281,8 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
           <span id="look-status" role="status"></span>
           <button type="button" id="try-look" hidden>预览动作</button>
         </div>
+        <p class="hint" id="avatar-render-error" role="alert" hidden></p>
+        <button type="button" id="avatar-render-retry" hidden>重试恢复形象</button>
         <div class="look-list" id="real-looks" role="group" aria-label="写实形象"></div>
         <div class="photo-actions">
           <button type="button" id="choose-photo">
@@ -261,6 +310,8 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
           <button type="button" id="export-avatar">导出当前形象 2× PNG</button>
           <span class="hint" id="avatar-quality" role="status"></span>
         </div>
+        <p class="hint" id="avatar-storage-status" role="status" hidden></p>
+        <button type="button" id="avatar-save-retry" hidden>重试保存</button>
         <div class="saved-avatars" id="saved-avatars" hidden>
           <div class="saved-head">已保存的自定义形象 <small>仅保存在本机浏览器</small></div>
           <div class="saved-grid" id="saved-grid"></div>

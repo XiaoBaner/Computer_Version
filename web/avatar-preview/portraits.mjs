@@ -1,5 +1,6 @@
 import { faces, bindSculpt } from "./sculpt.mjs";
 import { bindPhotoEditor, animateLips } from "./photo-editor.mjs";
+import { RENDER_ERROR_CODES, RenderError, assertFrameVisible, normalizeRenderError } from "./v4/avatar-errors.mjs";
 
 const presets = [
   ["lin", "男生", "./characters/lin.png"],
@@ -21,6 +22,45 @@ export function mouthGap(pose) {
   if (pose.state === "interrupted") return 0;
   const fallback = { slightly_open: .32, round: .72, wide: 1 }[pose.mouth];
   return Math.max(0, clamp(pose.mouthLevel ?? fallback));
+}
+
+const PROBE_POSE = Object.freeze({
+  state: "ready", expression: "neutral", mouth: "closed", eyelid: "open",
+  gazeX: 0, gazeY: 0, motionLevel: "reduce", natural: false,
+});
+function frameHasPixels(ctx, width, height) {
+  try {
+    const data = ctx.getImageData(0, 0, width, height).data;
+    for (let i = 3; i < data.length; i += 4) if (data[i] > 0) return true;
+    return false;
+  } catch (error) { return false; }
+}
+// B036 (A013): an uninstallable candidate must fail on its first rendered
+// frame (thumbnail + probe) before the current portrait is replaced.
+export async function verifyCandidateFrame(rig) {
+  if (!rig || typeof rig.thumbnail !== "function" || typeof rig.draw !== "function") {
+    throw new Error("照片绑定缺少首帧绘制接口。");
+  }
+  const thumb = document.createElement("canvas");
+  thumb.width = thumb.height = 180;
+  const tctx = thumb.getContext("2d", { willReadFrequently: true });
+  await Promise.resolve(rig.thumbnail(tctx));
+  if (!frameHasPixels(tctx, 180, 180)) {
+    thumb.width = thumb.height = 1;
+    throw new Error("照片绑定缩略图为空白。");
+  }
+  const probe = document.createElement("canvas");
+  probe.width = 270; probe.height = 360;
+  const pctx = probe.getContext("2d", { willReadFrequently: true });
+  try {
+    await Promise.resolve(rig.draw(pctx, PROBE_POSE, 0));
+    const painted = frameHasPixels(pctx, probe.width, probe.height);
+    if (!painted) throw new Error("照片绑定首帧为空白。");
+    return true;
+  } finally {
+    thumb.width = thumb.height = 1;
+    probe.width = probe.height = 1;
+  }
 }
 
 // DiceBear Avataaars artwork has a 280-unit viewBox. Eyes, brows and lips are
@@ -143,7 +183,7 @@ function paintItem(c, item, pose) {
   else paintCharacter(c, item.image, pose);
 }
 
-export function bindPortraits({ canvas, render, appearance, onSelect }) {
+export function bindPortraits({ canvas, render, appearance, onSelect, onRenderError, canRestore }) {
   const list = byId("real-looks");
   const distance = byId("closeness");
   const distanceKey = "psyche-closeness-v1";
@@ -183,7 +223,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     try { localStorage.setItem(distanceKey, distance.value); } catch {}
   });
 
-  function select(id, save = true) {
+  function select(id, save = true, options = {}) {
     const item = choices.get(id);
     if (!item || item.button.disabled) return;
     const previous = selected;
@@ -203,14 +243,14 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
       } catch {}
     }
     for (const [key, { button }] of choices) button.setAttribute("aria-pressed", String(key === id));
-    status.textContent = id === "photo" ? "照片 · 仅本页" : "当前 · " + item.name;
+    status.textContent = id === "photo" ? (options.persist === false ? "照片 · 仅本页" : "照片 · 正在保存…") : "当前 · " + item.name;
     canvas.dataset.look = id;
     canvas.setAttribute("aria-label", "数字人普绪喀，形象为" + item.name);
     appearance.textContent = id === "psyche" ? original : id === "photo"
       ? "根据照片生成的动态形象，跟随对话调整口型、视线和表情。" : item.name + (item.base ? " · 写实形象" : " · 动态插画形象");
     render();
     if (onSelect && save) {
-      try { onSelect(id, { save }); } catch (error) { console.warn("portrait selection listener failed", error); }
+      try { onSelect(id, { save, persist: options.persist !== false }); } catch (error) { console.warn("portrait selection listener failed", error); }
     }
   }
 
@@ -238,6 +278,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     settings.querySelector("summary").focus();
   }
   const sculpt = bindSculpt({
+    canRestore,
     apply(human, save) {
       const item = choices.get("custom") || tile("custom", "自定义");
       Object.assign(item, { human, base: "custom", image: human });
@@ -262,6 +303,21 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     image.src = new URL(path, import.meta.url).href;
   }
   select("psyche", false);
+  let handlingRenderError = false;
+  function handleActiveRenderError(error, source = "photo") {
+    const normalized = normalizeRenderError(error, RENDER_ERROR_CODES.RENDER_FAILED);
+    if (handlingRenderError) return normalized;
+    handlingRenderError = true;
+    try {
+      cancelAnimationFrame(previewFrame);
+      if (choices.has("photo")) forget();
+      if (selected === "photo") select("psyche", false, { persist: false });
+      try { onRenderError?.(normalized, { source, fallback: "psyche" }); } catch (callbackError) {}
+    } finally {
+      handlingRenderError = false;
+    }
+    return normalized;
+  }
   preview.addEventListener("click", () => {
     const item = choices.get(selected);
     if (!item?.image || selected === "psyche") return;
@@ -276,16 +332,26 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
         render();
         return;
       }
+      if (item.rig?.getRenderError?.()) {
+        handleActiveRenderError(item.rig.getRenderError(), "photo");
+        return;
+      }
       if (!item.rig) c.clearRect(0, 0, canvas.width, canvas.height);
       const level = Math.abs(Math.sin(t * Math.PI * 5)) * Math.sin(t * Math.PI);
-      paintItem(c, item, {
-        motionLevel,
-        mouthLevel: item.rig ? Math.min(1,level*(.95+.4*Math.sin(34*t))+.14*Math.abs(Math.sin(28*t))) : level,
-        expression: item.rig && t<.35 ? "attentive" : "relief",
-        mouth: item.rig && t>.23 && t<.36 ? "round" : "wide",
-        gazeX: item.rig && t>.4 && t<.56 ? .36 : 0,
-        eyelid: t > .24 && t < (item.rig ? .29 : .32) ? "closed" : "open",
-      });
+      try {
+        paintItem(c, item, {
+          motionLevel,
+          mouthLevel: item.rig ? Math.min(1,level*(.95+.4*Math.sin(34*t))+.14*Math.abs(Math.sin(28*t))) : level,
+          expression: item.rig && t<.35 ? "attentive" : "relief",
+          mouth: item.rig && t>.23 && t<.36 ? "round" : "wide",
+          gazeX: item.rig && t>.4 && t<.56 ? .36 : 0,
+          eyelid: t > .24 && t < (item.rig ? .29 : .32) ? "closed" : "open",
+        });
+      } catch (error) {
+        cancelAnimationFrame(previewFrame);
+        handleActiveRenderError(error, item.rig ? "photo" : "preview");
+        return;
+      }
       previewFrame = requestAnimationFrame(tick);
     };
     previewFrame = requestAnimationFrame(tick);
@@ -295,7 +361,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
   function forget() {
     const photo = choices.get("photo");
     if (!photo) return;
-    photo.rig.dispose();
+    try { photo.rig.dispose(); } catch (error) {}
     photo.c.clearRect(0, 0, 180, 180);
     photo.button.remove();
     choices.delete("photo");
@@ -307,25 +373,59 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     forget();
     choose.focus();
   });
-  function usePhotoRig(rig) {
-    // Verify a usable frame before discarding a previously selected portrait.
+  function usePhotoRig(rig, options = {}) {
+    // Verify thumbnail AND main candidate frame in independent targets before
+    // touching the trusted old portrait (A027 / spec 2.2 item 6).
+    if (!rig || typeof rig.thumbnail !== "function") throw new RenderError(RENDER_ERROR_CODES.RENDER_FAILED);
     const thumb = document.createElement("canvas");
     thumb.width = thumb.height = 180;
-    rig.thumbnail(thumb.getContext("2d"));
+    try {
+      rig.thumbnail(thumb.getContext("2d", { willReadFrequently: true }));
+      assertFrameVisible(thumb, { minRatio: 0.01, code: RENDER_ERROR_CODES.FIRST_FRAME_TRANSPARENT });
+      const main = document.createElement("canvas");
+      main.width = 271;
+      main.height = 362;
+      const mainCtx = main.getContext("2d", { willReadFrequently: true });
+      if (typeof rig.renderPreview === "function") {
+        rig.renderPreview(mainCtx, { eyelid: "open", mouth: "closed", expression: "neutral", state: "ready" });
+      } else {
+        rig.draw(mainCtx, { state: "ready", expression: "neutral", mouth: "closed", eyelid: "open", motionLevel: "off", natural: false }, 0);
+      }
+      assertFrameVisible(main, { minRatio: 0.01, code: RENDER_ERROR_CODES.FIRST_FRAME_TRANSPARENT });
+      main.width = 1;
+      main.height = 1;
+    } catch (error) {
+      thumb.width = thumb.height = 1;
+      throw normalizeRenderError(error, RENDER_ERROR_CODES.RENDER_FAILED);
+    }
     const item = choices.get("photo") || tile("photo", "我的形象");
-    item.rig?.dispose();
-    Object.assign(item, { rig, image:rig, base:"photo" });
+    const oldRig = item.rig;
+    if (typeof rig.setErrorHandler === "function") {
+      rig.setErrorHandler((error) => {
+        if (choices.get("photo")?.rig === rig) handleActiveRenderError(error, "photo");
+      });
+    }
+    try { oldRig?.dispose(); } catch (error) {}
+    Object.assign(item, { rig, image: rig, base: "photo" });
     item.c.clearRect(0, 0, 180, 180);
     item.c.drawImage(thumb, 0, 0);
-    thumb.width = 1;
+    thumb.width = thumb.height = 1;
     remove.hidden = false;
     choose.querySelector("span").textContent = "更换照片";
-    select("photo");
+    select("photo", true, { persist: options.persist !== false });
     closeSettings();
   }
-  bindPhotoEditor(choose, usePhotoRig);
+  // The legacy photo editor calls apply(rig) synchronously; usePhotoRig throws on
+  // unverified frames, so guard its caller from replacing the old avatar.
+  bindPhotoEditor(choose, (rig) => {
+    try { usePhotoRig(rig, { persist: true }); }
+    catch (error) {
+      try { rig?.dispose?.(); } catch (disposeError) {}
+      throw normalizeRenderError(error, RENDER_ERROR_CODES.RENDER_FAILED);
+    }
+  });
   document.addEventListener("click", (event) => {
-    if (!event.target.closest(".settings, #portrait-dialog, #sculpt-dialog")) settings.open = false;
+    if (!event.target.closest(".settings, #portrait-dialog, #sculpt-dialog, #role-popover")) settings.open = false;
   });
   settings.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -338,10 +438,12 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
     forget();
   });
   return {
-    select(id, save = true) { select(id, save); },
+    select(id, save = true, options = {}) { select(id, save, options); },
     selected: () => selected,
-    restorePhoto(rig) { usePhotoRig(rig); },
+    restorePhoto(rig, options = {}) { usePhotoRig(rig, options); },
     photoRig() { return choices.get("photo")?.rig || null; },
+    restoreSculpt(recipe) { return sculpt?.loadRecipe ? sculpt.loadRecipe(recipe) : Promise.reject(new Error("3D 编辑器不可用")); },
+    reportRenderError(error, source = "photo") { return handleActiveRenderError(error, source); },
     active: () => selected !== "psyche",
     draw(c, pose) {
       const item = choices.get(selected);
@@ -349,13 +451,21 @@ export function bindPortraits({ canvas, render, appearance, onSelect }) {
       if (!item || (!item.human && !item.rig && !item.image)) return;
       motionLevel = pose.motionLevel ?? "full";
       if (item.rig) preview.hidden = motionLevel === "off";
+      if (item.rig?.getRenderError?.()) {
+        handleActiveRenderError(item.rig.getRenderError(), "photo");
+        return;
+      }
       const key = [selected, pose.expression, pose.eyelid, pose.mouth, mouthGap(pose),
         pose.gazeX, pose.gazeY, pose.eyeExpression, pose.state, pose.motionLevel,
         pose.natural, pose.mouthTone, pose.jawLevel].join("/");
       if (lastPose === key) return;
       lastPose = key;
       if (!item.rig) c.clearRect(0, 0, canvas.width, canvas.height);
-      paintItem(c, item, pose);
+      try {
+        paintItem(c, item, pose);
+      } catch (error) {
+        handleActiveRenderError(error, item.rig ? "photo" : "look");
+      }
     },
     invalidate() { lastPose = undefined; },
     sculptReset() { sculpt?.reset?.(); lastPose = undefined; },

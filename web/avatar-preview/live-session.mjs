@@ -1,4 +1,7 @@
 import { createPlayer as createBrowserPlayer } from "./player.mjs";
+import { sanitizeContext } from "./v4/context-whitelist.mjs";
+import { createVisemeTimelineReceiver } from "./v4/viseme-timeline.mjs";
+import { mouthForViseme } from "./v4/viseme.mjs";
 import { applyFrame, createReplay } from "./replay.mjs";
 
 const keyOf = (turn, sentence) => JSON.stringify([turn, sentence]);
@@ -17,6 +20,9 @@ const expressionOf = (value) => (EXPRESSIONS.has(value) ? value : null);
 const MOUTH_ATTACK_MS = 22;
 const MOUTH_RELEASE_MS = 45;
 const MOUTH_SILENT_LEVEL = 0.025;
+// Entering "slightly_open" from closed requires a real voiced point; levels
+// below this keep the mouth closed even right after the first signal.
+const MOUTH_OPEN_LEVEL = 0.05;
 const MOUTH_FULL_OPEN_LEVEL = 0.70;
 const MOUTH_STEPS = 32;
 const PASSIVE_STATES = new Set(["listening", "waiting", "ready", "closing"]);
@@ -38,6 +44,7 @@ export function mount(bootstrap, send, {
   const receipts = new Set();
   // 整轮语音降级过的回合：之后才到达的字幕只能显示，不能再单独出声。
   const degraded = new Set();
+  const degradedCodes = new Map();
   let audioOutput = false;
   let voiceId = bootstrap.voice ?? null;
   let connected = false;
@@ -48,6 +55,18 @@ export function mount(bootstrap, send, {
   let mouthLevel = 0, mouthTone = 0.45, jawLevel = 0;
   let smoothedLevel = 0;
   let levelAt = 0;
+  // 可靠音节时间轴：按连接代次/会话/回合/句子/媒体代次绑定，默认空则走音量驱动。
+  let connectionEpoch = 0;
+  let mediaSeq = 0;
+  const timeline = createVisemeTimelineReceiver();
+  const timelineBinding = (entry) => ({
+    connectionEpoch, sessionId: bootstrap.session_id,
+    turnId: entry.turn, sentenceId: entry.sentence, mediaGeneration: entry.mediaGeneration,
+  });
+  function openConnectionScope() {
+    connectionEpoch += 1;
+    timeline.setScope({ connectionEpoch, sessionId: bootstrap.session_id });
+  }
   const transcriptSegments = new Map();
   let transcript = "";
   let transcriptDraft = false;
@@ -91,12 +110,9 @@ export function mount(bootstrap, send, {
     streamState = null;
   }
   const reduce = (message) => applyFrame(view, { message });
-  // 这些集合只增不删会随 30 分钟长会话单调增长；重连时整段连接状态已作废。
+  // 重连后同一会话会补发/重复投递确认与回复；已接收/已播/回执记录必须
+  // 跨连接保留，否则重复帧会再次入队、再次写历史或再次合成语音。
   function resetConnectionState() {
-    receivedText.clear();
-    spoken.clear();
-    receipts.clear();
-    degraded.clear();
     view.cancelled.clear();
     resetStream();
   }
@@ -111,15 +127,16 @@ export function mount(bootstrap, send, {
   };
   const readyFields = () => {
     const context = sceneContext?.() || {};
+    const safe = sanitizeContext(context);
     return {
       audio_output: audioOutput,
       ...(typeof context.role === "string" && context.role ? { role: context.role } : {}),
       ...(voiceId ? { voice: voiceId } : {}),
       ...(streaming ? { streaming: true } : {}),
-      ...(typeof context.scene_id === "string" ? { scene_id: context.scene_id } : {}),
-      ...(Array.isArray(context.discovered) ? { discovered: context.discovered.slice(0, 64) } : {}),
-      ...(typeof context.object_id === "string" && context.object_id ? { object_id: context.object_id.slice(0, 80) } : {}),
-      ...(typeof context.environment === "string" && context.environment ? { environment: context.environment.slice(0, 240) } : {}),
+      ...(safe.scene_id ? { scene_id: safe.scene_id } : {}),
+      ...(Array.isArray(safe.discovered) ? { discovered: safe.discovered } : {}),
+      ...(safe.object_id ? { object_id: safe.object_id } : {}),
+      ...(safe.environment ? { environment: safe.environment } : {}),
     };
   };
 
@@ -148,13 +165,16 @@ export function mount(bootstrap, send, {
 
   function displaySentence(entry, status) {
     const lines = [...(replyProgress?.lines ?? [])];
-    lines[entry.number - 1] = { text: entry.text, status };
+    const line = { text: entry.text, status };
+    if (status === "failed" && entry.errorCode) line.errorCode = entry.errorCode;
+    lines[entry.number - 1] = line;
     replyProgress = { ...replyProgress, current: entry.number, caption: entry.text, lines, status };
     view.caption = lines.map(line => line.text).join("\n");
   }
 
   function complete(entry, state, time) {
     queue.delete(entry.key);
+    timeline.complete({ turnId: entry.turn, sentenceId: entry.sentence });
     clearTimeout(timeout);
     mouth = "closed";
     mouthTone = 0.45;
@@ -179,7 +199,7 @@ export function mount(bootstrap, send, {
     pump();
   }
 
-  function onPlayback(turn, sentence, state, time = performance.now()) {
+  function onPlayback(turn, sentence, state, time = performance.now(), firstLevel) {
     if (disposed) return;
     const key = keyOf(turn, sentence);
     if (state === "cancelled") {
@@ -191,10 +211,16 @@ export function mount(bootstrap, send, {
     if (state === "started") {
       spoken.add(key);
       onAudit?.({type:"started", turnId:turn, tMs:time});
-      mouth = "slightly_open";
+      // A weak first signal (below the closed-state voiced threshold) must not
+      // open the mouth: the onset hint is only kept when the first measured
+      // block is a valid voiced point (or when no level was supplied at all).
+      const measured = Number.isFinite(firstLevel);
+      const opens = !measured || firstLevel >= MOUTH_OPEN_LEVEL;
+      mouth = opens ? "slightly_open" : "closed";
       mouthTone = 0.45;
       jawLevel = 0;
-      mouthLevel = smoothedLevel = 0.08;
+      mouthLevel = opens ? 0.08 : 0;
+      smoothedLevel = opens ? 0.08 : Math.max(0, Math.min(1, firstLevel ?? 0));
       levelAt = time;
       reduce(message("reply.playback", { turn_id: turn, sentence_id: sentence, state }));
       // 同一句的字幕、口型和表情：只在真正开始出声时切换。
@@ -208,17 +234,58 @@ export function mount(bootstrap, send, {
     }
   }
 
-  function onLevel(turn, sentence, value, time = performance.now(), tone = 0.45) {
+  function closeMouthNow() {
+    if (mouth === "closed" && mouthLevel === 0 && jawLevel === 0 && mouthTone === 0.45) return;
+    mouth = "closed";
+    mouthLevel = 0;
+    jawLevel = 0;
+    mouthTone = 0.45;
+    publish("mouth");
+  }
+
+  function onLevel(turn, sentence, value, time = performance.now(), tone = 0.45, position = null) {
     if (disposed || view.playback !== keyOf(turn, sentence)) return;
     const level = Math.max(0, Math.min(1, Number(value) || 0));
     const elapsed = Math.max(0, time - levelAt);
     const response = level > smoothedLevel ? MOUTH_ATTACK_MS : MOUTH_RELEASE_MS;
     smoothedLevel = level + (smoothedLevel - level) * Math.exp(-elapsed / response);
     levelAt = time;
+    // 排期空洞（中途欠载）：不推进源采样号，立即闭口。
+    if (position?.underrun) { closeMouthNow(); return; }
+
+    // 有可靠时间轴时：区间控制唇形，实际能量控制开合并静音门禁；覆盖不全、
+    // 坏段、迟到过期或缺少位置信息时就地回退到下方便的音量路径。
+    let reliable = null;
+    if (position && Number.isFinite(position.sample)) {
+      const entry = queue.get(keyOf(turn, sentence));
+      if (entry?.mediaGeneration) {
+        const hit = timeline.query(timelineBinding(entry), position.sample);
+        if (hit.mode === "reliable") reliable = hit;
+      }
+    }
+    if (reliable) {
+      if (level < MOUTH_SILENT_LEVEL) { closeMouthNow(); return; }
+      const amount = Math.max(0.2, Math.min(1,
+        (smoothedLevel - MOUTH_SILENT_LEVEL) / (MOUTH_FULL_OPEN_LEVEL - MOUTH_SILENT_LEVEL)));
+      const pose = mouthForViseme(reliable.viseme, amount);
+      const opening = pose.mouth === "closed" ? 0
+        : Math.max(1, Math.round(pose.mouthLevel * MOUTH_STEPS)) / MOUTH_STEPS;
+      const nextJaw = Math.round(pose.jawLevel * MOUTH_STEPS) / MOUTH_STEPS;
+      const nextTone = Math.min(1, Math.max(0, Number(pose.mouthTone) || 0.45));
+      if (mouth === pose.mouth && mouthLevel === opening
+          && Math.round(mouthTone * 32) === Math.round(nextTone * 32)
+          && Math.round(jawLevel * 32) === Math.round(nextJaw * 32)) return;
+      mouth = pose.mouth;
+      mouthLevel = opening;
+      jawLevel = nextJaw;
+      mouthTone = nextTone;
+      publish("mouth");
+      return;
+    }
 
     // 分开进入和退出的阈值，避免音量在边界小幅波动时来回切换嘴型。
     const wideThreshold = mouth === "wide" ? 0.38 : 0.50;
-    const openThreshold = mouth === "closed" ? 0.05 : MOUTH_SILENT_LEVEL;
+    const openThreshold = mouth === "closed" ? MOUTH_OPEN_LEVEL : MOUTH_SILENT_LEVEL;
     let next = "closed";
     if (smoothedLevel >= wideThreshold) next = "wide";
     else if (smoothedLevel >= openThreshold) next = "slightly_open";
@@ -237,39 +304,53 @@ export function mount(bootstrap, send, {
     publish("mouth");
   }
 
-  function fallback(turn, sentence, reason) {
+  function fallback(turn, sentence, reason, code = "TTS_AUDIO_FAILED") {
     // 失败消息可能先于该句的 reply.text 到达；先记在轮上，后到的句子也只能
     // 显示字幕。已经播出的句子保留进度，绝不跳过失败句去单独播放后一句。
     if (!turn) {
       view.notice = reason;
+      view.noticeCode = code;
       return;
     }
     degraded.add(turn);
+    degradedCodes.set(turn, code);
     const entry = queue.get(keyOf(turn, sentence));
     if (!entry) return;
     entry.fallback = reason;
+    entry.errorCode = code;
+    timeline.complete({ turnId: turn, sentenceId: sentence });
     let after = false;
     for (const other of queue.values()) {
       if (other.key === entry.key) {
         after = true;
         continue;
       }
-      if (after && other.turn === turn && !other.fallback) other.fallback = reason;
+      if (after && other.turn === turn && !other.fallback) {
+        other.fallback = reason;
+        other.errorCode = code;
+        timeline.complete({ turnId: other.turn, sentenceId: other.sentence });
+      }
     }
     if (entry === head()) pump();
   }
 
-  function degradeTurn(turn, reason) {
+  function degradeTurn(turn, reason, code = "TTS_AUDIO_FAILED") {
     // 没有 turn_id 的整轮错误：只能提示，不能把整条连接降级。
     if (!turn) {
       view.notice = reason;
+      view.noticeCode = code;
       return;
     }
     // 没有 sentence_id 的整轮错误：正在播的那句保留，其余未开始的都转字幕。
     degraded.add(turn);
+    degradedCodes.set(turn, code);
     const playing = view.playback;
     for (const [key, entry] of queue) {
-      if (entry.turn === turn && !entry.fallback && key !== playing) entry.fallback = reason;
+      if (entry.turn === turn && !entry.fallback && key !== playing) {
+        entry.fallback = reason;
+        entry.errorCode = code;
+        timeline.complete({ turnId: entry.turn, sentenceId: entry.sentence });
+      }
     }
     const entry = head();
     if (entry && entry.turn === turn && entry.fallback) pump();
@@ -280,9 +361,16 @@ export function mount(bootstrap, send, {
     if (!connected || disposed) return;
     const entry = head();
     if (!entry) return;
+    if (entry.silent) {
+      // Policy-required text-only confirmation: display it and acknowledge
+      // shown immediately; never schedule TTS or a fallback notice.
+      complete(entry, "shown");
+      return;
+    }
     if (!entry.voice || entry.fallback) {
       if (entry.fallback) {
         view.notice = entry.fallback;
+        view.noticeCode = entry.errorCode || view.noticeCode || "TTS_AUDIO_FAILED";
         if (player.stopSentence) player.stopSentence(entry.turn, entry.sentence);
         else player.stopTurn(entry.turn);
       }
@@ -291,8 +379,9 @@ export function mount(bootstrap, send, {
     }
     try {
       while (head() === entry && entry.frames.length) player.queueAudio(entry.frames.shift());
-    } catch {
-      fallback(entry.turn, entry.sentence, "语音播放失败，已显示字幕。");
+    } catch (error) {
+      fallback(entry.turn, entry.sentence, "语音播放失败，已显示字幕。",
+        error?.code || "AUDIO_PLAYBACK_FAILED");
       return;
     }
     if (head() === entry && !entry.final) {
@@ -334,6 +423,7 @@ export function mount(bootstrap, send, {
       if (!sceneLocked) view.scene = sceneBase;
     }
     if (changedHead) clearTimeout(timeout);
+    timeline.invalidateTurn(turn);
     player.stopTurn(turn);
     publish();
     if (notify) emit("turn.cancel", { turn_id: turn, reason });
@@ -361,14 +451,38 @@ export function mount(bootstrap, send, {
     return false;
   }
 
+  function recomputeTranscript() {
+    const segments = Array.from(transcriptSegments.values());
+    transcript = segments.map((segment) => segment.text).filter(Boolean).join("\n");
+    transcriptDraft = segments.some((segment) => !segment.is_final);
+  }
+
   function updateTranscript({ input_id, text, is_final }) {
     if (transcriptSealed && !transcriptSegments.has(input_id)) {
       transcriptSegments.clear();
       transcriptSealed = false;
     }
+    if (is_final) {
+      // 终稿替换本段所有未定稿草稿（预览与识别段可能使用不同 input_id）；
+      // 此前已完成的终稿保留到下一段输入。
+      for (const [id, segment] of transcriptSegments) {
+        if (id !== input_id && !segment.is_final) transcriptSegments.delete(id);
+      }
+    }
     transcriptSegments.set(input_id, { text, is_final });
-    transcript = Array.from(transcriptSegments.values(), (segment) => segment.text).filter(Boolean).join("\n");
-    transcriptDraft = !is_final;
+    recomputeTranscript();
+  }
+
+  function clearTranscriptDrafts() {
+    let removed = false;
+    for (const [id, segment] of transcriptSegments) {
+      if (!segment.is_final) {
+        transcriptSegments.delete(id);
+        removed = true;
+      }
+    }
+    if (removed) recomputeTranscript();
+    else transcriptDraft = false;
   }
 
   function applyEvent(event) {
@@ -428,6 +542,7 @@ export function mount(bootstrap, send, {
         turnExpression = turnExpressionTurn = undefined;
         resetStream();
         view.notice = "";
+        view.noticeCode = "";
         replyProgress = null;
         view.caption = "";
         transcriptSealed = true;
@@ -483,11 +598,16 @@ export function mount(bootstrap, send, {
           ? { ...replyProgress, received }
           : { turn, received, current: 0, interrupted: false };
         const wasEmpty = queue.size === 0;
+        const silent = event.voice_silent === true;
         queue.set(key, {
-          key, turn, number: received, text: event.text, sentence: event.sentence_id, voice: audioOutput, nextSeq: 0, frames: [],
+          key, turn, number: received, text: event.text, sentence: event.sentence_id,
+          voice: audioOutput && !silent, silent, nextSeq: 0, frames: [],
+          mediaGeneration: ++mediaSeq,
           // 表情计划随这句话入队锁定；没有出声（shown/取消）就不会启用。
           expression: sentenceExpression(turn, event.voice_style),
           fallback: degraded.has(turn) ? "当前语音服务暂不可用，已切换到字幕。" : undefined,
+          errorCode: degraded.has(turn)
+            ? (degradedCodes.get(turn) || "TTS_AUDIO_FAILED") : undefined,
         });
         if (wasEmpty) pump();
         break;
@@ -499,6 +619,11 @@ export function mount(bootstrap, send, {
           fallback(turn, event.sentence_id, "语音块不完整，已显示字幕。");
           return;
         }
+        try {
+          const bytes = atob(event.data);
+          const count = Math.floor(bytes.length / 2);
+          if (Number.isFinite(count) && count > 0) entry.totalSamples = (entry.totalSamples || 0) + count;
+        } catch { /* decodePcm will surface invalid frames */ }
         entry.nextSeq += 1;
         entry.rate = event.sample_rate;
         entry.final = event.is_last;
@@ -507,7 +632,7 @@ export function mount(bootstrap, send, {
         return;
       }
       case "session.error": {
-        if (["ASR_UNAVAILABLE","AUDIO_GAP"].includes(event.code)) transcriptDraft = false;
+        if (["ASR_UNAVAILABLE","AUDIO_GAP"].includes(event.code)) clearTranscriptDrafts();
         if (event.code === "AUDIO_GAP") {
           // 上行音频丢块只重置该段 ASR；提示“再说一次”，下行语音继续正常播放。
           view.notice = event.message || "音频序号不连续，已重新开始这一段，请再说一次。";
@@ -520,13 +645,17 @@ export function mount(bootstrap, send, {
         // 所属回合，不能把整条连接降级（句子 ID 只在回合内唯一）。
         const owner = turn
           || [...queue.values()].find((entry) => entry.sentence === sentence)?.turn;
-        if (owner && sentence) fallback(owner, sentence, reason);
-        else if (owner) degradeTurn(owner, reason);
-        else view.notice = reason;
+        if (owner && sentence) fallback(owner, sentence, reason, "TTS_UNAVAILABLE");
+        else if (owner) degradeTurn(owner, reason, "TTS_UNAVAILABLE");
+        else {
+          view.notice = reason;
+          view.noticeCode = "TTS_UNAVAILABLE";
+        }
         break;
       }
       case "transcript":
         updateTranscript(event);
+        if (!view.notice) view.noticeCode = "";
         break;
       case "scene.set":
         sceneTurn = turn;
@@ -546,6 +675,7 @@ export function mount(bootstrap, send, {
 
   function disconnect() {
     connected = false;
+    openConnectionScope();
     for (const turn of new Set([view.turn, ...Array.from(queue.values(), (entry) => entry.turn)])) {
       cancelTurn(turn, "connection_closed", false);
     }
@@ -563,9 +693,70 @@ export function mount(bootstrap, send, {
     applyEvent, disconnect, interrupt, getActiveTurn, emit,
     ready() {
       connected = true;
+      openConnectionScope();
       resetConnectionState();
       emit("session.ready", readyFields());
       publish();
+    },
+    // 内部接收函数（A053/A056/A057）：可离线/进程内适配器注入，也可由
+    // 协商后的扩展通道调用。绑定当前连接代次、会话、回合、句子与媒体代次。
+    receiveTimeline(raw) {
+      const base = { accepted: false, stored: false, valid: 0, expired: 0, currentSample: null };
+      if (disposed || !connected) return { ...base, reason: "not_connected" };
+      if (!raw || typeof raw !== "object") {
+        timeline.noteLate("bad_frame");
+        return { ...base, reason: "bad_frame" };
+      }
+      if (raw.session_id !== undefined && raw.session_id !== bootstrap.session_id) {
+        timeline.noteLate("stale_session");
+        return { ...base, reason: "stale_session" };
+      }
+      if (raw.connection_epoch !== undefined && raw.connection_epoch !== connectionEpoch) {
+        timeline.noteLate("stale_connection");
+        return { ...base, reason: "stale_connection" };
+      }
+      const turnId = raw.turn_id;
+      const sentenceId = raw.sentence_id;
+      const entry = queue.get(keyOf(turnId, sentenceId));
+      if (!entry) {
+        timeline.noteLate("late_sentence");
+        return { ...base, reason: "late_sentence" };
+      }
+      if (raw.media_generation !== undefined && raw.media_generation !== entry.mediaGeneration) {
+        timeline.noteLate("stale_media");
+        return { ...base, reason: "stale_media" };
+      }
+      if (entry.fallback || entry.silent || !entry.voice) {
+        timeline.noteLate("no_audio_sentence");
+        return { ...base, reason: "no_audio_sentence" };
+      }
+      if (raw.sample_rate !== undefined && entry.rate !== undefined && raw.sample_rate !== entry.rate) {
+        timeline.noteLate("sample_rate_mismatch");
+        timeline.complete({ turnId: entry.turn, sentenceId: entry.sentence });
+        return { ...base, reason: "sample_rate_mismatch" };
+      }
+      const knownTotal = entry.final && Number.isInteger(entry.totalSamples) && entry.totalSamples > 0
+        ? entry.totalSamples
+        : (Number.isInteger(raw.total_samples) ? raw.total_samples : null);
+      let currentSample = null;
+      try {
+        const position = player.positionAt?.(entry.turn, entry.sentence);
+        if (position && Number.isFinite(position.sample)) currentSample = position.sample;
+      } catch { /* fake players without positionAt simply have no playhead */ }
+      const binding = timelineBinding(entry);
+      const result = timeline.receive(binding, raw, {
+        sampleRate: entry.rate ?? raw.sample_rate,
+        totalSamples: knownTotal,
+        currentSample,
+      });
+      return { ...base, ...result, currentSample };
+    },
+    timelineStats() {
+      return { ...timeline.stats(), connectionEpoch, mediaSeq };
+    },
+    syncSceneContext() {
+      if (disposed || !connected) return false;
+      return emit("session.ready", readyFields());
     },
     async setVoice(value) {
       if (value && !bootstrap.features.tts) return false;
@@ -573,9 +764,10 @@ export function mount(bootstrap, send, {
       if (value) {
         try {
           await player.enable?.();
-        } catch {
+        } catch (error) {
           if (disposed || request !== voiceRequest) return audioOutput;
           view.notice = "浏览器暂时无法播放语音，已启用字幕。";
+          view.noticeCode = error?.code || "AUDIO_SUSPENDED";
           publish();
           return false;
         }
@@ -589,6 +781,36 @@ export function mount(bootstrap, send, {
       }
       return audioOutput;
     },
+    async applyRolePreferences({ voiceId: nextVoiceId = null, audioOutput: wanted = false } = {}) {
+      // 切角色/音色是一个原子动作：只发一帧 session.ready，旧音色和播报
+      // 状态不会通过多次 setVoice/setVoiceId 分散提交。
+      const request = ++voiceRequest;
+      let desired = Boolean(wanted);
+      if (desired) {
+        if (!bootstrap.features?.tts) {
+          desired = false;
+          view.notice = "当前语音不可用，已使用字幕。";
+        } else {
+          try {
+            await player.enable?.();
+          } catch {
+            if (disposed || request !== voiceRequest) return audioOutput;
+            desired = false;
+            view.notice = "浏览器暂时无法播放语音，已启用字幕。";
+          }
+        }
+      }
+      if (disposed || request !== voiceRequest) return audioOutput;
+      voiceId = nextVoiceId || null;
+      audioOutput = desired;
+      emit("session.ready", readyFields());
+      if (!desired && head()?.voice) {
+        for (const entry of queue.values()) if (entry.voice) entry.fallback = "对白已静音，已显示字幕。";
+        pump();
+      }
+      publish();
+      return audioOutput;
+    },
     setVolume(value) {
       player.setVolume?.(value);
     },
@@ -599,6 +821,14 @@ export function mount(bootstrap, send, {
     },
     setRole() {
       emit("session.ready", readyFields());
+    },
+    // After the server rejects a combination it did not apply, restore the
+    // local frozen selection without emitting another ready frame (the server
+    // still holds the previous valid configuration).
+    syncVoiceState({ voiceId: nextVoiceId = null, audioOutput: wanted = false } = {}) {
+      voiceId = nextVoiceId || null;
+      audioOutput = Boolean(wanted);
+      publish();
     },
     setSceneLock(value) { sceneLocked = value; },
     dispose() {

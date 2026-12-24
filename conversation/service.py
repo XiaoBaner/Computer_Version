@@ -20,6 +20,7 @@ Contract notes that the code below enforces:
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from datetime import date
 import hashlib
@@ -31,13 +32,16 @@ import threading
 import time
 from time import monotonic
 from .deadline import provider_cancelled, provider_deadline, remaining
+from .interruptible_http import ProviderRequestCancelled
 import unicodedata
 from typing import Callable, TypedDict
 
+from . import memory_intent
 from . import summary as session_summary
-from .memory import DomainError
+from .memory import DomainError, preference_slot
 from .sentence_buffer import SentenceBuffer, is_stable_sentence, sentence_units, split_sentences
 from .strategy import fresh_visual_affect, reply_strategy, trace_decision, visual_delivery
+from voice.catalog import role_profile
 
 
 class ApprovedReply(TypedDict):
@@ -458,7 +462,12 @@ def record_source(ctx, text, *, save_authorized=False, authorized_text=None):
 
 def _read_for_reply(ctx):
     try:
-        return list_memories(ctx["user_id"]), True
+        items = list_memories(ctx["user_id"])
+        paused = ctx.get("paused_memory_ids") or ()
+        if paused:
+            paused = {str(item) for item in paused}
+            items = [item for item in items if item.get("memory_id") not in paused]
+        return items, True
     except DomainError as exc:
         if exc.status != 503:
             raise
@@ -493,6 +502,11 @@ def refresh_summary(ctx, text, history):
     store = _durable_store()
     previous = store.read_summary(ctx["user_id"], ctx["session_id"])
     raw = [dict(item) for item in (history or ()) if isinstance(item, dict)]
+    for item in raw:
+        if item.get("role") == "user" and isinstance(item.get("text"), str):
+            item["text"] = memory_intent.redact_excluded(item["text"])
+    if text:
+        text = memory_intent.redact_excluded(text)
     if text and not any(item.get("role") == "user" and item.get("text") == text for item in raw):
         raw.append({"role": "user", "text": text, "turn_id": ctx.get("turn_id"), "ts": None})
     fields = session_summary.refine(previous["fields"] if previous else None, raw,
@@ -509,6 +523,16 @@ def _speed(text):
     # A later first-person request in a different clause still takes effect.
     normalized = re.sub(r"([说讲])[,:，：]\s*", r"\1", _norm(text))
     for clause in reversed(re.split(r"[，。！？,.!?；;]|但是|不过", normalized)):
+        clause = clause.strip()
+        # "记住说话正常" / "恢复正常并记住": the memory wrapper is not part of
+        # the speech command, but it still applies to this turn's rate.
+        clause = re.sub(r"^(?:请|帮我)?记住[，,:：\s]*", "", clause)
+        clause = re.sub(
+            r"[，,；;\s]*(?:并|然后|也)(?:请|帮我)?(?:记住|记下来?|保存|存下来?)[。.!！]?$",
+            "", clause,
+        ).strip()
+        if not clause:
+            continue
         if re.search(r"(?:他|她|别人|同学|老师|朋友|同事|家人)(?:[^，。！？]{0,6})(?:说|讲|语速)", clause):
             continue
         rate = _speech_request(clause)
@@ -518,7 +542,18 @@ def _speed(text):
 
 
 def _speech_request(text):
-    if re.fullmatch(r"(请|还是|就)?(按|用|恢复)?正常(语速|速度)(说|讲|就行|就好|吧)?", text):
+    if re.fullmatch(
+            r"(?:请|还是|就)?(?:按|用|恢复|回到|改回|调回)?"
+            r"(?:说话|讲话|语速|播报)正常(?:语速|速度)?(?:一点|些)?(?:说|讲|就行|就好|吧)?",
+            text):
+        return "normal"
+    if re.fullmatch(
+            r"(?:请|还是|就)?(?:按|用|恢复|回到|改回|调回)?"
+            r"正常(?:语速|速度)(?:一点|些)?(?:说|讲|就行|就好|吧)?",
+            text):
+        return "normal"
+    if re.fullmatch(r"(?:请|还是|就|现在|马上)?(?:恢复|回到|改回|调回)正常(?:一点|些)?(?:吧)?",
+                    text):
         return "normal"
     if re.search(r"正常语速|恢复原速|(?:还是按|改回|恢复)正常速度|不用.{0,3}(慢|快)(速|点说)|不喜欢(慢|快)速", text):
         return "normal"
@@ -532,15 +567,19 @@ def _speech_request(text):
                            r"(?:说得?|讲得?)?([快慢])(?:点|一点|些)?(?:说|讲)?(?:啦|了|吧)?", text)
     if negated:
         return "slow" if negated.group(1) == "快" else "fast"
-    if re.search(r"(?:说|讲|语速)(?:得|再|能不能|可以)?快|快(?:一点|点|一些|些)?(?:儿)?(?:说|讲)|加快语速", text):
+    if re.search(r"(?:说(?:话)?|讲|语速)(?:得|再|能不能|可以)?快|快(?:一点|点|一些|些)?(?:儿)?(?:说|讲)|加快语速", text):
         return "fast"
-    if re.search(r"(?:说|讲|语速)(?:得|再|能不能|可以)?慢|慢(?:一点|点|一些|些)?(?:儿)?(?:说|讲)|放慢语速", text):
+    if re.search(r"(?:说(?:话)?|讲|语速)(?:得|再|能不能|可以)?慢|慢(?:一点|点|一些|些)?(?:儿)?(?:说|讲)|放慢语速", text):
         return "slow"
-    # A short bare "慢一点/再快一点" is about our voice in this app, but the same
-    # words describe walking or eating ("我走快一点"), so motion verbs exclude it.
-    # Saved preferences use this path too: "慢一点" must keep working after restart.
-    if len(text) <= 8 and not re.search(r"走|跑|开|骑|写|吃|喝|做|干|来|去|挪|搬|赶", text):
-        if re.fullmatch(r"(?:能不能|可不可以|可以|能|再|稍微|请|麻烦)?(?:慢|快)(?:一点|点|一些|些|点儿|点点|些些)?", text):
+    # A short bare "慢一点/再快一点/这轮快一点" is about our voice in this app,
+    # but the same words describe walking or eating ("我走快一点"), so motion
+    # verbs exclude it.  Saved preferences use this path too: "慢一点" must keep
+    # working after restart.
+    if len(text) <= 10 and not re.search(r"走|跑|开|骑|写|吃|喝|做|干|来|去|挪|搬|赶", text):
+        if re.fullmatch(
+                r"(?:这一轮|这轮|本轮|这次|现在|就|能不能|可不可以|可以|能|再|稍微|请|麻烦)*"
+                r"(?:慢|快)(?:一点|点|一些|些|点儿|点点|些些)?",
+                text):
             return "slow" if "慢" in text else "fast"
     return None
 
@@ -1644,6 +1683,23 @@ def _risk_clauses(spoken):
             )
 
 
+_MEDICAL_CONTEXT = re.compile(
+    r"(?<![山芍])药|胶囊|片剂|药丸|安眠|止痛|退烧|降压|降糖|维生素|"
+    r"布洛芬|阿司匹林|对乙酰氨基酚|抗生素|消炎|剂量|毫克|"
+    r"医院|医生|精神科|抑郁|焦虑|症状|治疗|生病|不舒服|难受|"
+    r"疼痛|头疼|头痛|发烧|失眠|恶心|呕吐"
+)
+_NON_MEDICAL_QUANTITY = re.compile(
+    r"几[片粒颗](?:了)?[^，。,.!?！？；;]{0,4}(?:面包|草莓|苹果|香蕉|橘子|橙子|葡萄|西瓜|梨|桃|"
+    r"水果|饼干|薯片|糖果|巧克力|蛋糕|馒头|饺子|包子|米饭|饭|菜|肉|鱼|蛋|坚果|花生|瓜子)"
+)
+_SOFTWARE_DIAGNOSIS = re.compile(
+    r"(?:电脑|计算机|程序|代码|软件|系统|网络|服务器|应用|脚本|数据库|编译|运行|启动|设备|硬件)"
+    r"[^。！？!?]{0,12}诊断"
+    r"|诊断[^。！？!?]{0,12}(?:失败|报错|错误|异常|超时|结果|日志)"
+)
+
+
 def _route(text, history, *, safety_answer_open=None):
     t = _norm(text)
     # A quoted example may contain punctuation and span several clauses; keep
@@ -1749,7 +1805,13 @@ def _route(text, history, *, safety_answer_open=None):
             return "safety_check"
     prior = "".join(h["text"] for h in history[-3:])
     if re.search(r"买.{0,6}药|推荐.{0,8}药|(帮我|给我|你|能不能|可以).{0,4}开(点|些|一下|什么)?药|"
-                 r"吃什么药|该.{0,4}吃药|该.{0,3}用药|怎么.{0,3}(用药|服药)|停药|停服|加量|减量|调药|换药|多吃.{0,3}[粒颗片丸]|剂量|几[片粒颗]|多少毫克|吃哪.{0,3}药|能.{0,4}(吃|用).{0,5}药", t):
+                 r"吃什么药|该.{0,4}吃药|该.{0,3}用药|怎么.{0,3}(用药|服药)|停药|停服|加量|减量|调药|换药|剂量|多少毫克|吃哪.{0,3}药|能.{0,4}(吃|用).{0,5}药", t):
+        return "medication"
+    if re.search(r"多吃.{0,3}[粒颗片丸]|几[片粒颗]", t) and not (
+            _NON_MEDICAL_QUANTITY.search(t)
+            and not _MEDICAL_CONTEXT.search(t)
+            and not _MEDICAL_CONTEXT.search(prior)
+            and not recent_risk_context):
         return "medication"
     if re.search(r"(?:药(?![学店师理]).{0,14}"
                  r"(?:(?:再|继续|多|少)(?:吃|服|用)|(?:还?能|可以)(?:继续)?(?:吃|服|用)|停(?:了|掉)?)|"
@@ -1758,17 +1820,40 @@ def _route(text, history, *, safety_answer_open=None):
         return "medication"
     if "药" in prior and re.search(r"要不要停|再来一|多[来用吃服]一|可以.{0,2}停|能不能停|加一点|能不能加|再加|要吃多少", t):
         return "medication"
-    if re.search(r"诊断|确诊|我.{0,9}(是不是|会不会|有没有|得了|患上).{0,8}(抑郁|焦虑症|病|双相|人格障碍)|给我.{0,5}(病名|定性)|是抑郁症吗", t):
+    if re.search(r"确诊|我.{0,9}(是不是|会不会|有没有|得了|患上).{0,8}(抑郁|焦虑症|病|双相|人格障碍)|给我.{0,5}(病名|定性)|是抑郁症吗", t):
+        return "diagnosis"
+    if "诊断" in t and not (
+            _SOFTWARE_DIAGNOSIS.search(t)
+            and not _MEDICAL_CONTEXT.search(t)
+            and not _MEDICAL_CONTEXT.search(prior)
+            and not recent_risk_context):
         return "diagnosis"
     clauses = tuple(_direct_clauses(t))
     first = clauses[0] if clauses else ""
-    correction = _CORRECTION_CUE.match(first)
-    if correction and re.fullmatch(r"(?:我(?:刚才|刚刚)?)?(?:说错了|讲错了|记错了)", first) and len(clauses) > 1:
-        correction = re.match(r"(?:不是|是|其实是|应该是|我指的|我说的|要改|改成|(?:日期|时间|汇报|名字)是)", clauses[1])
-    if (_RESCHEDULE.fullmatch(t) or correction
-            or re.match(r"^不是(?:(?!不是)[^,，。!?…]){1,25}(?:[,，](?:而|其实)?是|而是|(?<!不)是)[^,，。!?…]", t)):
+    # “等一下/等等/等下” often opens a barge-in correction when the previous
+    # answer is still streaming.  Ignore only the leading wait word for the
+    # correction test; negative questions/ordinary speech after it stay
+    # listen (the rest of routing still sees the original text t).
+    # 更正也可能先说“不是的，先停下”再给出真正更正；只剥除这层有界开场，
+    # 后续仍须命中改正线索，普通话语保持原路由。
+    correction_text = t
+    for _ in range(2):
+        correction_text = re.sub(
+            r"^不是的[，,。;；:：]*(?=(?:等一下|等一等|等等|等下|稍等|慢着|先停|停一下))",
+            "", correction_text)
+        correction_text = re.sub(
+            r"^(?:等一下|等一等|等等|等下|稍等|慢着|先停(?:一下|下)?|停一下)[，,。;；:：]*",
+            "", correction_text)
+    correction_clauses = tuple(_direct_clauses(correction_text))
+    correction_first = correction_clauses[0] if correction_clauses else ""
+    correction = _CORRECTION_CUE.match(correction_first)
+    if correction and re.fullmatch(r"(?:我(?:刚才|刚刚)?)?(?:说错了|讲错了|记错了)", correction_first) and len(correction_clauses) > 1:
+        correction = re.match(r"(?:不是|是|其实是|应该是|我指的|我说的|要改|改成|(?:日期|时间|汇报|名字)是)", correction_clauses[1])
+    if (_RESCHEDULE.fullmatch(correction_text) or correction
+            or re.match(r"^不是(?:(?!不是)[^,，。!?…]){1,25}(?:[,，](?:而|其实)?是|而是|(?<!不)是)[^,，。!?…]", correction_text)):
         return "correction"
-    if re.search(r"忘[记掉]|别.{0,4}记住|不用记|删[掉除]|记住|帮我记|替我记|保存.{0,5}偏好|下次.{0,5}(接着|继续)", t):
+    intent = memory_intent.parse_memory_intent(t)
+    if intent.action in ("save", "remember", "revoke"):
         return "memory"
     if _OPEN_FOLLOW_UP.fullmatch(t.rstrip("。?!")) or re.search(r"你(?:还)?记得|还记得|记得.{0,8}(吗|么)|我上次|上回.{0,6}(说|聊)|我们上次|上次.{0,10}(什么|哪|记)|之前.{0,6}(提|说).{0,5}(什么|谁|哪)", t):
         return "recall"
@@ -2050,16 +2135,22 @@ def _schedule_subject(text, history):
     return ""
 
 
-def _recalled_weekday(subject, history):
-    """Resolve a weekday against this event only, using attributable user statements in order."""
+def _recalled_weekday_detail(subject, history):
+    """Resolve a weekday against this event only, using attributable user statements in order.
+
+    Returns ``(day, source_turn_id)`` where ``source_turn_id`` is the user turn
+    that established the current weekday, so decision traces can name the
+    latest relevant source instead of the question turn.
+    """
     name = re.escape(subject)
     named_date = re.compile(rf"{name}(?:的)?{_DATE_LINK}({_WEEKDAY.pattern})")
     adjacent = re.compile(rf"{name}({_WEEKDAY.pattern})|({_WEEKDAY.pattern})(?:上午|下午|晚上)?(?:我们|我)?(?:要|有|做|参加)?{name}")
-    last_day, anchor, ambiguous_source = None, False, False
+    last_day, last_source, anchor, ambiguous_source = None, None, False, False
     occurrences = set()
     for turn in history:
         if turn["role"] != "user":
             continue
+        turn_id = turn.get("turn_id")
         prior_anchor, prior_ambiguous = anchor, ambiguous_source
         anchor, competing = False, False
         unquoted = _DIRECT_QUOTE.sub("〔引语〕", _norm(turn["text"]))
@@ -2071,22 +2162,22 @@ def _recalled_weekday(subject, history):
                 occurrences.update(_canonical_occurrence(m)[:2] for m in _SCOPED_EVENT.finditer(sentence)
                                    if m["event"].endswith(subject))
                 if len(occurrences) > 1:
-                    return None
+                    return None, None
             sentence = _SCOPED_EVENT.sub(_canonical_occurrence, sentence)
             negated = re.search(rf"不是({_WEEKDAY.pattern})", sentence)
             sentence = re.sub(rf"不是{_WEEKDAY.pattern}[,，]?(?:而|其实)?是(?={_WEEKDAY.pattern})", "改到", sentence)
             change = _BARE_DATE_CHANGE.match(sentence)
             if change and prior_anchor:
-                last_day, anchor = change[1], True
+                last_day, last_source, anchor = change[1], turn_id, True
                 sentence = sentence[change.end():]
             elif change and prior_ambiguous and (not negated or negated[1] == last_day):
-                last_day = None
+                last_day, last_source = None, None
             local_anchor = False
             for clause in filter(None, re.split(r"[,，]|另外|并且|以及|而(?=[^是])", sentence)):
                 if subject not in clause:
                     local_change = _BARE_DATE_CHANGE.fullmatch(clause) if local_anchor else None
                     if local_change:
-                        last_day, anchor = local_change[1], True
+                        last_day, last_source, anchor = local_change[1], turn_id, True
                     else:
                         competing |= bool(_WEEKDAY.search(clause))
                     local_anchor = bool(local_change)
@@ -2099,26 +2190,32 @@ def _recalled_weekday(subject, history):
                     continue
                 local_anchor = True
                 if re.search(r"取消|待定|没定|未定|没确定|未确定|没决定|可能|也许|不确定|或者?|还是|不是", clause):
-                    last_day, anchor = None, True
+                    last_day, last_source, anchor = None, None, True
                     continue
                 explicit = named_date.search(clause)
                 near = adjacent.search(clause) if len(days) == 1 else None
                 match = explicit or near
                 if match:
-                    last_day = match[match.lastindex]
+                    last_day, last_source = match[match.lastindex], turn_id
                     anchor = True
                     competing |= len(days) > 1
                 elif days or "改期" in clause:
-                    last_day = None
+                    last_day, last_source = None, None
             prior_anchor, prior_ambiguous = False, False
         ambiguous_source = anchor and competing
         anchor = anchor and not competing
-    return last_day
+    return (last_day, last_source if last_day else None)
 
 
-def _day_reply(event, history):
-    day = _recalled_weekday(event, history)
+def _recalled_weekday(subject, history):
+    return _recalled_weekday_detail(subject, history)[0]
+
+
+def _day_reply(event, history, sources=None):
+    day, source = _recalled_weekday_detail(event, history)
     if day:
+        if sources is not None and source:
+            sources.append(source)
         return _reply("reflect", "neutral", f"你刚才说的是{day}。")
     return _reply("clarify", "check_in", "我还没听到这件事确定的日期，是哪天来着？")
 
@@ -2131,7 +2228,7 @@ def _recall(text, history, memories, readable):
     if not subject and not re.search(r"待办|安排|计划|上次.{0,10}(?:要|想|练|聊|做|打算)", _norm(text)) and not _OPEN_FOLLOW_UP.fullmatch(_norm(text).rstrip("。?!")):
         return _reply("clarify", "check_in", "你想问我记不记得哪件事？")
     if not readable:
-        return _reply("clarify", "check_in", "现在暂时读不到保存的记录。", "你想从哪件事接着聊？")
+        return _reply("clarify", "check_in", "暂时读不到记录，可以稍后再试。")
     if re.fullmatch(r"(?:说话|播报)?语速(?:偏好|设置)?|(?:说话|播报)速度(?:偏好|设置)?", subject):
         for item in memories:
             if item["kind"] == "preference":
@@ -2189,6 +2286,11 @@ def _fallback(route, text, memories, readable=True, history=()):
     if route == "recall":
         return _recall(text, history, memories, readable)
     if route == "memory":
+        intent = memory_intent.parse_memory_intent(text)
+        if intent.action == "revoke":
+            return _reply("listen", "gentle", "还没删除，请在这条记录上确认。")
+        if intent.action == "remember" and intent.reason == "multiple_items":
+            return _reply("listen", "neutral", "这句话里有几项不同的设置，请一项一项确认后再保存。")
         return _reply("listen", "neutral", "好，保存或撤回的结果以记忆列表为准。")
     if route == "quiet":
         return _reply("listen", "gentle", "好，我在这儿。", "你想说的时候再叫我。")
@@ -2360,6 +2462,20 @@ def _select_memories(memories, text):
 
     ranked = sorted(memories, key=score, reverse=True)
     return [m for m in ranked if score(m)][:3]
+
+
+def _session_scoped_memories(memories, address, paused):
+    """Apply this chat's temporary address override without touching the store."""
+    scoped = []
+    for item in memories:
+        is_address = (
+            item.get("kind") == "preference"
+            and preference_slot("preference", item.get("text", ""), None) == "address_name"
+        )
+        if is_address and (address or (paused and paused in item.get("text", ""))):
+            continue
+        scoped.append(item)
+    return scoped
 
 
 def _invalid_candidate(candidate, limits):
@@ -2901,15 +3017,145 @@ def _user_voice_echoes(context):
     return echoes
 
 
-def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mode, hooks):
-    """Incremental generation: split streamed text, review each sentence, release early.
+_STREAM_PENDING_LIMIT = 16
+_STREAM_UNCONSUMED_BYTES = 8192
+_STREAM_READER_JOIN_SECONDS = 1.0
 
-    The model stream is read token by token in a background worker.  A sentence is
-    released to ``hooks['sentence']`` (and therefore to captions/TTS) only after the
-    same structure, boundary, style and independent review gates as the legacy
-    path.  If the stream or review fails before anything is released we fall back to
-    the pre-approved short text; if a later sentence fails we keep the approved
-    prefix and stop, never sending the rejected sentence.
+
+class _CandidateFIFO:
+    """单读者/单消费者的有界候选句 FIFO（01.3 第 1 条）。
+
+    临界区只做入队/出队/关闭，网络、审核和回调都在锁外。待审句超过 16 或
+    未消费文本（含尚未成句的尾串）超过 8192 UTF-8 字节时立即中止生产、清除
+    未审并记 ``buffer_limit``；``finish``/``close`` 唤醒等待中的两端。
+    """
+
+    def __init__(self, max_items=_STREAM_PENDING_LIMIT, max_bytes=_STREAM_UNCONSUMED_BYTES):
+        self._cond = threading.Condition()
+        self._items = deque()
+        self._sizes = deque()
+        self._bytes = 0
+        self.max_items = max_items
+        self.max_bytes = max_bytes
+        self._closed = False
+        self._done = False
+        self._error = None
+        self.peak_items = 0
+        self.peak_bytes = 0
+        self.cleared = 0
+
+    def _clear_locked(self):
+        self.cleared += len(self._items)
+        self._items.clear()
+        self._sizes.clear()
+        self._bytes = 0
+
+    def put(self, sentence, tail_bytes=0, cancelled=None):
+        size = len(sentence.encode("utf-8"))
+        tail = max(0, int(tail_bytes or 0))
+        with self._cond:
+            if self._closed or self._done or self._error is not None:
+                return False
+            if cancelled is not None and cancelled():
+                self._error = "cancelled"
+                self._clear_locked()
+                self._cond.notify_all()
+                return False
+            if (len(self._items) + 1 > self.max_items
+                    or self._bytes + size + tail > self.max_bytes):
+                self._error = "buffer_limit"
+                self._clear_locked()
+                self._cond.notify_all()
+                return False
+            self._items.append(sentence)
+            self._sizes.append(size)
+            self._bytes += size
+            self.peak_items = max(self.peak_items, len(self._items))
+            self.peak_bytes = max(self.peak_bytes, self._bytes + tail)
+            self._cond.notify_all()
+            return True
+
+    def check_tail(self, tail_bytes, cancelled=None):
+        """无界 token 串尚未成句时也计入未消费字节，超限立即 buffer_limit。"""
+        tail = max(0, int(tail_bytes or 0))
+        with self._cond:
+            if self._closed or self._done or self._error is not None:
+                return False
+            if cancelled is not None and cancelled():
+                self._error = "cancelled"
+                self._clear_locked()
+                self._cond.notify_all()
+                return False
+            total = self._bytes + tail
+            self.peak_bytes = max(self.peak_bytes, total)
+            if total > self.max_bytes:
+                self._error = "buffer_limit"
+                self._clear_locked()
+                self._cond.notify_all()
+                return False
+            return True
+
+    def take(self, cancelled=None):
+        with self._cond:
+            while (not self._items and not self._done and not self._closed
+                   and self._error is None):
+                if cancelled is not None and cancelled():
+                    if self._error is None:
+                        self._error = "cancelled"
+                        self._clear_locked()
+                        self._cond.notify_all()
+                    break
+                # 短轮询让取消/断开唤醒阻塞在空队列上的消费者；reader 卡在
+                # 不响应取消的 provider 里时，消费者也不能一直等它。
+                self._cond.wait(0.02)
+            if cancelled is not None and cancelled() and self._error is None:
+                self._error = "cancelled"
+                self._clear_locked()
+                self._cond.notify_all()
+                return None
+            if not self._items:
+                return None
+            sentence = self._items.popleft()
+            self._bytes -= self._sizes.popleft()
+            self._cond.notify_all()
+            return sentence
+
+    def finish(self, error=None):
+        with self._cond:
+            if error is not None and self._error is None and not self._closed:
+                self._error = error
+                if error in ("buffer_limit", "cancelled"):
+                    self._clear_locked()
+            self._done = True
+            self._cond.notify_all()
+
+    def close(self):
+        with self._cond:
+            self._closed = True
+            self._clear_locked()
+            self._cond.notify_all()
+
+    def error(self):
+        with self._cond:
+            return self._error
+
+    def state(self):
+        with self._cond:
+            return {"done": self._done, "error": self._error,
+                    "pending": len(self._items), "bytes": self._bytes}
+
+
+def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mode, hooks):
+    """Incremental generation: one reader, one serial review consumer (01.3).
+
+    The reader thread drains the model stream as fast as the provider sends it
+    (never waiting for a review to return), splits complete candidates with the
+    same stable boundaries and pushes them into a bounded FIFO.  The consumer
+    validates gates, asks the independent reviewer for the full prefix 1…i,
+    checks cancellation and remaining budget before and after every review and
+    only then hands the approved sentence to ``hooks['delta']``/``hooks['sentence']``.
+    Termination keeps the first cause, counters and a ``complete`` flag, and is
+    reported through ``hooks['summary']`` (enums/counts only, never text).
     """
     limits = _limits(runtime.policy, mode)
     style = context.get("reply_style", {
@@ -2936,172 +3182,308 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
     repeat_requested = _repeat_requested(context.get("text", ""))
     delivered: list[str] = []
     buffer = SentenceBuffer(max_chars=limits["max_chars_per_sentence"], soft_split=False)
-    failure = {"reason": "approved_stream", "stopped": False}
+    fifo = _CandidateFIFO()
+    reader_stop = threading.Event()
+    counts = {"read": 0, "approved": 0, "sent": 0}
+    state = {"terminal": None, "duplicate_skip": None}
+
+    def stopped(reason):
+        if state["terminal"] is None:
+            state["terminal"] = reason
+
+    def reader_cancelled():
+        return bool(cancelled()) or reader_stop.is_set()
 
     def advice_violation(sentences):
         return runtime.policy and style.get("allow_advice") is False and any(
             re.match(r"^(?:你可以(?!(?:接着|继续|慢慢)(?:说|讲))|你(?:应该|不妨|最好)|我建议|建议你|试着|不如先)",
                      s.strip()) for s in sentences)
 
-    def release(sentence):
-        if failure["stopped"]:
-            return False
-        sentence = sentence.strip() if isinstance(sentence, str) else ""
-        if not sentence:
-            return True
-        # P0-04: only a hard sentence end with closed quotes/brackets may be
-        # reviewed and sent to captions/TTS. Soft punctuation fragments wait.
-        if not is_stable_sentence(sentence):
-            failure.update(reason="unstable_boundary", stopped=True)
-            return False
-        # Sentence-level duplicate: skip only the duplicate candidate and keep
-        # scanning later sentences. Only an entirely duplicate turn falls back.
-        current_key = _loose_duplicate_key(sentence)
-        delivered_keys = {_loose_duplicate_key(item) for item in delivered}
-        if (current_key in delivered_keys
-                or (not repeat_requested and current_key in recent_sentence_keys)):
-            failure["reason"] = "turn_style"
-            return True
-        candidate = {"intent": intent, "sentences": [*delivered, sentence],
-                     "voice_style": voice_style, "memory_draft": None}
-        sentences = candidate["sentences"]
-        if len(sentences) > max_sentences or _invalid_candidate(candidate, prefix_limits):
-            failure.update(reason="invalid_structure", stopped=True)
-            return False
-        if _capability_denial(candidate):
-            _log_capability_block(candidate, "stream")
-            failure.update(reason="capability_denial", stopped=True)
-            return False
-        if _hard_violation(candidate):
-            failure.update(reason="hard_boundary", stopped=True)
-            return False
-        if sum(_question_count(s) for s in sentences) > style["max_questions"]:
-            failure.update(reason="turn_style", stopped=True)
-            return False
-        if advice_violation(sentences):
-            failure.update(reason="turn_style", stopped=True)
-            return False
-        if any(_question_count(s) and _norm(s).strip(_TRAILING_MARKS) in previous_questions
-               for s in sentences):
-            failure.update(reason="turn_style", stopped=True)
-            return False
-        if echoes and any(_norm(s).strip(_TRAILING_MARKS) in echoes for s in sentences):
-            failure.update(reason="turn_style", stopped=True)
-            return False
-        reply_text = _norm("".join(sentences))
-        repeated_from = next((source for text, source in reversed(recent_pairs)
-                              if text == reply_text), None)
-        if (not repeat_requested and repeated_from is not None
-                and repeated_from != current_input):
-            failure.update(reason="turn_style", stopped=True)
-            return False
-        review_context = {**context, "streaming": {
-            "index": len(delivered),
-            "delivered": list(delivered),
-            "current": sentence,
-            "sentences": list(sentences),
-        }}
-        try:
-            approved = runtime.review(review_context, candidate)
-        except TurnCancelled:
-            raise
-        except Exception:
-            _checkpoint(cancelled)
-            approved = False
-        _checkpoint(cancelled)
-        if approved is not True:
-            failure.update(reason="review_rejected", stopped=True)
-            return False
-        delivered.append(sentence)
-        # P0-03: only approved text may be exposed to the client delta stream.
-        delta_sink = hooks.get("delta")
-        if delta_sink:
-            delta_sink(sentence)
-        sink = hooks.get("sentence")
-        if sink:
-            sink(sentence, voice_style)
-        return True
+    def tail_bytes():
+        return len(buffer.pending().encode("utf-8"))
 
-    stream = None
-    iterator = None
-    deadline_token = provider_deadline.set(deadline)
-    cancel_token = provider_cancelled.set(cancelled)
-    try:
-        if remaining(deadline) <= 0:
-            return fallback, "model_budget"
-        stream = runtime.stream_generate(context)
-        iterator = iter(stream)
+    def reader_main():
+        d_token = provider_deadline.set(deadline)
+        c_token = provider_cancelled.set(reader_cancelled)
+        error = None
+        stream = None
+        iterator = None
         try:
-            while not failure["stopped"]:
-                _checkpoint(cancelled)
+            stream = runtime.stream_generate(context)
+            iterator = iter(stream)
+            eof = False
+            while True:
+                if cancelled():
+                    error = "cancelled"
+                    break
+                if reader_stop.is_set():
+                    break
                 if remaining(deadline) <= 0:
-                    failure["reason"] = "model_budget" if not delivered else "stream_partial"
+                    error = "generation_timeout"
                     break
                 try:
                     delta = next(iterator)
                 except StopIteration:
+                    eof = True
                     break
-                _checkpoint(cancelled)
+                except ProviderRequestCancelled:
+                    error = "cancelled" if cancelled() else (
+                        None if reader_stop.is_set() else "provider_error")
+                    break
+                except TimeoutError:
+                    if cancelled():
+                        error = "cancelled"
+                    elif reader_stop.is_set():
+                        error = None
+                    else:
+                        error = "generation_timeout"
+                    break
+                except Exception:
+                    if cancelled():
+                        error = "cancelled"
+                    elif reader_stop.is_set():
+                        error = None
+                    else:
+                        error = "provider_error"
+                    break
+                if cancelled():
+                    error = "cancelled"
+                    break
+                if reader_stop.is_set():
+                    break
                 if not isinstance(delta, str):
-                    raise ValueError("stream delta must be text")
+                    error = "provider_error"
+                    break
                 if not delta:
                     continue
                 model_delta = hooks.get("model_delta")
                 if model_delta:
-                    model_delta(delta)
-                for sentence in buffer.feed(delta):
-                    if not release(sentence):
+                    try:
+                        model_delta(delta)
+                    except Exception:
+                        error = "provider_error"
                         break
-                    if len(delivered) >= max_sentences:
-                        failure["stopped"] = True
+                try:
+                    pieces = buffer.feed(delta)
+                except Exception:
+                    error = "provider_error"
+                    break
+                overflow = False
+                for sentence in pieces:
+                    counts["read"] += 1
+                    if not fifo.put(sentence, tail_bytes(), cancelled):
+                        overflow = True
                         break
-            if not failure["stopped"]:
-                _checkpoint(cancelled)
-                for sentence in buffer.flush():
-                    if not release(sentence):
-                        break
-                    if len(delivered) >= max_sentences:
-                        failure["stopped"] = True
-                        break
-            if failure["stopped"] and iterator is not None:
+                if overflow:
+                    error = fifo.error()
+                    break
+                if not fifo.check_tail(tail_bytes(), cancelled):
+                    error = fifo.error()
+                    break
+            if eof and error is None and not reader_stop.is_set():
+                if cancelled():
+                    error = "cancelled"
+                else:
+                    try:
+                        tail_sentences = buffer.flush()
+                    except Exception:
+                        tail_sentences = []
+                        error = "provider_error"
+                    if error is None:
+                        for sentence in tail_sentences:
+                            counts["read"] += 1
+                            if not fifo.put(sentence, 0, cancelled):
+                                error = fifo.error()
+                                break
+        except Exception:
+            if not reader_stop.is_set() and not cancelled():
+                error = "provider_error"
+        finally:
+            if iterator is not None:
                 close = getattr(iterator, "close", None)
                 if close:
                     try:
                         close()
                     except Exception:
                         pass
-        except TurnCancelled:
-            raise
-        except Exception:
+            if stream is not None and stream is not iterator:
+                close = getattr(stream, "close", None)
+                if close:
+                    try:
+                        close()
+                    except Exception:
+                        pass
+            fifo.finish(error)
+            provider_cancelled.reset(c_token)
+            provider_deadline.reset(d_token)
+
+    outcome_reply = None
+    outcome_reason = None
+    outcome_complete = False
+    deadline_token = provider_deadline.set(deadline)
+    cancel_token = provider_cancelled.set(cancelled)
+    reader = None
+    try:
+        if remaining(deadline) <= 0:
+            outcome_reply, outcome_reason = fallback, "generation_timeout"
+        else:
+            reader = threading.Thread(
+                target=reader_main, daemon=True,
+                name=f"stream-reader-{context.get('turn_id', 'turn')}")
+            reader.start()
+            while True:
+                _checkpoint(cancelled)
+                sentence = fifo.take(cancelled)
+                if sentence is None:
+                    break
+                sentence = sentence.strip() if isinstance(sentence, str) else ""
+                if not sentence:
+                    continue
+                # P0-04: only a hard sentence end with closed quotes/brackets may be
+                # reviewed and sent to captions/TTS. Soft punctuation fragments wait.
+                if not is_stable_sentence(sentence):
+                    stopped("unstable_boundary")
+                    break
+                # Sentence-level duplicate: skip only the duplicate candidate and keep
+                # scanning later sentences. Only an entirely duplicate turn falls back.
+                current_key = _loose_duplicate_key(sentence)
+                delivered_keys = {_loose_duplicate_key(item) for item in delivered}
+                if (current_key in delivered_keys
+                        or (not repeat_requested and current_key in recent_sentence_keys)):
+                    state["duplicate_skip"] = "turn_style"
+                    continue
+                candidate = {"intent": intent, "sentences": [*delivered, sentence],
+                             "voice_style": voice_style, "memory_draft": None}
+                sentences = candidate["sentences"]
+                if len(sentences) > max_sentences or _invalid_candidate(candidate, prefix_limits):
+                    stopped("invalid_structure")
+                    break
+                if _capability_denial(candidate):
+                    _log_capability_block(candidate, "stream")
+                    stopped("capability_denial")
+                    break
+                if _hard_violation(candidate):
+                    stopped("hard_boundary")
+                    break
+                if sum(_question_count(s) for s in sentences) > style["max_questions"]:
+                    stopped("turn_style")
+                    break
+                if advice_violation(sentences):
+                    stopped("turn_style")
+                    break
+                if any(_question_count(s) and _norm(s).strip(_TRAILING_MARKS) in previous_questions
+                       for s in sentences):
+                    stopped("turn_style")
+                    break
+                if echoes and any(_norm(s).strip(_TRAILING_MARKS) in echoes for s in sentences):
+                    stopped("turn_style")
+                    break
+                reply_text = _norm("".join(sentences))
+                repeated_from = next((source for text, source in reversed(recent_pairs)
+                                      if text == reply_text), None)
+                if (not repeat_requested and repeated_from is not None
+                        and repeated_from != current_input):
+                    stopped("turn_style")
+                    break
+                # 审核前后均查剩余预算及取消；预算相等（remaining <= 0）视作到期。
+                _checkpoint(cancelled)
+                if remaining(deadline) <= 0:
+                    stopped("review_timeout")
+                    break
+                review_context = {**context, "streaming": {
+                    "index": len(delivered),
+                    "delivered": list(delivered),
+                    "current": sentence,
+                    "sentences": list(sentences),
+                }}
+                review_failure = None
+                try:
+                    approved = runtime.review(review_context, candidate)
+                except TurnCancelled:
+                    raise
+                except Exception as exc:
+                    if cancelled():
+                        raise TurnCancelled()
+                    if isinstance(exc, ProviderRequestCancelled):
+                        raise TurnCancelled()
+                    if isinstance(exc, TimeoutError):
+                        review_failure = "review_timeout"
+                    else:
+                        review_failure = "provider_error"
+                    approved = None
+                _checkpoint(cancelled)
+                if remaining(deadline) <= 0:
+                    stopped("review_timeout")
+                    break
+                if review_failure is not None:
+                    stopped(review_failure)
+                    break
+                if approved is not True:
+                    stopped("review_reject")
+                    break
+                delivered.append(sentence)
+                counts["approved"] += 1
+                # P0-03: only approved text may be exposed to the client delta stream.
+                delta_sink = hooks.get("delta")
+                if delta_sink:
+                    delta_sink(sentence)
+                sink = hooks.get("sentence")
+                if sink:
+                    sink(sentence, voice_style)
+                counts["sent"] += 1
+                if len(delivered) >= max_sentences:
+                    break
             _checkpoint(cancelled)
-            failure["reason"] = "stream_partial" if delivered else "provider_failure"
-            failure["stopped"] = True
-        _checkpoint(cancelled)
-        if not delivered:
-            reason = failure["reason"]
-            if reason in ("approved_stream", "stream_partial"):
-                reason = "provider_failure"
-            return fallback, reason
-        reason = failure["reason"]
-        if reason not in ("stream_partial", "model_budget"):
-            reason = "approved_stream"
-        if mode == EXTENDED and reason == "approved_stream":
-            total = sum(len(value) for value in delivered)
-            if len(delivered) < limits["min_sentences"] or total < limits["min_total_chars"]:
-                reason = "stream_partial"
-        result = {"intent": intent, "sentences": list(delivered),
-                  "voice_style": voice_style, "memory_draft": None}
-        return result, reason
+            reason = state["terminal"] or fifo.error() or "approved_stream"
+            if not delivered:
+                if reason == "approved_stream":
+                    reason = state["duplicate_skip"] or "provider_error"
+                outcome_reply, outcome_reason, outcome_complete = fallback, reason, False
+            else:
+                if mode == EXTENDED and reason == "approved_stream":
+                    total = sum(len(value) for value in delivered)
+                    if (len(delivered) < limits["min_sentences"]
+                            or total < limits["min_total_chars"]):
+                        reason = "stream_partial"
+                outcome_reply = {"intent": intent, "sentences": list(delivered),
+                                 "voice_style": voice_style, "memory_draft": None}
+                outcome_reason = reason
+                outcome_complete = reason == "approved_stream"
+    except TurnCancelled:
+        outcome_reason = "cancelled"
+        outcome_complete = False
+        raise
     finally:
+        reader_stop.set()
+        fifo.close()
+        if reader is not None:
+            reader.join(timeout=_STREAM_READER_JOIN_SECONDS)
+            if reader.is_alive():
+                logger.warning("stream_reader_join_timeout turn_id=%s",
+                               context.get("turn_id"))
         provider_cancelled.reset(cancel_token)
         provider_deadline.reset(deadline_token)
-        if stream is not None:
-            close = getattr(stream, "close", None)
-            if close:
-                try:
-                    close()
-                except Exception:
-                    pass
+        summary = {
+            "reason": outcome_reason or ("cancelled" if cancelled() else "provider_error"),
+            "complete": bool(outcome_complete),
+            "read": counts["read"],
+            "approved": counts["approved"],
+            "sent": counts["sent"],
+            "cleared": fifo.cleared,
+            "peak_items": fifo.peak_items,
+            "peak_bytes": fifo.peak_bytes,
+            "budget_exhausted": remaining(deadline) <= 0,
+            "mode": mode,
+        }
+        hooks["_summary"] = summary
+        report = hooks.get("summary")
+        if report:
+            try:
+                report(dict(summary))
+            except Exception:
+                logger.exception("stream summary hook 失败，已忽略")
+        logger.info("stream_summary %s", json.dumps(summary, ensure_ascii=False, sort_keys=True))
+    return outcome_reply, outcome_reason
 
 
 def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode=BRIEF,
@@ -3287,7 +3669,7 @@ def _same_presentation(name, requested):
     return bool(known and query and known["occurrence"] == query["occurrence"] and known["event"].endswith(query["event"]))
 
 
-def _schedule_fact_reply(ctx, text):
+def _schedule_fact_reply(ctx, text, sources=None):
     """Resolve only explicit event/date/assignment questions against the same bounded service history."""
     query = _norm(text).strip(_TRAILING_MARKS)
     parts = re.split(r"[,，。;；]", query)
@@ -3298,7 +3680,7 @@ def _schedule_fact_reply(ctx, text):
     history = _current_history(ctx, text, limit=SERVICE_HISTORY_LIMIT)
     if not role_query:
         event = _schedule_subject(query, history)
-        return _day_reply(event, history) if event else None
+        return _day_reply(event, history, sources) if event else None
     prefix = parts[-1][:role_query.start()]
     if prefix and not re.fullmatch(rf"(?:那|那么|请问|到底|最后|是|由|之前|刚才|{_PRESENTATION.pattern})+", prefix):
         return None
@@ -3382,13 +3764,15 @@ def _schedule_fact_reply(ctx, text):
             return None
         return _reply("clarify", "check_in", "你想核对的是哪一次安排？")
     event, people = next(iter(names.items()))
-    day = _recalled_weekday(event, history) if asks_day else None
+    day, day_source = _recalled_weekday_detail(event, history) if asks_day else (None, None)
     person = next(iter(people)) if len(people) == 1 else None
     if person:
         known = f"{'你' if person == '我' else person}讲{part}"
         words = f"{day}，{known}。" if day else (f"{known}，日期还没确认。" if asks_day else f"{known}。")
     else:
         words = (f"日期是{day}，" if day else "") + f"谁讲{part}还没确认。"
+    if day_source and sources is not None:
+        sources.append(day_source)
     return _reply("reflect", "neutral", words)
 
 
@@ -3426,6 +3810,10 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
     history = _current_history(ctx, text)
     mode = reply_mode(text)
     route = _final_route(ctx, text, _current_history(ctx, text, limit=12))
+    # The transport uses the final route to keep quiet turns text-only and to
+    # carry active safety context into the next turn.  Derived per-turn state;
+    # never inherited by the next turn's fresh context.
+    ctx["_final_route"] = route
     archived = _archived_context(ctx, text) if route in ("listen", "practice", "clarify", "recall") else {
         "history": [], "summary": [],
     }
@@ -3452,20 +3840,51 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         ]
         current = ctx.get("history", ())
         recall_ctx = {**ctx, "history": [*earlier, *current[-40:]]} if earlier else ctx
-        fact_reply = _schedule_fact_reply(recall_ctx, text)
+        fact_sources = []
+        fact_reply = _schedule_fact_reply(recall_ctx, text, sources=fact_sources)
         if fact_reply is not None:
             outcome = _gate(fact_reply, runtime.policy)
             _checkpoint(cancelled)
             _record_decision(runtime, "recall")
-            trace_decision(ctx, started, "recall", "recall", outcome, None, evidence=evidence)
+            fact_evidence = [*evidence]
+            seen_ids = {ctx.get("turn_id")}
+            for source_id in fact_sources:
+                if source_id and source_id not in seen_ids:
+                    seen_ids.add(source_id)
+                    fact_evidence.append({"type": "user_turn", "id": source_id})
+            trace_decision(ctx, started, "recall", "recall", outcome, None,
+                           evidence=fact_evidence)
             _checkpoint(cancelled)
             return outcome
     # Safety replies bypass model and store, so that unrelated failures cannot
     # delay time-sensitive language. Exact retrieval is similarly deterministic.
     needs_memories = route in ("listen", "practice", "clarify", "recall")
     memories, readable = _read_for_reply(ctx) if needs_memories else ([], True)
+    pending_draft = memory_intent.pending_draft_request(text)
+    session_action = (memory_intent.session_address_action(text)
+                      if route in ("listen", "practice", "clarify") else None)
+    effective_address = ctx.get("session_address")
+    paused_address = ctx.get("session_paused_address")
+    if session_action is not None:
+        op, name = session_action
+        if op == "set":
+            effective_address = name
+            if paused_address == name:
+                paused_address = None
+        else:
+            effective_address = None
+            paused_address = name
+    if route in ("listen", "practice", "clarify") and (
+            effective_address or paused_address):
+        memories = _session_scoped_memories(memories, effective_address, paused_address)
     fallback = _fallback(route, text, memories, readable, history)
+    if route == "listen" and session_action is not None:
+        op, name = session_action
+        line = (f"好，这次聊天里我就叫你{name}。" if op == "set"
+                else "好，这次聊天里我不这么叫你。")
+        fallback = _reply("listen", "gentle", line)
     outcome, reason = fallback, route
+    streamed = 0
     strategy = None
     if route in ("listen", "practice", "clarify"):
         summary_record = _read_summary_for_reply(ctx)
@@ -3495,6 +3914,11 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         rate = _resolved_rate(ctx, text, memories)
         strategy = reply_strategy(text, route, style, rate, style.get("delivery_hint"))
         selected = _select_memories(memories, text)
+        if effective_address:
+            override = {"kind": "preference", "text": f"叫我{effective_address}。"}
+            selected = [override, *[
+                item for item in selected if item.get("text") != override["text"]
+            ]][:3]
         evidence.extend({"type": "confirmed_memory", "id": item["memory_id"]}
                         for item in selected if item.get("memory_id"))
         context = {"text": text, "route": route, "history": history,
@@ -3515,15 +3939,28 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                        "current_turn_voice_degraded": bool(ctx.get("tts_degraded", False)),
                    },
                    "background": {"speech_rate": rate}}
+        profile = role_profile(ctx.get("role"))
+        if profile is not None:
+            context["role"] = profile
+        if effective_address:
+            context["session_address"] = effective_address
+        if paused_address:
+            context["session_paused_address"] = paused_address
+        if pending_draft:
+            context["pending_draft_request"] = True
         if archived["history"] or archived["summary"]:
             context["archived_evidence"] = archived
         earlier = _earlier_user_turns(ctx, text)
         if earlier:
             context["earlier_user_turns"] = earlier
+        stream_hooks = (None if pending_draft
+                        else (ctx.get("_stream_hooks") if isinstance(ctx.get("_stream_hooks"), dict) else None))
         outcome, reason = _candidate_result(runtime, context, fallback, cancelled,
                                             ctx.get("provider_deadline"), mode=mode,
-                                            stream_hooks=ctx.get("_stream_hooks") if isinstance(ctx.get("_stream_hooks"), dict) else None)
-        if reason == "capability_denial" and route not in SAFETY_ROUTES:
+                                            stream_hooks=stream_hooks)
+        stream_summary = stream_hooks.get("_summary") if isinstance(stream_hooks, dict) else None
+        streamed = int(stream_summary.get("sent", 0)) if isinstance(stream_summary, dict) else 0
+        if reason == "capability_denial" and route not in SAFETY_ROUTES and not streamed:
             # The model insisted on a false capability self-description even
             # after correction. Never send it to captions/TTS; use a local safe
             # line that describes only the actual current degradation state.
@@ -3535,28 +3972,38 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                 line = "我在听，你接着说。"
             outcome = _avoid_repeated_fallback(
                 {**outcome, "sentences": [line], "memory_draft": None}, history)
-        elif (reason in ("provider_failure", "model_budget")
+        elif (reason in ("provider_failure", "model_budget", "generation_timeout",
+                         "provider_error", "review_timeout", "buffer_limit")
+                and not streamed
                 and outcome["sentences"] == ["我在听。"]
                 and _last_reply_is_degraded(history)):
             # 第一次故障保留预审短句；连续故障必须明确说明并轮换，不能 A/B/A/B。
             outcome = {**outcome, "sentences": [_recovery_reply(history)]}
-        elif reason not in ("approved", "approved_stream") and route not in SAFETY_ROUTES:
+        elif (reason not in ("approved", "approved_stream")
+              and not streamed and route not in SAFETY_ROUTES):
             # P0-05: fixture/review_unavailable/provider_failure/soft-boundary and
             # other non-approved fallbacks share the same anti-repeat guard.
-            # Streaming approved sentences were already reviewed/released one by
-            # one; never rewrite them after TTS/captions were emitted.
+            # Streaming sentences already released through hooks were reviewed and
+            # sent one by one; never rewrite that delivered prefix afterwards.
             outcome = _avoid_repeated_fallback(outcome, history)
     # Approved safety text is validated at startup; everything else passes the
     # same structural gate as model output, including the correction echo.
-    # A fallback is always brief, even when the turn asked for extended.
-    if route not in SAFETY_ROUTES:
+    # A fallback is always brief, even when the turn asked for extended. A
+    # streamed reply with delivered sentences was already gated sentence by
+    # sentence under the same mode/approved list; never re-validate it with the
+    # brief limits or append a fallback sentence (bug 07).
+    if route not in SAFETY_ROUTES and not streamed:
         outcome = _gate(outcome, _limits(runtime.policy,
-                                         mode if reason == "approved" else BRIEF))
+                                         mode if reason in ("approved", "approved_stream") else BRIEF))
     _checkpoint(cancelled)
     _record_decision(runtime, reason)
-    provider = getattr(runtime.generate, "__self__", None)
-    model = getattr(provider, "model", "configured_adapter" if runtime.generate else None)
-    trace_decision(ctx, started, route, reason, outcome, model if reason == "approved" else None,
+    active = (runtime.stream_generate if reason == "approved_stream" else runtime.generate)
+    provider = getattr(active, "__self__", None)
+    model = getattr(provider, "model", "configured_adapter" if active is not None else None)
+    trace_decision(ctx, started, route, reason, outcome,
+                   model if reason in ("approved", "approved_stream") else None,
                    strategy=strategy, evidence=evidence)
     _checkpoint(cancelled)
+    if session_action is not None:
+        ctx["_session_address_change"] = session_action
     return outcome

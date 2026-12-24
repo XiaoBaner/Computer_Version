@@ -370,11 +370,16 @@ export function createEmotionTracker({
 
     let sorted = null;
     let weak = true;
+    let originMeta = null;
     if (lateLabels) {
       // 异步结果回来了：只要不过期就用它（这时不再重复请求）
       if (t_ms - lateLabels.t_ms <= lateMaxAgeMs) {
         sorted = lateLabels.sorted;
         weak = lateLabels.weak;
+        originMeta = {
+          frameSeq: lateLabels.frameSeq,
+          cameraEpoch: lateLabels.cameraEpoch,
+        };
       }
       lateLabels = null;
     } else if (labelDue) {
@@ -387,16 +392,28 @@ export function createEmotionTracker({
       ...(motion ? { temporalEvidence: motion.evidence } : {}),
     });
       if (scores && typeof scores.then === "function") {
-        // 真实 ONNX 的 run() 是异步的：记下请求时间，结果回来后存进 lateLabels，
+        // 真实 ONNX 的 run() 是异步的：记下请求时间与原始帧标识，结果回来后存进 lateLabels，
         // 由下一次 update 落库（帧循环不阻塞，过程量照常 12 Hz 输出）。
         const requestT = t_ms;
-        pendingRequest = { t_ms: requestT };
+        pendingRequest = {
+          t_ms: requestT,
+          frameSeq: extras.frameSeq,
+          cameraEpoch: extras.cameraEpoch,
+        };
         Promise.resolve(scores)
           .then((resolved) => {
             if (!pendingRequest || pendingRequest.t_ms !== requestT) return; // 已被更新的请求取代
+            const requestMeta = pendingRequest;
             pendingRequest = null;
             const computed = scoresToSorted(fuseClipLK(resolved, quality === "good" && extras.lkClip, requestT));
-            if (computed) lateLabels = { t_ms: requestT, ...computed };
+            if (computed) {
+              lateLabels = {
+                t_ms: requestT,
+                frameSeq: requestMeta.frameSeq,
+                cameraEpoch: requestMeta.cameraEpoch,
+                ...computed,
+              };
+            }
           })
           .catch((error) => {
             pendingRequest = null;
@@ -553,6 +570,9 @@ export function createEmotionTracker({
       head,
       mouth,
       quality_heartbeat: qualityHeartbeat,
+      // 异步标签的原始帧世代/帧序：主线程/Worker 用它组装 model_result 的迟到校验
+      ...(originMeta && originMeta.frameSeq !== undefined ? { origin_frame_seq: originMeta.frameSeq } : {}),
+      ...(originMeta && originMeta.cameraEpoch !== undefined ? { origin_camera_epoch: originMeta.cameraEpoch } : {}),
       ...(motion ? { temporal: motion.evidence, temporal_events: completed.splice(0) } : {}),
     };
   }

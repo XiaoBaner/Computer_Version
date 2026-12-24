@@ -5,9 +5,12 @@
 import { sceneTrack } from '../sound-room.mjs';
 import { composeLetter, showLetter } from '../room-moments.mjs';
 import { names as SCENE_LABELS } from '../scenery.mjs';
+import { computeMixTargets } from './audio-mix.mjs';
+import { sanitizeEnvironment } from './context-whitelist.mjs';
 
 const STATE_KEY = 'psyche.life.objects.v1';
 const LAST_LETTER_KEY = 'psyche.life.lastLetter.v1';
+const SAVED_LETTER_KEY = 'psyche-saved-letter';
 
 // 14 scene profiles: ambience bed, wind layer, background-music level/filter.
 export const SCENE_PROFILES = Object.freeze({
@@ -76,7 +79,7 @@ export function reduceLifeState(prev, def, action = {}) {
       break;
     case 'room.lamp': case 'lake.lamp':
       item.state = pressed ? 'on' : 'off';
-      if (id === 'room.lamp') state.flags.lampLit = pressed;
+      state.flags.lampLit = pressed;
       state.events.push({ id, type: 'lamp-' + item.state, at });
       break;
     case 'room.record': case 'desk.record':
@@ -150,6 +153,7 @@ export function initSceneLife() {
   let engineState = 'idle';
   let engineError = '';
   let lastLetter = null;
+  let suspendTimer = 0;
 
   function mixSnapshot() {
     const profile = profileFor(sceneKey);
@@ -158,17 +162,29 @@ export function initSceneLife() {
     const ambientV = clamp((s.ambientVolume ?? 60) / 100, 0, 1) * (s.ambientEnabled === false ? 0 : 1);
     const musicV = clamp((s.musicVolume ?? 50) / 100, 0, 1) * (s.musicEnabled === false ? 0 : 1);
     const duck = ducking ? 0.35 : 1;
-    const recordBoost = sceneKey === 'room'
-      ? (userMusicOn === true ? 1.7 : userMusicOn === false ? 0 : 1) : 1;
+    // One shared turntable state across all 14 scenes: initial auto=1,
+    // explicitly playing=1.7, explicitly stopped=0; stopped never resumes on scene switch.
+    const recordBoost = userMusicOn === true ? 1.7 : userMusicOn === false ? 0 : 1;
+    const targets = computeMixTargets(s);
+    // ambienceGain/musicGain stay pre-master source targets (the master node
+    // scales the buses once); *GainEffective fields expose the audible result.
     return {
       scene: sceneKey,
       ambience: profile.ambience,
       legacyTrack: profile.legacyTrack,
       filter: profile.filter,
-      masterGain: masterV,
-      ambienceGain: +(0.34 * ambientV * duck).toFixed(4),
+      masterGain: targets.masterGain,
+      ambienceGain: +((targets.ambientSourceGain) * duck).toFixed(4),
+      ambienceGainEffective: +(targets.ambientGain * duck).toFixed(4),
       windGain: +(profile.wind * ambientV * duck).toFixed(4),
-      musicGain: +(profile.music * musicV * duck * recordBoost).toFixed(4),
+      windGainEffective: +(profile.wind * ambientV * targets.masterGain * duck).toFixed(4),
+      musicGain: +Math.min(1, profile.music * musicV * duck * recordBoost).toFixed(4),
+      musicGainEffective: +Math.min(1, targets.masterGain * profile.music * musicV * duck * recordBoost).toFixed(4),
+      fxSourceGain: targets.fxSourceGain,
+      fxGain: targets.fxGain,
+      voiceGain: targets.voiceGain,
+      previewGain: targets.previewGain,
+      ambientEnabled: targets.ambientEnabled,
       ducking,
       recordBoost,
       engineState,
@@ -286,9 +302,10 @@ export function initSceneLife() {
     if (!buffer) return false;
     const source = ctx.createBufferSource(); source.buffer = buffer;
     const gain = ctx.createGain();
-    const s = settings || {};
-    gain.gain.value = clamp((s.masterVolume ?? 100) / 100, 0, 1)
-      * clamp((s.ambientVolume ?? 60) / 100, 0, 1) * 0.75;
+    // fxBus feeds the master node, so the per-click source gain must not
+    // include master again; it follows the ambient level/enable switch.
+    const targets = computeMixTargets(settings || {});
+    gain.gain.value = targets.fxSourceGain;
     source.connect(gain).connect(fxBus); source.start();
     return true;
   }
@@ -309,9 +326,32 @@ export function initSceneLife() {
     noteTimer = setTimeout(() => { if (noteEl) noteEl.hidden = true; }, 1900);
   }
 
+  function syncRecordButtons() {
+    const on = lifeState.flags.musicOn === true;
+    for (const btn of document.querySelectorAll('.life-object[data-id="room.record"], .desk-item[data-desk="record"]')) {
+      btn.classList.toggle('playing', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+  }
   function setScene(key, { immediate = false } = {}) {
-    if (SCENE_PROFILES[key]) sceneKey = key;
-    if (sceneKey !== 'room') userMusicOn = null;
+    if (SCENE_PROFILES[key]) {
+      const prev = sceneKey;
+      if (prev !== key) {
+        // Per-scene isolation: old scene's lamp/tea/object states never leak
+        // into the new scene context. Music playback state persists across
+        // scenes (U072: stopped stays stopped), and the user's local note stays.
+        const keep = {
+          musicOn: !!lifeState.flags.musicOn,
+          musicPlayed: !!lifeState.flags.musicPlayed,
+          note: lifeState.flags.note,
+          includeNote: !!lifeState.flags.includeNote,
+        };
+        lifeState = { objects: {}, flags: keep, events: lifeState.events.slice(-40) };
+        persistState();
+      }
+      sceneKey = key;
+      syncRecordButtons();
+    }
     return applyMix(immediate);
   }
 
@@ -354,7 +394,7 @@ export function initSceneLife() {
       case 'room.tea': case 'desk.tea':
         playFx('tea'); message = '茶还温着，慢慢来。'; break;
       case 'room.record': case 'desk.record':
-        userMusicOn = playing; applyMix(false);
+        userMusicOn = playing; applyMix(false); syncRecordButtons();
         message = playing ? '唱片开始转动 · 窗边琴声' : '唱片停下了'; break;
       case 'room.cat':
         message = '呼噜呼噜…它翻了个身。'; break;
@@ -374,7 +414,16 @@ export function initSceneLife() {
     if (message) lifeNote(message, def);
   }
 
-  function buildLetter({ turns = 0, messages = [] } = {}) {
+  function resolveLetterSource(source) {
+    if (source && typeof source === 'object' && typeof source.roleName === 'string' && source.roleName) {
+      return { roleId: typeof source.roleId === 'string' ? source.roleId : '', roleName: source.roleName };
+    }
+    const roleId = (window.__psycheRole && window.__psycheRole()) || '';
+    const roleName = (window.__psycheRoleName && window.__psycheRoleName()) || '助手';
+    return { roleId, roleName };
+  }
+
+  function buildLetter({ turns = 0, messages = [], source = null } = {}) {
     const flags = lifeState.flags || {};
     const baseLines = composeLetter({
       turns,
@@ -389,38 +438,96 @@ export function initSceneLife() {
     if (flags.envelopeOpened && !flags.note) extra.push('信封已经被你拆开过一次，回信一直放在桌上。');
     const userTurns = messages.filter((m) => m.role === 'user').length;
     const lines = [baseLines[0], extra[0], ...(extra[1] ? [extra[1]] : []), ...(extra[2] ? [extra[2]] : []), ...baseLines.slice(1)];
-    return { lines, turns: userTurns || turns, scene: sceneKey, flags: { ...flags }, discovered: [...discovered] };
+    // Never retain a copy of the note text in the letter object: only the
+    // explicitly included lines (when includeNote is checked) may contain it.
+    return {
+      lines, turns: userTurns || turns, scene: sceneKey, source: resolveLetterSource(source),
+      flags: { tea: !!flags.tea, music: !!(flags.musicPlayed || flags.musicOn), noteIncluded: !!(flags.note && flags.includeNote) },
+    };
   }
 
   function setNote(text, include) {
     const note = String(text || '').trim().slice(0, 80);
     lifeState.flags.note = note;
     lifeState.flags.includeNote = !!(note && include);
+    // Editing/unchecking the note invalidates any unsaved preview/export source.
+    lastLetter = null;
+    document.querySelectorAll('dialog.letter-wrap').forEach((dialog) => {
+      try { dialog.close(); } catch (error) {}
+      try { dialog.remove(); } catch (error) {}
+    });
     lifeState.events.push({ id: 'desk.memo', type: note ? 'memo-written' : 'memo-cleared', at: Date.now() });
     window.__psycheTelemetry?.log('object', 'memo', { chars: note.length, include: !!include });
     return note;
   }
 
+  function safeStoredLines(stored) {
+    let lines = Array.isArray(stored?.lines) ? stored.lines.map(String) : [];
+    const flags = stored && typeof stored.flags === 'object' && stored.flags ? stored.flags : {};
+    const hiddenNote = typeof flags.note === 'string' ? flags.note.trim() : '';
+    // Legacy records may hide an unselected note. It was never authorized for
+    // display, so strip note-bearing lines and never carry flags forward.
+    if (hiddenNote && flags.includeNote !== true) {
+      lines = lines.filter((line) => !line.includes(hiddenNote));
+    }
+    return lines;
+  }
+  function storedLetter(kind) {
+    const key = kind === 'saved' ? SAVED_LETTER_KEY : LAST_LETTER_KEY;
+    let raw = null;
+    try { raw = localStorage.getItem(key); } catch (error) { return null; }
+    if (raw == null) return null;
+    try {
+      const stored = JSON.parse(raw);
+      const lines = safeStoredLines(stored);
+      if (lines.length) return { ...stored, lines };
+      return { broken: true, lines: [], turns: 0 };
+    } catch (error) {
+      return { broken: true, lines: [], turns: 0 };
+    }
+  }
+  function sanitizeStoredLetter(letter) {
+    const src = resolveLetterSource(letter && letter.source);
+    // Allowed local card fields only: version, display lines, current scene, share count.
+    return {
+      version: 2, lines: (letter?.lines || []).map(String), turns: Number(letter?.turns || 0),
+      scene: letter?.scene || sceneKey, source: { roleId: src.roleId, roleName: src.roleName },
+    };
+  }
+  function saveCurrentLetter(letter = lastLetter) {
+    if (!letter || !Array.isArray(letter.lines) || !letter.lines.length) return false;
+    try {
+      const clean = sanitizeStoredLetter(letter);
+      localStorage.setItem(SAVED_LETTER_KEY, JSON.stringify(clean));
+      const readBack = JSON.parse(localStorage.getItem(SAVED_LETTER_KEY) || 'null');
+      if (!readBack || JSON.stringify(readBack.lines) !== JSON.stringify(clean.lines)
+          || Number(readBack.turns) !== clean.turns) return false;
+      window.__psycheTelemetry?.log('letter', 'saved', { turns: Number(letter.turns || 0), lines: letter.lines.length });
+      return true;
+    } catch (error) { return false; }
+  }
   function previewLetter() {
     const messages = (typeof window.__psycheConversation === 'function' && window.__psycheConversation()) || [];
     const turns = messages.filter((m) => m.role === 'user').length;
     const built = buildLetter({ turns, messages });
     lastLetter = built;
-    showLetter(built.lines, built.turns);
+    // Preview is memory-only: no localStorage write until explicit save.
+    showLetter(built.lines, built.turns, built.source, { onSave: () => saveCurrentLetter(built), needsOverwriteConfirm: () => !!storedLetter('saved') });
     lifeState.events.push({ id: 'desk.envelope', type: 'letter-opened', at: Date.now() });
     window.__psycheTelemetry?.log('letter', 'opened', { scene: sceneKey, turns: built.turns, lines: built.lines.length });
-    try { localStorage.setItem(LAST_LETTER_KEY, JSON.stringify(built)); } catch (error) {}
     return built;
   }
 
   function contextState() {
     const mix = mixSnapshot();
     const flags = lifeState.flags || {};
+    // Only finite current-scene object states; never note/letter contents,
+    // click counts, positions, engine paths or other scenes' objects.
     const states = Object.entries(lifeState.objects || {})
-      .filter(([, item]) => item && item.state)
+      .filter(([, item]) => item && typeof item.state === 'string' && item.state)
       .slice(0, 6)
-      .map(([id, item]) => id + ':' + item.state + (item.clicks ? 'x' + item.clicks : ''));
-    const parts = [
+      .map(([id, item]) => id + ':' + item.state);
+    const raw = [
       'scene=' + sceneKey,
       'ambience=' + mix.ambience,
       'wind=' + (mix.windGain > 0.15 ? 'breeze' : 'calm'),
@@ -428,44 +535,91 @@ export function initSceneLife() {
       'ducking=' + (mix.ducking ? 'on' : 'off'),
       'lamp=' + (flags.lampLit ? 'on' : 'off'),
       'tea=' + (flags.tea ? 'warm' : 'cold'),
-      'engine=' + engineState,
-    ];
-    if (states.length) parts.push('objects=' + states.join(','));
-    return parts.join(';').slice(0, 240);
+      ...(states.length ? ['objects=' + states.join(',')] : []),
+    ].join(';');
+    return sanitizeEnvironment(raw, sceneKey) || ('scene=' + sceneKey);
   }
 
   function finish(context = {}) {
     ended = true;
     clearTimeout(noteTimer);
+    clearTimeout(suspendTimer);
     if (noteEl) noteEl.hidden = true;
     if (ctx) {
       const now = ctx.currentTime;
       for (const bus of [ambientBus, musicBus, fxBus]) {
         if (bus) bus.gain.setTargetAtTime(0, now, 0.09);
       }
-      setTimeout(() => { try { ctx?.suspend(); } catch (error) {} }, 320);
+      suspendTimer = setTimeout(() => {
+        suspendTimer = 0;
+        try { ctx?.suspend(); } catch (error) {}
+      }, 320);
     }
     lastLetter = buildLetter(context);
-    try { localStorage.setItem(LAST_LETTER_KEY, JSON.stringify(lastLetter)); } catch (error) {}
+    // End-session letter is previewed in memory; only the explicit save button writes storage.
     return lastLetter.lines;
+  }
+
+  // Start a fresh page-level conversation without reloading: keep persisted
+  // object states and loaded audio buffers, clear session flags/letter/note.
+  function beginSession() {
+    ended = false;
+    clearTimeout(noteTimer);
+    clearTimeout(suspendTimer);
+    suspendTimer = 0;
+    if (noteEl) noteEl.hidden = true;
+    lifeState = { objects: lifeState.objects || {}, flags: {}, events: [] };
+    lastLetter = null;
+    ducking = false;
+    dialogueState = 'ready';
+    userMusicOn = null;
+    if (ctx) {
+      try { ctx.resume().catch(() => {}); } catch (error) {}
+    }
+    applyMix(true);
+    window.__psycheTelemetry?.log('session', 'new-conversation', { scene: sceneKey });
+    return true;
   }
 
   function showCurrentLetter() {
     if (!lastLetter) return false;
-    showLetter(lastLetter.lines, lastLetter.turns);
+    showLetter(lastLetter.lines, lastLetter.turns, lastLetter.source, { onSave: () => saveCurrentLetter(lastLetter), needsOverwriteConfirm: () => !!storedLetter('saved') });
+    return true;
+  }
+
+  function showStoredLetter(kind) {
+    const stored = storedLetter(kind);
+    if (!stored || stored.broken || !stored.lines.length) return false;
+    showLetter(stored.lines, stored.turns || 0, stored.source || resolveLetterSource(), {});
     return true;
   }
 
   function showLastLetter() {
-    try {
-      const stored = JSON.parse(localStorage.getItem(LAST_LETTER_KEY) || 'null');
-      if (stored && Array.isArray(stored.lines) && stored.lines.length) {
-        lastLetter = stored;
-        showLetter(stored.lines, stored.turns || 0);
-        return true;
-      }
-    } catch (error) {}
+    for (const kind of ['saved', 'legacy']) {
+      if (showStoredLetter(kind)) return true;
+    }
     return false;
+  }
+
+  function storedLetterInfo() {
+    const out = [];
+    for (const [kind, label] of [['saved', '已保存的回信'], ['legacy', '旧版回信']]) {
+      const stored = storedLetter(kind);
+      if (stored) out.push({ kind, label: stored.broken ? label + '（记录损坏）' : label, broken: !!stored.broken, turns: Number(stored.turns || 0), lines: stored.lines.length });
+    }
+    return out;
+  }
+
+  function clearStoredLetter(kind) {
+    const key = kind === 'saved' ? SAVED_LETTER_KEY : LAST_LETTER_KEY;
+    try { localStorage.removeItem(key); } catch (error) { return false; }
+    // Drop in-memory preview references and any open letter dialog for this entry.
+    lastLetter = null;
+    document.querySelectorAll('dialog.letter-wrap').forEach((dialog) => {
+      try { dialog.close(); } catch (error) {}
+      try { dialog.remove(); } catch (error) {}
+    });
+    return true;
   }
 
   const gesture = () => unlock();
@@ -473,6 +627,17 @@ export function initSceneLife() {
   document.addEventListener('keydown', gesture, { capture: true });
   window.addEventListener('pagehide', () => {
     if (ctx) { try { ctx.suspend(); } catch (error) {} }
+  });
+  window.addEventListener('storage', (event) => {
+    if (event.key !== SAVED_LETTER_KEY && event.key !== LAST_LETTER_KEY) return;
+    if (event.newValue == null) {
+      lastLetter = null;
+      document.querySelectorAll('dialog.letter-wrap').forEach((dialog) => {
+        try { dialog.close(); } catch (error) {}
+        try { dialog.remove(); } catch (error) {}
+      });
+      try { window.__psycheRenderProfile?.(); } catch (error) {}
+    }
   });
 
   setScene(sceneKey, { immediate: true });
@@ -483,7 +648,7 @@ export function initSceneLife() {
     mix: () => mixSnapshot(),
     state: () => ({
       objects: lifeState.objects, flags: { ...lifeState.flags }, events: [...lifeState.events],
-      engineState, engineError, unlocked, scene: sceneKey,
+      engineState, engineError, unlocked, scene: sceneKey, ended,
     }),
     contextState,
     setNote,
@@ -492,9 +657,14 @@ export function initSceneLife() {
     objectClick, objectHover,
     unlock,
     finish,
+    beginSession,
     buildLetter,
     showLetter: showCurrentLetter,
     showLastLetter,
+    showStoredLetter,
+    storedLetterInfo,
+    clearStoredLetter,
+    saveCurrentLetter,
     lastLetter: () => lastLetter,
   };
 }

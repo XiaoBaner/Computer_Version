@@ -37,16 +37,20 @@ export function qualityFromFace({ points, width, height, faceCount = 1, matteSco
   const tilt = Math.abs(points[33][1] - points[263][1]) / safeW;
   const yawAsym = Math.abs(d(1, 234) - d(1, 454)) / safeW;
   const eyeOpen = Math.min(d(159, 145), d(386, 374)) / safeW;
-  const mouthRatio = d(13, 14) / Math.max(d(61, 291), 1);
+  const aspect = h / safeW;
+  const mouthWidth = d(61, 291);
+  const mouthRatio = mouthWidth > 0 ? d(13, 14) / mouthWidth : 1;
   if (faceCount !== 1) issues.push(faceCount === 0 ? '没有检测到人脸' : '检测到多张人脸');
   if (w < 96 || h < 112) issues.push('脸部像素不足，请使用更清晰的近照');
   if (tilt > 0.16) issues.push('脸部倾斜较大，请平视镜头');
   if (yawAsym > 0.18) issues.push('脸部朝向偏侧，请使用正面照');
+  if (aspect < 0.89 || aspect > 1.7) issues.push('脸部比例异常，请使用正面平视照片');
   if (eyeOpen < 0.023) issues.push('双眼闭合或遮挡，请睁眼拍摄');
-  if (mouthRatio > 0.2) issues.push('嘴唇张开幅度较大，请自然合拢');
+  if (!(mouthWidth > 0)) issues.push('嘴角定位异常，请使用正脸清晰照片重拍');
+  else if (mouthRatio > 0.2) issues.push('嘴唇张开幅度较大，请自然合拢');
   const poseScore = clamp01(1 - Math.max(tilt / 0.16, yawAsym / 0.18));
   const eyesScore = clamp01(eyeOpen / 0.023);
-  const mouthScore = clamp01(1 - Math.max(0, mouthRatio - 0.2) / 0.2);
+  const mouthScore = mouthWidth > 0 ? clamp01(1 - Math.max(0, mouthRatio - 0.2) / 0.2) : 0;
   const occlusionScore = clamp01(Math.min(eyesScore, mouthScore));
   const resolutionScore = clamp01(Math.min(w / 96, h / 112));
   const faceConfidence = faceCount === 1
@@ -148,6 +152,14 @@ export function validateRigManifest(manifest) {
   return { ok: errors.length === 0, errors };
 }
 
+/** A007 / spec 04 §3.2.1: subject evidence must carry the measured thresholds, not just a flag. */
+export function subjectEvidenceOk(subject) {
+  return !!subject && subject.ok === true
+    && Number(subject.centralCoverage) >= 0.9
+    && Number(subject.componentRatio) >= 0.85
+    && Number(subject.minComponentCoverage) >= 0.8;
+}
+
 export function buildAvatarContract({
   avatarId, source, sourceImage = '', previewImage = '', transparentAsset = '',
   landmarks = {}, rigManifest = {}, quality = {}, detection = null,
@@ -170,30 +182,60 @@ export function buildAvatarContract({
     quality: normalized,
   };
   if (detection && typeof detection === 'object') {
+    let subject = null;
+    if (detection.subject && typeof detection.subject === 'object') {
+      try { subject = JSON.parse(JSON.stringify(detection.subject)); } catch (error) { subject = null; }
+    }
     record.detection = {
       manual: detection.manual === true,
       checks: detection.checks && typeof detection.checks === 'object' ? { ...detection.checks } : {},
       ...(Array.isArray(detection.issues) ? { issues: detection.issues.slice(0, 20) } : {}),
+      ...(subject ? { subject } : {}),
     };
   }
   return record;
 }
 
-/** A saved photo record is restorable only when its auto matte/rig evidence passed. */
+/** Detect manual four-point remains even when flags/type were tampered with. */
+export function manualPhotoEvidence(record) {
+  const manifest = record?.rigManifest || {};
+  return record?.manual === true
+    || record?.detection?.manual === true
+    || manifest.type === 'manual-4pt'
+    || manifest.calibration?.method === 'four-point'
+    || manifest.rig?.calibration === 'four-point';
+}
+
+/** A saved photo record is restorable only when its auto matte/rig/subject evidence passed. */
 export function photoRestoreGate(record) {
   if (!record || record.source !== 'photo' || typeof record.transparentAsset !== 'string'
       || !record.transparentAsset) return { ok: false, reason: 'missing_asset' };
-  if (record.rigManifest?.type === 'manual-4pt' || record.detection?.manual === true) {
+  if (manualPhotoEvidence(record)) {
     return { ok: false, reason: 'manual_fallback' };
   }
-  if (!Array.isArray(record.landmarks?.points) || record.landmarks.points.length < 468) {
+  const points = record.landmarks?.points;
+  if (!Array.isArray(points) || points.length < 468
+      || points.some((p) => !Array.isArray(p) || p.length < 2
+        || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])))) {
     return { ok: false, reason: 'missing_landmarks' };
   }
   const checks = record.detection?.checks;
-  if (!checks || checks.matteEdge !== true || checks.mouthRig !== true) {
+  if (!checks || checks.matteEdge !== true) {
     return { ok: false, reason: 'missing_detection_checks' };
   }
+  if (checks.mouthRig !== true) return { ok: false, reason: 'missing_binding' };
   if (!(Number(record.quality?.matteScore) > 0)) return { ok: false, reason: 'matte_not_verified' };
+  const subject = record.detection?.subject;
+  if (!subjectEvidenceOk(subject)) {
+    return { ok: false, reason: (subject && subject.reason) || 'subject_not_verified' };
+  }
+  const manifest = record.rigManifest;
+  if (!manifest || typeof manifest !== 'object' || manifest.type !== 'pr65-webgl2'
+      || manifest.version !== RIG_MANIFEST_VERSION) {
+    return { ok: false, reason: 'missing_binding' };
+  }
+  const checked = validateRigManifest(manifest);
+  if (!checked.ok) return { ok: false, reason: 'missing_binding', errors: checked.errors };
   return { ok: true, reason: null };
 }
 

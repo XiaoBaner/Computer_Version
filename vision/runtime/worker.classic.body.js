@@ -47,22 +47,56 @@ function visionStage(name, from, t0) {
   });
 }
 
-/** 先试本地 vendor，再退回 CDN。importScripts 是同步的，失败用 try/catch 切。 */
+function visionMissingAsset(message, files) {
+  var error = new Error(message);
+  error.code = "VISION_LOCAL_ASSET_MISSING";
+  error.missingFiles = files || [];
+  return error;
+}
+
+/** 本地模式只允许清单内的本地 UMD；不再隐式回退 CDN。 */
 function visionLoadUmd(config, t0) {
-  var local = config.umdUrlLocal || "models/vendor/vision_bundle.js";
+  var local = config.umdUrlLocal || "/vision/runtime/models/vendor/vision_bundle.js";
   try {
     self.importScripts(local);
   } catch (e1) {
-    if (config.umdUrlRemote) self.importScripts(config.umdUrlRemote);
-    else throw e1;
+    if (config.localOnly === false && config.umdUrlRemote) self.importScripts(config.umdUrlRemote);
+    else {
+      throw visionMissingAsset(
+        "本地视觉模型缺失或不可用：" + local + "。请由部署者安装本地视觉资源包后重试；仍可继续文字对话。",
+        [local]
+      );
+    }
   }
-  if (!self.Vision) throw new Error("vision_bundle.js 加载后没有暴露 Vision 全局对象");
+  if (!self.Vision) {
+    throw visionMissingAsset(
+      "本地视觉模型缺失或不可用：" + local + "（vision_bundle.js 未暴露 Vision 全局对象）。仍可继续文字对话。",
+      [local]
+    );
+  }
   visionStage("umd(importScripts)", t0, t0);
 }
 
 async function visionInit(config) {
   visionConfig = config;
   var t0 = performance.now();
+
+  // 本地模式：加载前先做 HEAD+GET 全量探测（拒绝重定向/错误 MIME/截断），
+  // 真实缺件名随业务 error 回传页面；两条路径共用 local-assets.js。
+  if (config.localOnly !== false && config.preflight !== false &&
+      typeof fetch === "function" && typeof probeLocalAssets === "function") {
+    var preflight = await probeLocalAssets(fetch, {
+      modelsRoot: typeof DEFAULT_LOCAL_MODELS_ROOT === "string" ? DEFAULT_LOCAL_MODELS_ROOT : "/vision/runtime/models",
+      verifyGet: true,
+    });
+    if (!preflight.ok) {
+      throw visionMissingAsset(
+        "本地视觉模型缺失或不可用：" + preflight.missingFiles.join("、") +
+        "。请由部署者安装本地视觉资源包后重试；仍可继续文字对话。",
+        preflight.missingFiles
+      );
+    }
+  }
 
   visionProbe = new OffscreenCanvas(config.probeSize || 32, config.probeSize || 32);
   visionProbeCtx = visionProbe.getContext("2d", { willReadFrequently: true });
@@ -71,6 +105,10 @@ async function visionInit(config) {
   visionPipeline = createPipeline({
     thresholds: config.thresholds,
     calibrateMs: config.calibrateMs || 0,
+    cameraEpoch: config.cameraEpoch,
+    now: function () {
+      return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+    },
     onCalibration: function (result) {
       // 校准结束后强制第一条标签：否则校准期的 lastLabel 会让稳定输入只剩一条分类
       if (visionEmotion) visionEmotion.forceNextLabel();
@@ -123,20 +161,45 @@ async function visionInit(config) {
   visionStage("umd", t, t0);
 
   t = performance.now();
-  var fileset = await self.Vision.FilesetResolver.forVisionTasks(config.wasmRoot);
+  try {
+    var fileset = await self.Vision.FilesetResolver.forVisionTasks(config.wasmRoot);
+  } catch (eFileset) {
+    if (config.localOnly !== false) {
+      throw visionMissingAsset(
+        "本地视觉 WASM 缺失或不可用：" + config.wasmRoot + "（" + String(eFileset && eFileset.message ? eFileset.message : eFileset) + "）。仍可继续文字对话。",
+        [
+          config.wasmRoot + "/vision_wasm_internal.js",
+          config.wasmRoot + "/vision_wasm_internal.wasm",
+          config.wasmRoot + "/vision_wasm_nosimd_internal.js",
+          config.wasmRoot + "/vision_wasm_nosimd_internal.wasm",
+        ]
+      );
+    }
+    throw eFileset;
+  }
   visionStage("fileset", t, t0);
 
   t = performance.now();
-  visionLandmarker = await self.Vision.FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: config.modelUrl, delegate: config.delegate },
-    runningMode: "VIDEO",
-    numFaces: config.numFaces || 1,
-    outputFaceBlendshapes: true,
-    outputFacialTransformationMatrixes: true,
-    minFaceDetectionConfidence: 0.5,
-    minFacePresenceConfidence: 0.5,
-    minTrackingConfidence: 0.5,
-  });
+  try {
+    visionLandmarker = await self.Vision.FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: config.modelUrl, delegate: config.delegate },
+      runningMode: "VIDEO",
+      numFaces: config.numFaces || 1,
+      outputFaceBlendshapes: true,
+      outputFacialTransformationMatrixes: true,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    });
+  } catch (eModel) {
+    if (config.localOnly !== false) {
+      throw visionMissingAsset(
+        "本地视觉模型缺失或不可用：" + config.modelUrl + "（" + String(eModel && eModel.message ? eModel.message : eModel) + "）。仍可继续文字对话。",
+        [config.modelUrl]
+      );
+    }
+    throw eModel;
+  }
   visionStage("createFromOptions(wasm编译+模型)", t, t0);
 
   self.postMessage({ type: "ready", totalMs: Math.round(performance.now() - t0) });
@@ -150,10 +213,13 @@ self.onmessage = async function (event) {
     try {
       await visionInit(message.config);
     } catch (error) {
-      self.postMessage({
+      var initError = {
         type: "error",
         message: String(error && error.message ? error.message : error),
-      });
+      };
+      if (error && error.code) initError.code = error.code;
+      if (error && error.missingFiles) initError.missingFiles = error.missingFiles;
+      self.postMessage(initError);
     }
     return;
   }
@@ -194,8 +260,8 @@ self.onmessage = async function (event) {
         plan: plan,
       };
       visionPipeline.feed(frame);
-      if (visionEmotion && !frame.blendshapes && visionConfig.emotionTemporal === true) visionEmotion.reset();
-      var snapshot = visionPipeline.debug();
+      var snapshot = visionPipeline.lastFrame || visionPipeline.debug();
+      var admitted = isFrameAdmitted(snapshot);
       var head = null;
       try { head = headPose(face); } catch (e) { head = null; }
       var gaze = null;
@@ -206,10 +272,47 @@ self.onmessage = async function (event) {
         plan: plan,
         speaking: message.speaking === true,
         qualityReasons: snapshot.reasons || [],
+        frameSeq: snapshot.frameSeq,
+        cameraEpoch: snapshot.cameraEpoch,
       };
       var model = null;
-      if (visionEmotion && frame.blendshapes) {
-        model = visionEmotion.update(frame.blendshapes, tMs, snapshot.quality, extras);
+      if (visionEmotion) {
+        if (admitted) {
+          // 准入帧才更新表情/事件；无脸也传 null，让 detector 按协议收尾活动。
+          model = visionEmotion.update(frame.blendshapes || null, tMs, snapshot.quality, extras);
+          if (model) {
+            // 与主线程同序：先让 pipeline 外发 model_result，再回传 12 Hz state，
+            // 这样两条路径在同一帧上的 vision seq 顺序一致。
+            if (model.emit_model_result && model.labels.length > 0) {
+              var payload = {
+                t_ms: model.t_ms,
+                labels: model.labels,
+                model_version: model.model_version,
+                quality: snapshot.quality,
+                frameSeq: model.origin_frame_seq !== undefined ? model.origin_frame_seq : snapshot.frameSeq,
+                cameraEpoch: model.origin_camera_epoch !== undefined ? model.origin_camera_epoch : snapshot.cameraEpoch,
+              };
+              var extended = [
+                "regions", "asym", "intensity", "affect", "events", "blink", "gaze", "head",
+                "emission_status", "label_version", "source", "baseline_frames",
+              ];
+              for (var i = 0; i < extended.length; i++) {
+                if (model[extended[i]] !== undefined) payload[extended[i]] = model[extended[i]];
+              }
+              visionPipeline.pushModelResult(payload);
+            }
+            if (visionConfig && visionConfig.stateStream) {
+              self.postMessage({ type: "state", state: Object.assign({}, model, { quality: snapshot.quality }) });
+            }
+          }
+        } else if (snapshot.stale) {
+          // 触发重校帧：不产生任何肯定观察，只撤销已送出的旧表达活动。
+          var flushed = visionEmotion.update(null, tMs, "unavailable", extras);
+          if (flushed && visionConfig && visionConfig.stateStream) {
+            self.postMessage({ type: "state", state: Object.assign({}, flushed, { quality: "unavailable" }) });
+          }
+          if (visionEmotion.forceNextLabel) visionEmotion.forceNextLabel();
+        }
       }
       // 会话聚合与 emotion/model 解耦：无脸/unavailable/emotion:false 也喂样本
       if (visionReporter) {
@@ -223,29 +326,6 @@ self.onmessage = async function (event) {
           gazeX,
           gazeSource: model && model.gaze ? model.gaze.source : (gaze ? gaze.source : null),
         });
-      }
-      if (model) {
-        // 弱证据不发 model_result（labels 必须非空；未知结果不触发分类反馈）
-        // 12 Hz 过程量回传：页面录制基线报告需要（只在页面传了 onEmotion 时才开）
-        if (visionConfig && visionConfig.stateStream) {
-          self.postMessage({ type: "state", state: Object.assign({}, model, { quality: snapshot.quality }) });
-        }
-        if (model.emit_model_result && model.labels.length > 0) {
-          var payload = {
-            t_ms: model.t_ms,
-            labels: model.labels,
-            model_version: model.model_version,
-            quality: snapshot.quality,
-          };
-          var extended = [
-            "regions", "asym", "intensity", "affect", "events", "blink", "gaze", "head",
-            "emission_status", "label_version", "source", "baseline_frames",
-          ];
-          for (var i = 0; i < extended.length; i++) {
-            if (model[extended[i]] !== undefined) payload[extended[i]] = model[extended[i]];
-          }
-          visionPipeline.pushModelResult(payload);
-        }
       }
       // M4：页面开了调试面板时才回传判据快照
       if (visionConfig && visionConfig.debug) {

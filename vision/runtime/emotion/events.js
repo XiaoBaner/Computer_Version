@@ -86,9 +86,9 @@ export function createEventDetector({ thresholds = {} } = {}) {
       if (!limit) continue;
       // 视线代理不可靠时（blendshape 回退）不产生 gaze_aversion，避免“一直移开”
       if (kind === "gaze_aversion" && gazeSource === "blendshape") continue;
-      let value = round3(valueOf(kind, { map, gaze, head }));
+      let value = eventRound3(valueOf(kind, { map, gaze, head }));
       // 抬眉相对于这个人的静息基线，而不是全组固定值
-      if (kind === "brow_flash") value = Math.max(0, round3(value - (Number.isFinite(browBaseline) ? browBaseline : 0)));
+      if (kind === "brow_flash") value = Math.max(0, eventRound3(value - (Number.isFinite(browBaseline) ? browBaseline : 0)));
       const current = active.get(kind);
 
       if (!current) {
@@ -162,7 +162,7 @@ export function createEventDetector({ thresholds = {} } = {}) {
   return { update, reset, flush, activeKinds: () => Array.from(active.keys()) };
 }
 
-function round3(value) {
+function eventRound3(value) {
   return Math.round(value * 1000) / 1000;
 }
 

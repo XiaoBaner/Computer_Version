@@ -15,12 +15,20 @@
  * 两条路径共用 runtime/pipeline.js，事件完全相同。
  */
 
-import { createPipeline } from "./pipeline.js";
+import { createPipeline, isFrameAdmitted } from "./pipeline.js";
 import { eyeGaze, faceBox, headPose } from "./signals.js";
 import { createBudgetGovernor, createFrameScheduler } from "./scheduler.js";
 import { createEmotionTracker } from "./emotion.js";
 import { createSessionWindow } from "./aggregate.js";
 import { createVisionStateReporter } from "./aggregate-sample.js";
+import {
+  DEFAULT_LOCAL_MODELS_ROOT,
+  VisionModelMissingError,
+  localAssetPaths,
+  probeLocalAssets,
+  resolveLocalAsset,
+  toVisionModelMissingError,
+} from "./local-assets.js";
 // 版本号模块由构建脚本生成；缺失时降级为 "dev"，不能因为它 404 就让整页脚本挂掉
 let WORKER_VERSION = "dev";
 try {
@@ -30,12 +38,11 @@ try {
 }
 
 export const DEFAULT_OPTIONS = {
-  /** @mediapipe/tasks-vision 版本与 wasm 根路径 */
-  moduleUrl: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs",
-  wasmRoot: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm",
+  /** 本地视觉资源（同源清单内；禁止隐式回退 CDN） */
+  moduleUrl: "/vision/runtime/models/vendor/vision_bundle.mjs",
+  wasmRoot: "/vision/runtime/models/wasm",
   /** face_landmarker.task；也可传 Uint8Array 由页面内联加载 */
-  modelUrl:
-    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+  modelUrl: "/vision/runtime/models/face_landmarker.task",
   modelBuffer: null,
   /** "GPU" 在核显上不一定更快，展示机实测后再定 */
   delegate: "GPU",
@@ -44,13 +51,20 @@ export const DEFAULT_OPTIONS = {
   numFaces: 1,
   /** 亮度采样用的极小画布尺寸 */
   probeSize: 32,
+  /** 相机代次（重开/撤权/断线/换设备由 devices 递增；旧代次的迟到结果不落地） */
+  cameraEpoch: 0,
   /** 推理放 Worker（基线 §1.1 的要求）。
    *  worker 是 classic 脚本（worker.classic.js，由 tools/build_worker.mjs 生成），
    *  因为 MediaPipe 用 importScripts 载 wasm。起不来时会自动回退主线程。 */
   useWorker: true,
-  /** Worker 里用 importScripts 载 UMD 版 tasks-vision；先本地，失败再 CDN */
-  umdUrlLocal: "models/vendor/vision_bundle.js",
-  umdUrlRemote: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.js",
+  /** Worker 里用 importScripts 载 UMD 版 tasks-vision；本地模式只允许本地清单文件 */
+  umdUrlLocal: "/vision/runtime/models/vendor/vision_bundle.js",
+  /** 本地模式恒为 null；仅 localOnly:false 的测试/调试可显式提供远端回退 */
+  umdUrlRemote: null,
+  /** true（默认）：脚本/WASM/权重只能来自同源本地资源清单，拒绝外域和 CDN 回退 */
+  localOnly: true,
+  /** Worker/主线程初始化超时（毫秒）；超时终止并释放资源 */
+  initTimeoutMs: 5000,
   /** 调试回调，收到每一帧的原始信号；只在主线程模式下可用 */
   onFrame: null,
   thresholds: undefined,
@@ -209,19 +223,98 @@ export function resolveConfig(options = {}) {
   return config;
 }
 
-export async function startVision(videoElement, onObservation, options = {}) {
+export function validateLocalVisionConfig(config) {
+  if (config.localOnly === false) return config;
+  const root = DEFAULT_LOCAL_MODELS_ROOT;
+  const bad = [];
+  const check = (value, label) => {
+    try {
+      resolveLocalAsset(value, root);
+    } catch (error) {
+      bad.push(`${label ?? value}${error?.message ? `（${error.message}）` : ""}`);
+    }
+  };
+  check(config.moduleUrl, "moduleUrl");
+  check(config.umdUrlLocal, "umdUrlLocal");
+  if (!config.modelBuffer) check(config.modelUrl, "modelUrl");
+  try {
+    const wasm = resolveLocalAsset(config.wasmRoot, root);
+    if (wasm !== `${root}/wasm`) throw new Error("wasmRoot 必须是本地清单 wasm 目录");
+  } catch (error) {
+    bad.push(`wasmRoot（${error.message}）`);
+  }
+  if (config.umdUrlRemote) bad.push(`umdUrlRemote（已禁用远端回退：${config.umdUrlRemote}）`);
+  if (!config.modelBuffer && config.modelUrl && /^(?:https?:)?\/\//i.test(String(config.modelUrl))) {
+    if (!bad.some((item) => item.startsWith("modelUrl"))) bad.push("modelUrl（拒绝外域模型地址）");
+  }
+  if (bad.length) {
+    throw new VisionModelMissingError(bad, "本地模式仅允许同源资源清单，禁止外域或 CDN 回退");
+  }
+  return config;
+}
+
+function makeAbortError() {
+  const error = new Error("视觉启动已取消");
+  error.name = "AbortError";
+  error.code = "VISION_CANCELLED";
+  return error;
+}
+
+function isAbortError(error) {
+  return error?.name === "AbortError" || error?.code === "VISION_CANCELLED";
+}
+
+function raceInit(promise, { signal = null, timeoutMs = 5000, label = "视觉初始化" } = {}) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    const cleanup = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(value);
+    };
+    const onAbort = () => finish(reject, makeAbortError());
+    if (signal) {
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        const error = new Error(`${label}超时（${timeoutMs}ms）`);
+        error.code = "VISION_INIT_TIMEOUT";
+        finish(reject, error);
+      }, timeoutMs);
+      if (timer.unref) timer.unref();
+    }
+    Promise.resolve(promise).then(
+      (value) => finish(resolve, value),
+      (error) => finish(reject, error),
+    );
+  });
+}
+
+export async function startVision(videoElement, onObservation, options = {}, control = {}) {
   if (!videoElement) throw new Error("startVision: 需要已获准的 videoElement");
   if (typeof onObservation !== "function") throw new Error("startVision: onObservation 必须是函数");
 
+  const signal = control?.signal ?? options?.signal ?? null;
+  if (signal?.aborted) throw makeAbortError();
   const config = resolveConfig(options);
+  if (Number.isFinite(control?.cameraEpoch)) config.cameraEpoch = control.cameraEpoch;
+  validateLocalVisionConfig(config);
   // 基线要求 t_ms 用"本页初始化后的单调时钟"。默认直接用 performance.now()，
   // 与页面自己发的事件（如 cameraUnavailable）同源；relativeTime=true 才改成从观察开始计时。
   const t0 = config.relativeTime ? config.now() : 0;
   const clock = () => config.now() - t0;
 
   return config.useWorker
-    ? startWithWorker(videoElement, onObservation, config, clock)
-    : startOnMainThread(videoElement, onObservation, config, clock);
+    ? startWithWorker(videoElement, onObservation, config, clock, signal)
+    : startOnMainThread(videoElement, onObservation, config, clock, signal);
 }
 
 /**
@@ -239,6 +332,9 @@ export function workerInitConfig(config) {
     moduleUrl: config.moduleUrl,
     umdUrlLocal: config.umdUrlLocal,
     umdUrlRemote: config.umdUrlRemote,
+    localOnly: config.localOnly !== false,
+    preflight: config.preflight !== false,
+    initTimeoutMs: config.initTimeoutMs,
     wasmRoot: config.wasmRoot,
     modelUrl: config.modelUrl,
     delegate: config.delegate,
@@ -248,6 +344,7 @@ export function workerInitConfig(config) {
     calibrateMs: config.calibrateMs,
     driftThresholds: config.driftThresholds,
     driftFrames: config.driftFrames,
+    cameraEpoch: config.cameraEpoch,
     emotion: config.emotion,
     emotionIntervalMs: config.emotionIntervalMs,
     emotionStateIntervalMs: config.emotionStateIntervalMs,
@@ -299,7 +396,7 @@ function createStats(config, clock, levelOf = null) {
 
 /* ------------------------------------------------------------------ 主线程模式 */
 
-async function startOnMainThread(videoElement, onObservation, config, clock) {
+async function startOnMainThread(videoElement, onObservation, config, clock, signal = null) {
   const pipeline = createPipeline({
     thresholds: config.thresholds,
     onObservation,
@@ -307,6 +404,8 @@ async function startOnMainThread(videoElement, onObservation, config, clock) {
     calibrateMs: config.calibrateMs,
     driftThresholds: config.driftThresholds,
     driftFrames: config.driftFrames,
+    cameraEpoch: config.cameraEpoch,
+    now: clock,
     onCalibration: (result) => {
       // 校准结束后强制首条标签（防止校准期的 lastLabel 让稳定输入只剩一条分类）
       emotion?.forceNextLabel?.();
@@ -388,24 +487,37 @@ async function startOnMainThread(videoElement, onObservation, config, clock) {
       };
       if (config.onFrame) config.onFrame(frame, result);
       pipeline.feed(frame);
-      // 质量门槛用同一帧的判据：低光/人脸太小/偏头时不发表情标签。
-      const snapshot = pipeline.debug();
-      // 真实模型需要原图与脸框；规则版会忽略这两个字段。gaze/head 供 FR1 事件与过程量使用。
+      const snapshot = pipeline.lastFrame ?? pipeline.debug();
+      const admitted = isFrameAdmitted(snapshot);
       const extras = face
         ? { source: videoElement, box: faceBox(face), gaze: eyeGaze(face), head: headPose(face), plan,
-            speaking: readSpeaking(config), qualityReasons: snapshot.reasons ?? [] }
-        : { qualityReasons: snapshot.reasons ?? [] };
+            speaking: readSpeaking(config), qualityReasons: snapshot.reasons ?? [],
+            frameSeq: snapshot.frameSeq, cameraEpoch: snapshot.cameraEpoch }
+        : { qualityReasons: snapshot.reasons ?? [],
+            frameSeq: snapshot.frameSeq, cameraEpoch: snapshot.cameraEpoch };
       let model = null;
-      if (emotion && frame.blendshapes) {
-        model = emotion.update(frame.blendshapes, frame.t_ms, snapshot.quality, extras);
-        // 契约第 2 版允许 unknown 带空 labels。运行时只在有候选时推送分类，
-        // 过程量走独立的 onEmotion 回调。
-        if (model) {
-          // model_result 与 12 Hz 过程量是两条通道：前者按 4 Hz 变化发，后者每帧都给页面
-          if (model.emit_model_result && model.labels.length > 0) {
-            pipeline.pushModelResult({ ...model, quality: snapshot.quality });
+      if (emotion) {
+        if (admitted) {
+          // 准入帧才更新表情/事件；无脸也传 null，让 detector 把进行中的活动按协议收尾。
+          model = emotion.update(frame.blendshapes ?? null, frame.t_ms, snapshot.quality, extras);
+          if (model) {
+            // model_result 与 12 Hz 过程量是两条通道：前者按 4 Hz 变化发，后者每帧都给页面
+            if (model.emit_model_result && model.labels.length > 0) {
+              pipeline.pushModelResult({
+                ...model,
+                quality: snapshot.quality,
+                // 异步标签保留原始请求帧的帧序/代次，pipeline 据此拒绝旧代次迟到结果
+                frameSeq: model.origin_frame_seq ?? snapshot.frameSeq,
+                cameraEpoch: model.origin_camera_epoch ?? snapshot.cameraEpoch,
+              });
+            }
+            config.onEmotion?.({ ...model, quality: snapshot.quality });
           }
-          config.onEmotion?.({ ...model, quality: snapshot.quality });
+        } else if (snapshot.stale) {
+          // 触发重校：本帧不产生任何肯定观察，只撤销已送出的旧表达活动。
+          const flushed = emotion.update(null, frame.t_ms, "unavailable", extras);
+          if (flushed) config.onEmotion?.({ ...flushed, quality: "unavailable" });
+          emotion.forceNextLabel?.();
         }
       }
       // 会话聚合与 emotion/model 解耦：无脸/unavailable/emotion:false 也喂样本
@@ -427,43 +539,90 @@ async function startOnMainThread(videoElement, onObservation, config, clock) {
     }
   }
 
+  let stageHints = [config.moduleUrl];
+  let initTimer = null;
   try {
     const t0 = config.now();
     const stage = (name, from) =>
       config.onStage?.(name, Math.round(config.now() - from), Math.round(config.now() - t0));
 
-    let t = config.now();
-    const vision = await import(/* webpackIgnore: true */ config.moduleUrl);
-    stage("bundle(jsdelivr)", t);
-
-    t = config.now();
-    const fileset = await vision.FilesetResolver.forVisionTasks(config.wasmRoot);
-    stage("fileset", t);
-
-    t = config.now();
-    const common = {
-      runningMode: "VIDEO",
-      numFaces: config.numFaces,
-      outputFaceBlendshapes: true,
-      outputFacialTransformationMatrixes: true,
-      minFaceDetectionConfidence: 0.5,
-      minFacePresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
-    };
-    landmarker = config.modelBuffer
-      ? await vision.FaceLandmarker.createFromOptions(fileset, {
-          ...common,
-          baseOptions: { modelAssetBuffer: config.modelBuffer, delegate: config.delegate },
-        })
-      : await vision.FaceLandmarker.createFromOptions(fileset, {
-          ...common,
-          baseOptions: { modelAssetPath: config.modelUrl, delegate: config.delegate },
+    const initialize = async () => {
+      let t = config.now();
+      stageHints = [config.moduleUrl];
+      if (config.localOnly !== false && config.preflight !== false && typeof fetch === "function") {
+        const probe = await probeLocalAssets(fetch, {
+          modelsRoot: DEFAULT_LOCAL_MODELS_ROOT,
+          verifyGet: true,
         });
-    stage("createFromOptions(wasm编译+模型)", t);
+        if (!probe.ok) {
+          throw new VisionModelMissingError(probe.missingFiles, "本地视觉资源探测失败");
+        }
+      }
+      if (stopped || signal?.aborted) throw makeAbortError();
+      const vision = await import(/* webpackIgnore: true */ config.moduleUrl);
+      stage("bundle(local)", t);
+      if (stopped || signal?.aborted) throw makeAbortError();
+
+      t = config.now();
+      stageHints = [
+        `${config.wasmRoot}/vision_wasm_internal.js`,
+        `${config.wasmRoot}/vision_wasm_internal.wasm`,
+        `${config.wasmRoot}/vision_wasm_nosimd_internal.js`,
+        `${config.wasmRoot}/vision_wasm_nosimd_internal.wasm`,
+      ];
+      const fileset = await vision.FilesetResolver.forVisionTasks(config.wasmRoot);
+      stage("fileset", t);
+      if (stopped || signal?.aborted) throw makeAbortError();
+
+      t = config.now();
+      stageHints = [config.modelUrl];
+      const common = {
+        runningMode: "VIDEO",
+        numFaces: config.numFaces,
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true,
+        minFaceDetectionConfidence: 0.5,
+        minFacePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      };
+      const created = config.modelBuffer
+        ? await vision.FaceLandmarker.createFromOptions(fileset, {
+            ...common,
+            baseOptions: { modelAssetBuffer: config.modelBuffer, delegate: config.delegate },
+          })
+        : await vision.FaceLandmarker.createFromOptions(fileset, {
+            ...common,
+            baseOptions: { modelAssetPath: config.modelUrl, delegate: config.delegate },
+          });
+      stage("createFromOptions(wasm编译+模型)", t);
+      if (stopped || signal?.aborted) {
+        try { created?.close?.(); } catch { /* ignore */ }
+        throw makeAbortError();
+      }
+      return created;
+    };
+
+    landmarker = await raceInit(initialize(), {
+      signal,
+      timeoutMs: config.initTimeoutMs,
+      label: "主线程视觉",
+    });
   } catch (error) {
     stopped = true;
-    onObservation({ t_ms: clock(), event: "unavailable", quality: "unavailable", confidence: 0 });
+    try { landmarker?.close?.(); } catch { /* ignore */ }
+    landmarker = null;
+    if (isAbortError(error)) throw error;
+    if (config.localOnly !== false && error?.code !== "VISION_INIT_TIMEOUT") {
+      throw toVisionModelMissingError(error, stageHints);
+    }
     throw error;
+  }
+
+  if (signal?.aborted) {
+    stopped = true;
+    try { landmarker?.close?.(); } catch { /* ignore */ }
+    landmarker = null;
+    throw makeAbortError();
   }
 
   rafId = requestAnimationFrame(tick);
@@ -471,6 +630,7 @@ async function startOnMainThread(videoElement, onObservation, config, clock) {
   return function stop() {
     if (stopped) return;
     stopped = true;
+    if (initTimer) { clearTimeout(initTimer); initTimer = null; }
     cancelAnimationFrame(rafId);
     pipeline.finishCalibration();
     pipeline.reset();
@@ -488,47 +648,179 @@ async function startOnMainThread(videoElement, onObservation, config, clock) {
 
 /* ------------------------------------------------------------------ Worker 模式 */
 
-async function startWithWorker(videoElement, onObservation, config, clock) {
+function workerErrorMessage(error) {
+  const message = String((error && error.message) || error || "Worker 初始化失败");
+  return message;
+}
+
+async function localAssetsComplete(config) {
+  if (config.localOnly === false) return true;
+  if (typeof fetch !== "function") return false;
+  try {
+    const result = await probeLocalAssets(fetch, {
+      modelsRoot: DEFAULT_LOCAL_MODELS_ROOT,
+      verifyGet: true,
+    });
+    return result.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function startWithWorker(videoElement, onObservation, config, clock, signal = null) {
+  if (signal?.aborted) throw makeAbortError();
   // 带内容哈希的 URL：重建后自动破缓存（浏览器会缓存 classic worker 脚本）
   const workerUrl = new URL("./worker.classic.js", import.meta.url);
   workerUrl.searchParams.set("v", WORKER_VERSION);
-  const worker = new Worker(workerUrl);
-  worker.addEventListener("error", (event) => {
-    config.onError?.(`Worker 脚本错误：${event.message || "无法加载 worker.js"}`);
-  });
-  // Worker 每帧回传的调度档位（level）；main 上这个变量漏声明，
-  // 收到 tick 消息时会抛 ReferenceError: workerLevel is not defined，
-  // 表现为"打开摄像头后页面脚本错误、Worker 模式没有任何数据"。
+
+  let worker;
+  try {
+    worker = new Worker(workerUrl);
+  } catch (error) {
+    if (config.localOnly !== false) {
+      throw toVisionModelMissingError(error, [String(workerUrl)]);
+    }
+    throw error;
+  }
+
   let workerLevel = 0;
   const stats = createStats(config, clock, () => workerLevel);
-
   let stopped = false;
+  let cleanupDone = false;
   let rafId = 0;
   let lastInferMs = -Infinity;
   let inFlight = false;
+  let initTimer = null;
+  let initSettled = false;
+  let workerReady = false;
   const frameInterval = 1000 / Math.max(1, config.fps);
   const canUseVideoFrame = typeof globalThis.VideoFrame === "function";
 
-  let workerReady = false;
+  let resolveReady;
+  let rejectReady;
   const ready = new Promise((resolve, reject) => {
-    const onMessage = (event) => {
-      const message = event.data;
-      if (!message) return;
-      if (message.type === "ready") {
-        workerReady = true;
-        resolve();
-      } else if (message.type === "error") {
-        // 初始化失败只 reject，onError 统一由下面的 catch（回退主线程）回调一次，
-        // 避免通用 message 分支和 catch 重复调用 onError
-        reject(new Error(message.message));
-      }
-    };
-    worker.addEventListener("message", onMessage);
+    resolveReady = resolve;
+    rejectReady = reject;
   });
 
-  worker.addEventListener("message", (event) => {
+  const destroyWorker = () => {
+    try { worker.postMessage({ type: "close" }); } catch { /* ignore */ }
+    try { worker.terminate(); } catch { /* ignore */ }
+  };
+
+  const cleanup = ({ terminate = true } = {}) => {
+    if (cleanupDone) {
+      if (terminate) destroyWorker();
+      return;
+    }
+    cleanupDone = true;
+    stopped = true;
+    if (rafId) {
+      try { cancelAnimationFrame(rafId); } catch { /* ignore */ }
+      rafId = 0;
+    }
+    if (initTimer) { clearTimeout(initTimer); initTimer = null; }
+    if (signal) signal.removeEventListener("abort", onAbort);
+    stats.dispose();
+    if (terminate) destroyWorker();
+  };
+
+  const settleReady = (ok, value) => {
+    if (initSettled) return;
+    initSettled = true;
+    if (initTimer) { clearTimeout(initTimer); initTimer = null; }
+    if (ok) resolveReady(value);
+    else rejectReady(value);
+  };
+
+  const onAbort = () => {
+    settleReady(false, makeAbortError());
+  };
+
+  if (signal) {
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  }
+
+  if (Number.isFinite(config.initTimeoutMs) && config.initTimeoutMs > 0) {
+    initTimer = setTimeout(() => {
+      const error = new Error(`Worker 初始化超时（${config.initTimeoutMs}ms）`);
+      error.code = "VISION_INIT_TIMEOUT";
+      settleReady(false, error);
+    }, config.initTimeoutMs);
+    if (initTimer.unref) initTimer.unref();
+  }
+
+  const failNative = (message) => {
+    const error = new Error(message);
+    error.code = "VISION_WORKER_NATIVE_ERROR";
+    error.native = true;
+    if (!initSettled) {
+      settleReady(false, error);
+    } else if (!stopped) {
+      stats.countError();
+      config.onError?.(message);
+    }
+  };
+
+  const failMessageError = () => {
+    const error = new Error("Worker 消息无法反序列化（messageerror）");
+    error.code = "VISION_WORKER_MESSAGE_ERROR";
+    error.native = true;
+    if (!initSettled) settleReady(false, error);
+    else if (!stopped) {
+      stats.countError();
+      config.onError?.(error.message);
+    }
+  };
+
+  worker.addEventListener("error", (event) => {
+    try { event?.preventDefault?.(); } catch { /* ignore */ }
+    failNative(`Worker 脚本错误：${event?.message || "无法加载 worker.js"}`);
+  });
+  worker.addEventListener("messageerror", () => failMessageError());
+
+  const handleMessage = (event) => {
     const message = event.data;
     if (!message) return;
+    if (stopped || cleanupDone) {
+      // 取消后迟到的 ready/消息：自动销毁，不再回调页面
+      if (message.type === "ready") destroyWorker();
+      return;
+    }
+    if (message.type === "stage") {
+      config.onStage?.(message.name, message.ms, message.totalMs);
+      return;
+    }
+    if (!workerReady) {
+      if (message.type === "ready") {
+        workerReady = true;
+        settleReady(true);
+        return;
+      }
+      if (message.type === "error") {
+        stats.countError();
+        const raw = new Error(workerErrorMessage(message));
+        raw.code = message.code || "VISION_WORKER_INIT_ERROR";
+        raw.missingFiles = Array.isArray(message.missingFiles) ? message.missingFiles : [];
+        if (config.localOnly !== false &&
+            (raw.code === "VISION_LOCAL_ASSET_MISSING" || raw.missingFiles.length > 0 ||
+             /本地视觉|vision_bundle|缺失|缺件/u.test(raw.message))) {
+          const missingDetail = /^本地视觉模型缺失或不可用[:：]/.test(raw.message) ? "" : raw.message;
+          settleReady(false, new VisionModelMissingError(
+            raw.missingFiles.length ? raw.missingFiles : [config.umdUrlLocal, config.moduleUrl],
+            missingDetail,
+          ));
+        } else {
+          settleReady(false, raw);
+        }
+        return;
+      }
+      return;
+    }
     if (message.type === "observation") {
       onObservation(message.observation);
     } else if (message.type === "debug") {
@@ -538,12 +830,9 @@ async function startWithWorker(videoElement, onObservation, config, clock) {
     } else if (message.type === "calibrationStale") {
       config.onCalibrationStale?.(message.reasons ?? []);
     } else if (message.type === "state") {
-      // Worker 侧 12 Hz 过程量（页面录制/证据面板用）
       config.onEmotion?.(message.state);
     } else if (message.type === "visionState") {
       config.onVisionState?.(message.summary);
-    } else if (message.type === "stage") {
-      config.onStage?.(message.name, message.ms, message.totalMs);
     } else if (message.type === "tick") {
       inFlight = false;
       stats.countFrame();
@@ -552,34 +841,47 @@ async function startWithWorker(videoElement, onObservation, config, clock) {
       (config.onClassifierError ?? config.onError)?.(message.message);
     } else if (message.type === "error") {
       stats.countError();
-      // 初始化失败（!workerReady）由 ready 的 reject → catch 统一回调一次，
-      // 这里只处理运行期错误，避免同一次失败触发两次 onError
-      if (workerReady) config.onError?.(message.message);
+      config.onError?.(message.message);
     }
-  });
+  };
+  worker.addEventListener("message", handleMessage);
 
-  worker.postMessage({ type: "init", config: workerInitConfig(config) });
+  try {
+    worker.postMessage({ type: "init", config: workerInitConfig(config) });
+  } catch (error) {
+    cleanup({ terminate: true });
+    throw config.localOnly !== false ? toVisionModelMissingError(error, [String(workerUrl)]) : error;
+  }
 
   try {
     await ready;
   } catch (error) {
-    // Worker 起不来（例如个别浏览器不支持 classic worker 里的动态 import）：
-    // 自动回退主线程，保证页面还能出视觉事件，而不是整页失败。
-    config.onError?.(`Worker 初始化失败，已回退主线程：${error.message}`);
-    try {
-      worker.postMessage({ type: "close" });
-    } catch {
-      // 忽略
+    const cancelled = isAbortError(error) || signal?.aborted;
+    if (cancelled) {
+      // 手动取消/撤权：立即终止，绝不回退主线程，也不弹错误
+      cleanup({ terminate: true });
+      throw isAbortError(error) ? error : makeAbortError();
     }
-    worker.terminate();
-    stats.dispose();
-    // 回退后真实运行在主线程：stats.onStats 不能继续报 useWorker:true
-    return startOnMainThread(videoElement, onObservation, { ...config, useWorker: false }, clock);
+    cleanup({ terminate: true });
+    const nativeFailure = error?.native && error?.code === "VISION_WORKER_NATIVE_ERROR";
+    const timeoutFailure = error?.code === "VISION_INIT_TIMEOUT";
+    if (nativeFailure || timeoutFailure) {
+      // 仅当前授权仍有效且本地文件齐全时，允许主线程回退一次（最多一次，无 Worker 重试环）。
+      const authorized = !signal || !signal.aborted;
+      if (authorized && await localAssetsComplete(config)) {
+        if (signal?.aborted) throw makeAbortError();
+        config.onNotice?.(timeoutFailure
+          ? "Worker 初始化超时，已回退主线程"
+          : "Worker 原生加载失败，已回退主线程");
+        return startOnMainThread(videoElement, onObservation, { ...config, useWorker: false }, clock, signal);
+      }
+    }
+    throw error;
   }
 
   /** 取帧并转移所有权；同一时刻只允许一帧在途，防止 Worker 队列堆积。 */
   async function pump() {
-    if (stopped) return;
+    if (stopped || signal?.aborted) return;
     rafId = requestAnimationFrame(pump);
     if (inFlight) return;
     const now = clock();
@@ -593,6 +895,11 @@ async function startWithWorker(videoElement, onObservation, config, clock) {
         worker.postMessage({ type: "frame", t_ms: now, bitmap: frame, speaking: readSpeaking(config) }, [frame]);
       } else {
         const bitmap = await createImageBitmap(videoElement);
+        if (stopped || signal?.aborted) {
+          try { bitmap?.close?.(); } catch { /* ignore */ }
+          inFlight = false;
+          return;
+        }
         worker.postMessage({ type: "frame", t_ms: now, bitmap, speaking: readSpeaking(config) }, [bitmap]);
       }
     } catch {
@@ -604,15 +911,6 @@ async function startWithWorker(videoElement, onObservation, config, clock) {
 
   return function stop() {
     if (stopped) return;
-    stopped = true;
-    cancelAnimationFrame(rafId);
-    stats.dispose();
-    try {
-      worker.postMessage({ type: "close" });
-    } catch {
-      // Worker 可能已退出
-    }
-    // terminate 兜底：close 消息是异步的，页面卸载时不能等
-    setTimeout(() => worker.terminate(), 0);
+    cleanup({ terminate: true });
   };
 }

@@ -100,7 +100,7 @@ test("five mouth shapes and three eyelids are represented in rig poses", () => {
 
 import { photoModelFailureMessage, photoModelStatus, PHOTO_MODEL_FILES } from "../../web/avatar-preview/v4/photo-models.mjs";
 import { photoRigSaveGate } from "../../web/avatar-preview/v4/photo-upload.mjs";
-import { buildAvatarContract, photoRestoreGate } from "../../web/avatar-preview/v4/avatar-contract.mjs";
+import { buildAvatarContract, buildRigManifest, photoRestoreGate } from "../../web/avatar-preview/v4/avatar-contract.mjs";
 import { matte } from "../../web/avatar-preview/photo-fit.mjs";
 
 test("photo model preflight consumes /ready and fails closed on hash mismatch", async () => {
@@ -184,20 +184,50 @@ test("manual four-point photo rigs cannot pass the formal save gate", () => {
     quality: { matteScore: 0 },
   };
   assert.equal(photoRigSaveGate(zeroMatte).reason, "matte_not_verified");
+  const autoPoints = faceLandmarks().map((p) => [p.x * 800, p.y * 900, 0]);
+  const autoManifest = buildRigManifest({
+    source: "photo", canvas: { width: 1086, height: 1448 },
+    landmarks: { points: autoPoints, width: 800, height: 900 },
+    rig: { type: "pr65-webgl2" },
+    textures: [{ role: "face", width: 800, height: 900, format: "image/png" }],
+  });
+  const autoSubject = { ok: true, reason: null, centralCoverage: 1, componentRatio: 1, minComponentCoverage: 1 };
   const auto = {
-    rigManifest: { type: "pr65-webgl2" },
-    detection: { manual: false, checks: { matteEdge: true, mouthRig: true } },
+    rigManifest: autoManifest,
+    landmarks: { points: autoPoints, width: 800, height: 900 },
+    detection: { manual: false, checks: { matteEdge: true, subjectConsistency: true, mouthRig: true }, subject: autoSubject },
     quality: { matteScore: 0.81 },
   };
   assert.equal(photoRigSaveGate(auto).ok, true);
+  const noSubject = { ...auto, detection: { manual: false, checks: { matteEdge: true, mouthRig: true } } };
+  assert.equal(photoRigSaveGate(noSubject).ok, false);
+  assert.equal(photoRigSaveGate(noSubject).reason, "subject_not_verified");
+  const badSubject = {
+    ...auto,
+    detection: {
+      manual: false, checks: { matteEdge: true, mouthRig: true },
+      subject: { ok: false, reason: "subject_face_missing", centralCoverage: 0, componentRatio: 1, minComponentCoverage: 0 },
+    },
+  };
+  assert.equal(photoRigSaveGate(badSubject).ok, false);
+  assert.equal(photoRigSaveGate(badSubject).reason, "subject_face_missing");
 });
 
 test("avatar contract persists detection and restore refuses manual or evidence-free records", () => {
   const points = faceLandmarks().map((p) => [p.x, p.y, 0]);
-  const detection = { manual: false, checks: { matteEdge: true, mouthRig: true }, issues: [] };
+  const detection = {
+    manual: false, checks: { matteEdge: true, mouthRig: true }, issues: [],
+    subject: { ok: true, reason: null, centralCoverage: 1, componentRatio: 1, minComponentCoverage: 1 },
+  };
+  const manifest = buildRigManifest({
+    source: "photo", canvas: { width: 1086, height: 1448 },
+    landmarks: { points, width: 800, height: 900 },
+    rig: { type: "pr65-webgl2" },
+    textures: [{ role: "face", width: 800, height: 900, format: "image/png" }],
+  });
   const record = buildAvatarContract({
     avatarId: "a1", source: "photo", transparentAsset: "data:image/png;base64,AA==",
-    landmarks: { points, width: 800, height: 900 }, rigManifest: { type: "pr65-webgl2", version: 2 },
+    landmarks: { points, width: 800, height: 900 }, rigManifest: manifest,
     quality: { matteScore: 0.8 }, detection,
   });
   assert.deepEqual(record.detection, detection);
@@ -213,6 +243,9 @@ test("avatar contract persists detection and restore refuses manual or evidence-
   assert.equal(photoRestoreGate(legacyNoEvidence).reason, "missing_detection_checks");
   const fakeChecks = { ...record, detection: { manual: false, checks: {} } };
   assert.equal(photoRestoreGate(fakeChecks).ok, false);
+  const noSubject = { ...record, detection: { manual: false, checks: { matteEdge: true, mouthRig: true } } };
+  assert.equal(photoRestoreGate(noSubject).ok, false);
+  assert.equal(photoRestoreGate(noSubject).reason, "subject_not_verified");
 });
 
 function fakeMatteCanvas(W, H) {

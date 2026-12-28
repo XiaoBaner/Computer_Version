@@ -292,7 +292,9 @@ def test_d114_unavailable_reviewer_publishes_only_approved_fallback(app, media, 
         open_session(ws, sid, role="psyche", audio_output=False, streaming=True)
         target, events, texts = run_caption_turn(ws, sid, f"d114-in-{run}", "说说周末吧。")
         visible = [item["text"] for item in texts]
-        assert visible == ["我在听。"]
+        # The request to tell a story or explain a topic has its own approved recovery.
+        expected = ["刚才这段没能讲出来。", "发一句“接着讲”就行，题目不用重打。"]
+        assert visible == expected
         dump = json.dumps(events, ensure_ascii=False)
         assert candidate_text not in dump
         assert provider.generate_calls == 0
@@ -300,8 +302,7 @@ def test_d114_unavailable_reviewer_publishes_only_approved_fallback(app, media, 
         assert provider.review_calls == 0
         assert decisions == ["review_unavailable"]
         assert not [item for item in events if item["type"] == "reply.delta"]
-        assert not [item for item in events
-                    if item["type"] == "reply.text" and item["text"] != "我在听。"]
+        assert [item["text"] for item in events if item["type"] == "reply.text"] == expected
         record = timing_record(caplog, target)
         assert record["errorCode"] is None
         assert "stream" not in record

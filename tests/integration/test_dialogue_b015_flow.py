@@ -393,7 +393,10 @@ def test_d020_concurrent_confirm_and_discard_exactly_one_wins(tmp_path, run):
             f"/api/memory-drafts/{draft_id}/confirm",
             json={"text": draft_text}, headers=ORIGIN) if discard_status == 204 else owner.delete(
             f"/api/memory-drafts/{draft_id}", headers=ORIGIN)
-        assert loser.status_code == (409 if discard_status == 204 else 204)
+        # A retry of the losing operation still conflicts. Only a repeated
+        # discard of a discarded draft is idempotent (204).
+        assert loser.status_code == 409
+        assert loser.get_json()["error"]["code"] == "CONFLICT"
         final = db_snapshot(db_path)
         assert final["conv_drafts"][0]["status"] == after["conv_drafts"][0]["status"]
         assert final["conv_memories"] == after["conv_memories"]

@@ -33,7 +33,9 @@ CATALOG = json.loads((CONTRACTS / "events.v1.json").read_text(encoding="utf-8"))
 FIXTURE_FRAME = json.loads(
     (ROOT / "vision/tests/fixtures/v2-frames.jsonl").read_text(encoding="utf-8").splitlines()[0]
 )
-REPLY = "我在听。"
+# A question requires a substantive reply. Rotating fallback greetings would
+# change the audio fingerprint independently of camera state.
+REPLY = "今天能和你聊天，我很开心。"
 TEXT = "今天怎么样？"
 
 

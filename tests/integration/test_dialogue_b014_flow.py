@@ -357,7 +357,7 @@ def test_d019_expiring_preference_readable_at_9s_gone_at_10s(tmp_path, run):
                       "route": context.get("route"),
                       "memories": copy.deepcopy(context.get("memories"))})
         return {"intent": "listen", "voice_style": "gentle",
-                "sentences": ["我在听。"], "memory_draft": None}
+                "sentences": ["我还不知道你那边的天气。"], "memory_draft": None}
 
     def reviewer(context, candidate):
         return True

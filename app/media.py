@@ -11,7 +11,7 @@ import threading
 from time import time
 
 from voice import asr, lab, tts
-from voice.config import normalize_tts_backend, resolve_launch_credentials
+from voice.config import normalize_tts_backend, resolve_tts_credentials
 from voice.catalog import VOICE_ROLE_GROUP
 
 # Cloud probe success is cached for 300 s; failed probes (lab health or real
@@ -24,6 +24,46 @@ _TTS_FAILURE_COOLDOWN_S = 5.0
 # 保留换气、轻辅音和词内停顿。边距 30 ms 是裁切后留给起止音的缓冲。
 _SILENCE_AMPLITUDE = 16
 _PAUSE_EDGE_MS = 30
+
+
+class _CloudPacing:
+    """Shorten only digital silence from streamed cloud speech.
+
+    Keep every non-zero s16 sample, including ±1 and quiet breaths. The first
+    38 ms after speech are sent immediately. Only the count of further zeros
+    is held until speech resumes, so EOF can discard excess engine padding
+    without buffering speech, delaying the first packet or clipping a word.
+    """
+
+    def __init__(self, hz, gap_ms):
+        self.lead = hz * 12 // 1000
+        self.trail = hz * 38 // 1000
+        self.limit = hz * gap_ms // 1000
+        self.zeros = 0
+        self.voiced = False
+
+    def feed(self, pcm):
+        start, pieces = 0, []
+        zeros = self.zeros
+        for i, sample in enumerate(array("h", pcm)):
+            if sample:
+                if not self.voiced:
+                    self.voiced = True
+                    if zeros:
+                        pieces.append(bytes(2 * min(zeros, self.lead)))
+                elif zeros > self.trail:
+                    pieces.append(bytes(2 * (zeros - self.trail)))
+                zeros = 0
+            else:
+                zeros = min(self.limit, zeros + 1)
+                if not self.voiced or zeros > self.trail:
+                    if i > start:
+                        pieces.append(pcm[2 * start:2 * i])
+                    start = i + 1
+        self.zeros = zeros
+        if start < len(pcm) // 2:
+            pieces.append(pcm[2 * start:])
+        return (b"".join(pieces),) if pieces else ()
 
 
 class _SilenceTrimmer:
@@ -148,13 +188,8 @@ class Media:
         # (env values trimmed; PSYCHE_CREDS supported; a complete provider env
         # still causes auto-discovered CSV to be ignored). Desktop auto-scan is
         # left to the launcher; direct app runs honor env/PSYCHE_CREDS.
-        cloud_state = resolve_launch_credentials(None, discover_desktop=False)
-        cloud_configured = bool(cloud_state.get("dashscope_configured")
-                                and find_spec("dashscope"))
-        env_has_dashscope_pair = bool(environ.get("DASHSCOPE_API_KEY", "").strip()
-                                      and environ.get("DASHSCOPE_API_HOST", "").strip())
-        cloud_creds = (cloud_state.get("csv_path")
-                       if cloud_state.get("csv_applied") and not env_has_dashscope_pair else None)
+        credentials_ok, cloud_creds = resolve_tts_credentials()
+        cloud_configured = bool(credentials_ok and find_spec("dashscope"))
         tts_config = {
             "backend_pref": backend_pref,
             "lab_recovery": backend_pref in {"lab", "auto"},
@@ -258,8 +293,17 @@ class Media:
         } for v in catalog)
         return voices, cloud_voices, default_voice, voice_catalog
 
+    def _record_cloud_failure(self, voice, failure_type):
+        """A real synthesis may fail while the default probe is still cached."""
+        with self._tts_lock:
+            # An unusable optional voice does not invalidate the other voices.
+            if failure_type is tts.CloudVoiceUnavailable and voice != self.cloud_voice(self.default_voice):
+                return
+            self._tts_probe = {"verified": False, "at": time(), "error": failure_type.__name__}
+
     def _apply_cloud_config(self, config, now):
-        cloud_kwargs = {"timeout_s": 20, "first_packet_timeout_s": 8}
+        cloud_kwargs = {"timeout_s": 20, "first_packet_timeout_s": 8,
+                        "on_cloud_failure": self._record_cloud_failure}
         cloud_model = config.get("cloud_model")
         if cloud_model:
             cloud_kwargs["model"] = cloud_model
@@ -359,7 +403,10 @@ class Media:
                 **status, "backend": "cloud", "configured": True,
                 "verified": verified, "ready": verified,
                 "status": "ready" if verified else "unavailable",
-                "reason": None if verified else "cloud_probe_failed",
+                "reason": None if verified else {
+                    tts.CloudBillingRestricted.__name__: "cloud_billing_restricted",
+                    tts.CloudVoiceUnavailable.__name__: "cloud_voice_unavailable",
+                }.get(cache.get("error"), "cloud_probe_failed"),
                 "error": cache.get("error"),
                 "available_voices": [v["id"] for v in self.voices] if verified else [],
                 "probed_at": round(cache.get("at", now), 3),
@@ -436,6 +483,14 @@ class Media:
             self.tts_status = status
             return status
 
+    def prewarm_voice(self, voice):
+        """Only the actual cloud provider may create a text-free connection."""
+        provider = self.synthesize
+        if (voice and isinstance(provider, partial) and provider.func is tts.synthesize
+                and voice in self.cloud_voices.values()):
+            cfg = provider.keywords
+            tts.prepare_connection(voice, model=cfg.get("model"), creds=cfg.get("creds"))
+
     def cloud_voice(self, voice_id=None):
         """会话里选的音色 id → 后端实际音色。
 
@@ -458,8 +513,9 @@ def synthesize_reply(provider, items, style, rate, cancelled, emit, voice=None,
     # total==1 当成孤立首句；plan_context 记录角色、场景、意图与语速。
     items = tuple(items)
     total = max(len(items), total_hint or len(items))
-    plan = tuple(tts.delivery_at(position + offset, total)
-                 for offset in range(len(items)))
+    cue = (plan_context or {}).get("delivery")
+    plan = tuple(tts.spoken_delivery(text, style, cue, position + offset, total)
+                 for offset, (_, text) in enumerate(items))
     # 独立开关：默认关闭保持稳定版行为。实验室服务每句自带 0.5–1.2 s 首尾
     # 静音，裁掉后再补 delivery.pause_ms，句间目标约 180 ms。生产路径由
     # Media.trim_silence 显式传入，云端回退不会擅自套用实验室参数。
@@ -501,15 +557,27 @@ def stream_sentence(provider, sentence_id, text, style, rate, cancelled, emit, v
         import logging
         logging.getLogger(__name__).info(
             "tts_plan sentence_id=%s index=%s/%s role=%s scene=%s intent=%s "
-            "voice_style=%s speech_rate=%s voice_id=%s streaming=%s",
+            "voice_style=%s speech_rate=%s voice_id=%s streaming=%s delivery=%s pause_ms=%s",
             sentence_id, plan_index, plan_total, plan_context.get("role"),
             plan_context.get("scene_id"), plan_context.get("intent"), style, rate,
-            voice_id, plan_context.get("streaming"))
+            voice_id, plan_context.get("streaming"), plan_context.get("delivery"), pause_ms)
     tail = b""
     sample_rate = None
     seq = 0
     padded = False
     trimmer = None
+    # Browser traces show successive delays from the engine's zero tail,
+    # browser queue transition, our pause and the next audio lead. Bound only
+    # the digital padding we own. Lab, safety and intentional pauses keep
+    # their existing paths. The provider is bound in Media._apply_cloud_config.
+    cue = (plan_context or {}).get("delivery")
+    cloud = isinstance(provider, partial) and provider.func is tts.synthesize
+    gap_ms = 0
+    if (cloud and not trim_silence and style != "check_in"
+            and "…" not in text and "..." not in text):
+        gap_ms = tts.cloud_pause_limit(cue, rate)
+        if gap_ms:
+            pause_ms = max(0, pause_ms - 85)
     chunks = iter(provider(text, style, cancelled, speech_rate=rate, voice=voice, extra=extra))
 
     def publish(pcm, last):
@@ -543,7 +611,11 @@ def stream_sentence(provider, sentence_id, text, style, rate, cancelled, emit, v
                     or (sample_rate is not None and sample_rate != hz)):
                 raise ValueError("TTS returned invalid PCM")
             sample_rate = hz
-            if trim_silence:
+            if gap_ms:
+                if trimmer is None:
+                    trimmer = _CloudPacing(hz, gap_ms)
+                pieces = trimmer.feed(pcm)
+            elif trim_silence:
                 if trimmer is None:
                     trimmer = _SilenceTrimmer(hz)
                 pieces = trimmer.feed(pcm)

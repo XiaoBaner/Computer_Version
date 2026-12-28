@@ -56,14 +56,24 @@ const art = `
  </svg>
 </button>`;
 
-export function composeLetter({turns, tea, music, note, include}) {
+export function composeLetter({turns, tea, music, cat, lamp, note = "", include, place}) {
   const greeting = turns ? "谢谢你把今天的一段时光留给我。" : "很高兴今天与你见面。";
-  const moment = tea && music ? "茶还温着，唱片转过一圈又一圈。" :
-    tea ? "刚刚那杯茶的热气，一点点散进了房间。" :
-    music ? "唱针抬起来了，旋律还在房间里停了一会儿。" :
-    "窗边留着一把椅子，下次见面，我们可以从任何一句话聊起。";
-  return [greeting, moment, include && note.trim() ? "你留给自己的话\n「" + note.trim() + "」" : "",
-    "愿你带着一点从容，慢慢走进接下来的时光。"].filter(Boolean);
+  const memory = tea && music ? "茶还温着，唱片转过一圈又一圈。" :
+    cat ? "你摸过的那只猫，也在这封信上占了个位置。" :
+    tea ? "把刚才那杯茶的暖意，也装进信封里。" :
+    music ? "把刚才那张唱片，画在信封的背面吧。" :
+    lamp ? "信纸上这一点暖色，就当是你刚才点亮的那盏灯。" : "";
+  const placeLine = place ? "这封信的邮戳，就用「" + place + "」吧。" : "";
+  const closing = turns ? "下回见，开心的事可以先讲，没想好怎么说的也可以慢慢来。" :
+    "下次见面，想聊就聊，想安静坐一会儿也好。";
+  return [greeting, placeLine, memory,
+    include && note.trim() ? "你留给自己的话\n「" + note.trim() + "」" : "", closing].filter(Boolean);
+}
+
+// Only the selected value can reach preview, PNG or the explicit save callback.
+export function letterPreview(lines, choices, index) {
+  if (!Number.isInteger(index) || index < 0 || index >= choices.length) return lines.slice();
+  return [lines[0], "你选的那句话\n「" + choices[index] + "」", ...lines.slice(1)];
 }
 
 // A short original music-box loop. Schedule against audio time, never microphone input.
@@ -232,18 +242,68 @@ export function showLetter(lines, turns, source, options = {}) {
   dialog.dataset.sourceRole=roleId;
   dialog.dataset.sourceName=roleName;
   dialog.setAttribute("aria-label",title);
-  dialog.innerHTML=`<article><header><span>${brand} · 场景纪念卡</span><time></time></header>
-    <h2>${title}</h2><section></section><footer>愿下次再见　·　${roleName}</footer></article>
-    <small>本机生成 · 来源：${roleName} · 预览不保存；点“保存到本机”才写入本机档案</small>
+  dialog.innerHTML=`<article><header><span></span><time></time></header>
+    <h2></h2><section aria-live="polite"></section><footer></footer></article>
+    <p class="letter-source"></p>
     <div><button type="button">收起并清除</button>${options.onSave ? '<button type="button" data-save-letter>保存到本机</button>' : ''}<button type="button" class="primary">生成图片</button></div>`;
   const stamp=new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"long",day:"numeric"}).format(new Date());
   const date=stamp+(turns?"　·　"+turns+" 次分享":"");
   dialog.querySelector("time").textContent=date;
-  for(const text of lines) {
-    const p=document.createElement("p");p.textContent=text;dialog.querySelector("section").append(p);
-  }
+  dialog.querySelector("header span").textContent=brand;
+  dialog.querySelector("h2").textContent=title;
+  dialog.querySelector("footer").textContent="下次见　·　"+roleName;
+  const sourceLine = dialog.querySelector(".letter-source");
+  sourceLine.textContent = "来源："+roleName+(options.onSave ? "。预览仅在本页，点“保存到本机”才写入档案。" : "");
   dialog.querySelector("button").onclick=()=>dialog.close();
   const saveLetterBtn = dialog.querySelector("[data-save-letter]");
+  const choices = options.choices || [];
+  const section = dialog.querySelector("section");
+  let selection = -1;
+  let visibleLines = lines.slice();
+  function renderLines() {
+    visibleLines = letterPreview(lines, choices, selection);
+    section.replaceChildren();
+    visibleLines.forEach((text, i) => {
+      const p = document.createElement("p");
+      if (selection >= 0 && i === 1) p.className = "letter-quote";
+      p.textContent = text;
+      section.append(p);
+    });
+  }
+  renderLines();
+  if (choices.length && saveLetterBtn) {
+    const picker = document.createElement("details");
+    picker.className = "letter-picker";
+    picker.innerHTML = '<summary>选一句我说过的话</summary><fieldset><legend>只选一句写进信里</legend></fieldset>';
+    sourceLine.before(picker);
+    const field = picker.querySelector("fieldset");
+    const summary = picker.querySelector("summary");
+    picker.ontoggle = () => {
+      // Do not mount the user's other messages in a closed dialog or a hidden list.
+      field.querySelectorAll("label").forEach(label => label.remove());
+      if (!picker.open) return;
+      ["不引用原话", ...choices].forEach((text, i) => {
+        const label = document.createElement("label");
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "letter-choice";
+        radio.autocomplete = "off";
+        radio.checked = i - 1 === selection;
+        radio.onchange = () => {
+          if (!radio.checked) return;
+          selection = i - 1;
+          summary.textContent = selection < 0 ? "选一句我说过的话" : "更换或移除这句话";
+          // A change cancels any earlier overwrite confirmation.
+          saveLetterBtn.disabled = false;
+          delete saveLetterBtn.dataset.confirm;
+          saveLetterBtn.textContent = "保存到本机";
+          renderLines();
+        };
+        label.append(radio, text);
+        field.append(label);
+      });
+    };
+  }
   if (saveLetterBtn) saveLetterBtn.onclick=()=>{
     if (options.needsOverwriteConfirm?.() && saveLetterBtn.dataset.confirm !== "1") {
       saveLetterBtn.dataset.confirm = "1";
@@ -251,8 +311,8 @@ export function showLetter(lines, turns, source, options = {}) {
       return;
     }
     let ok = false;
-    try { ok = options.onSave?.() === true; } catch (error) { ok = false; }
-    saveLetterBtn.disabled = true;
+    try { ok = options.onSave?.(visibleLines.slice()) === true; } catch (error) { ok = false; }
+    saveLetterBtn.disabled = ok;
     saveLetterBtn.textContent = ok ? "已保存到本机" : "未保存";
   };
   dialog.onclose=()=>{dialog.remove();document.querySelector("#restart-session")?.focus()};
@@ -261,7 +321,7 @@ export function showLetter(lines, turns, source, options = {}) {
     const ctx=image.getContext("2d");
     const rows=[];
     ctx.font="34px serif";
-    for(const text of lines){
+    for(const text of visibleLines){
       for(const paragraph of text.split("\n")){
         let row="";
         for(const ch of paragraph){
@@ -279,13 +339,14 @@ export function showLetter(lines, turns, source, options = {}) {
     ctx.fillStyle="#284d40";ctx.font="bold 56px serif";ctx.fillText(title,96,224);
     ctx.fillStyle="#39382e";ctx.font="34px serif";
     rows.forEach((row,i)=>ctx.fillText(row,96,320+i*54));
-    ctx.textAlign="right";ctx.fillStyle="#476553";ctx.fillText("愿下次再见　·　"+roleName,900,image.height-102);
+    ctx.textAlign="right";ctx.fillStyle="#476553";ctx.fillText("下次见　·　"+roleName,900,image.height-102);
     const link=document.createElement("a");link.download=title+"-"+stamp+".png";
     const png=document.createElement("img");
     png.alt="回信图片，可右键或长按另存";
     png.src=image.toDataURL("image/png");
     dialog.querySelector("article").replaceWith(png);
-    dialog.querySelector("small").textContent="可右键或长按图片另存，关闭后清除。";
+    dialog.querySelector(".letter-picker")?.remove();
+    sourceLine.textContent="图片已在本页生成。";
     link.href=png.src;
     link.textContent="下载回信 PNG";
     dialog.querySelector(".primary").replaceWith(link);

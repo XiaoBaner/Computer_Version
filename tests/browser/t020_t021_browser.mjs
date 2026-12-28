@@ -177,7 +177,7 @@ async function runCase(mode, run) {
     // Submit the first message via the real dock form.
     const submit = async (text) => evaluate(`(() => {
       const input = document.getElementById('v4-input');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
       setter.call(input, ${JSON.stringify(text)});
       input.dispatchEvent(new Event('input', { bubbles: true }));
       document.getElementById('dock').requestSubmit();

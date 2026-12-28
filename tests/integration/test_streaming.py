@@ -6,6 +6,7 @@ timing logs without claiming real DeepSeek/TTS验收.
 """
 from contextlib import contextmanager
 from io import BytesIO
+from threading import Event
 import json
 import time
 
@@ -243,12 +244,16 @@ def test_streaming_provider_emits_deltas_and_first_audio_before_turn_end(origin_
     assert len(user_record["sentences"]) == 2
 
 
-def test_cancel_stops_generation_tts_queue_and_emits_interrupting(origin_app):
+@pytest.mark.parametrize("cancel_at", ["caption", "synthesis"])
+def test_cancel_stops_generation_tts_queue_and_emits_interrupting(origin_app, cancel_at):
     app, media, origin = origin_app
     tts_started = []
+    entered = Event()
 
     def synthesize(text, style, cancelled, speech_rate=None, voice=None, extra=""):
         tts_started.append(text)
+        if text == "第一句。":
+            entered.set()
         yield (b"\x01\x00" * 240, 16000)
         # simulate slow synthesis for later sentences
         time.sleep(0.02)
@@ -286,6 +291,10 @@ def test_cancel_stops_generation_tts_queue_and_emits_interrupting(origin_app):
         first = wait_for(ws, sid, "reply.text")
         turn_id = first["turn_id"]
         assert first["text"] == "第一句。"
+        # Caption delivery and entry into the synthesis worker are independent.
+        # Exercise both races without delaying the real cancel path.
+        if cancel_at == "synthesis":
+            assert entered.wait(1), "first sentence never started synthesis"
         send(ws, sid, "turn.cancel", turn_id=turn_id, reason="barge_in")
         events = []
         end = time.time() + 2
@@ -307,7 +316,10 @@ def test_cancel_stops_generation_tts_queue_and_emits_interrupting(origin_app):
         # No late caption/audio and no crash after cancellation.
         late = ws.receive(timeout=0.2)
         assert late is None, late
-        assert tts_started == ["第一句。"]
+        if cancel_at == "synthesis":
+            assert tts_started == ["第一句。"]
+        else:
+            assert tts_started in ([], ["第一句。"])
 
 
 def test_streaming_tts_failure_downgrades_only_speech_and_reports_unavailable(origin_app, caplog):

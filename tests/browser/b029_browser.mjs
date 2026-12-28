@@ -522,7 +522,7 @@ async function fillInput(value) {
   return evaluate(`(() => {
     const input = document.getElementById('v4-input');
     input.disabled = false;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(value)}, inputType: 'insertText' }));
     return input.value;
@@ -1220,10 +1220,10 @@ async function caseU026(run, baseDir) {
     assert.equal(linInfo.current, null, "client voiceId cleared for Lin");
     assert.deepEqual(linInfo.list, [], "Lin has no allowed voice with only B deployed");
     const afterSwitchState = await pageState();
-    const phrase = "林暂时只能用文字回复";
+    const phrase = "林的音色暂不可用";
     assert.ok((afterSwitchState.speakLabel || "").includes(phrase) || (afterSwitchState.toastBodyText || "").includes(phrase)
       || (afterSwitchState.toastTitleText || "").includes(phrase),
-      "visible role status says 林暂时只能用文字回复: " + JSON.stringify({
+      "visible role status says 林的音色暂不可用: " + JSON.stringify({
         speak: afterSwitchState.speakLabel, toastTitle: afterSwitchState.toastTitleText,
         toastBody: afterSwitchState.toastBodyText,
       }));

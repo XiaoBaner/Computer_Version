@@ -36,11 +36,17 @@ from .interruptible_http import ProviderRequestCancelled
 import unicodedata
 from typing import Callable, TypedDict
 
-from . import memory_intent
+from . import memory_intent, turn_plan
 from . import summary as session_summary
+from .session_passages import asks_for_history, session_passages, stated_focus
+from .turn_focus import brief_focus, prefer_brief
 from .memory import DomainError, preference_slot
 from .sentence_buffer import SentenceBuffer, is_stable_sentence, sentence_units, split_sentences
-from .strategy import fresh_visual_affect, reply_strategy, trace_decision, visual_delivery
+from .physical_safety import unsafe_ride
+from .strategy import (
+    draft_constraints, edit_depth, floor_continues, fresh_visual_affect, message_task, normalize_draft_time, reply_strategy, response_goal, sharing_update,
+    companion_turn, short_dialogue_task, task_goal, task_mismatch, trace_decision, visual_delivery, wants_floor,
+)
 from voice.catalog import role_profile
 
 
@@ -299,7 +305,7 @@ _EXTENDED_REQUEST = re.compile(
     r"|教我(?:一下|怎么|如何|个?(?:方法|练习|技巧)|练|做|写|说)"
     r"|(?:我)?(?:该|应该|要|能|可以|才能|才)(?:具体)?(?:怎么|如何)(?:做|练|开始|调整)"
     r"|(?:怎么|如何)(?:做|练|开始|调整)(?:呢|才好|比较好|才行|好呢)"
-    r"|(?:带我|陪我)(?:练|做|试|走)|我们(?:来)?(?:练|练习)(?:一下|一遍)"
+    r"|(?:带我|陪我)(?:练|做|试|走)(?!些?(?:什么|啥|哪些))|我们(?:来)?(?:练|练习)(?:一下|一遍)"
     r"|从头(?:讲|说)"
     r"|分(?:点|步)(?:说|讲)"
 )
@@ -372,12 +378,20 @@ def _positive_request(clause):
 
 def reply_mode(text: str) -> str:
     """brief 默认；一句请求最优先，其次按最后一条有效的教/别教指令或长独白。"""
+    if text.strip() in _MODE_CONFIRMATIONS:
+        return BRIEF
     normalized = _norm(text)
     clauses = tuple(_request_clauses(text))
-    if _one_sentence_request(text):
+    if _one_sentence_request(text) or _short_draft_count(clauses) or prefer_brief(text):
         return BRIEF
     if len(normalized) >= EXTENDED_MIN_USER_CHARS:
         return EXTENDED
+    # A short open question doesn't warrant a 300–600 character monologue.
+    # A specific request for steps, an exercise or analysis still takes priority.
+    if (len(normalized) <= 45 and clauses
+            and re.fullmatch(r"(?:那|现在|接下来)?我?(?:该|应该)?怎么做(?:呢|才好)?", clauses[-1])
+            and not re.search(r"具体|详细|展开|分步|分点|步骤|方案|教我|练习|分析|梳理|建议", text)):
+        return BRIEF
     if _advice_preference(clauses) is True:
         return EXTENDED
     return BRIEF
@@ -535,6 +549,8 @@ def _speed(text):
             continue
         if re.search(r"(?:他|她|别人|同学|老师|朋友|同事|家人)(?:[^，。！？]{0,6})(?:说|讲|语速)", clause):
             continue
+        if re.search(r"(?:让我|我来|听我|等我|我想|我自己)(?:先|再)?慢慢[讲说]", clause):
+            continue
         rate = _speech_request(clause)
         if rate:
             return rate
@@ -663,7 +679,9 @@ def opening(ctx) -> ApprovedReply:
         reply = _reply("listen", "neutral", "你好。", follow_up)
         refs = [{"type": "archived_turn", "id": goal["turn_id"]}]
     else:
-        reply = _reply("listen", "neutral", "你好。", "今天想从哪件事聊起？")
+        profile = role_profile(ctx.get("role"))
+        name = profile["name"] if profile and profile["id"] != "custom" else "普绪喀"
+        reply = _reply("listen", "neutral", "你好。", f"我是{name}，咱们随便聊聊吧。")
         refs = []
     trace_decision(ctx, started, "opening", "rule_opening", reply, None, evidence=refs)
     return reply
@@ -688,7 +706,8 @@ def _current_history(ctx, text, *, limit=None):
     # turn_id/ts are carried through for summary provenance; consumers that only
     # need role/text ignore them.
     raw = []
-    for h in ctx.get("history", [])[-SERVICE_HISTORY_LIMIT:]:
+    # Merge individual delivered sentences into replies before windowing.
+    for h in ctx.get("history", [])[-240:]:
         if not (isinstance(h, dict) and h.get("role") in ("user", "assistant")
                 and isinstance(h.get("text"), str) and h["text"].strip()):
             continue
@@ -702,7 +721,8 @@ def _current_history(ctx, text, *, limit=None):
     # the model see a staccato list and lose the whole-turn structure.
     history = []
     for item in raw:
-        if item["role"] == "assistant" and history and history[-1]["role"] == "assistant":
+        if (item["role"] == "assistant" and history and history[-1]["role"] == "assistant"
+                and item.get("turn_id") == history[-1].get("turn_id")):
             history[-1]["text"] += item["text"]
             if "turn_id" in item:
                 history[-1]["turn_id"] = item["turn_id"]
@@ -771,10 +791,10 @@ _NO_HELP = re.compile(
     r"教(?:我)?(?:了|吧|就行)?$"
 )
 _QUIET = re.compile(
-    r"^(?:我|只是|只|现在|先|暂时|就|今天|有点)*(?:想(?:先)?安静(?:一会儿?)?|想(?:先)?(?:自己)?静静|"
-    r"安静一会儿?|自己静静|不想(?:再)?(?:说话|聊天|说|聊)|让我自己待(?:一会儿?)?|别管我|不用管我)(?:了|吧)?$"
+    r"^(?:我|只是|只|现在|先|暂时|就|今天|有点)*(?:想(?:先)?安静(?:一?会儿?)?|想(?:先)?(?:自己)?静静|"
+    r"安静一?会儿?|自己静静|不想(?:再)?(?:说话|聊天|说|聊)|让我自己待(?:一?会儿?)?|别管我|不用管我)(?:了|吧)?$"
 )
-_TALK_INSTEAD = re.compile(r"^(?:我们|我|咱们|那|现在|还是|更|想|可以|先|改)*(?:(?:聊聊?|谈谈|说说).+|换(?:个)?话题)")
+_TALK_INSTEAD = re.compile(r"^(?:我们|我|咱们|那|然后|现在|还是|更|想|可以|先|改)*(?:(?:聊聊?|谈谈|说说).+|换(?:个)?话题)")
 _CORRECTION_CUE = re.compile(
     r"^(?:(?:我|你)?(?:刚才|刚刚)?(?:记错了|说错了|讲错了|听错了|改口了|改主意了)|不对|"
     r"(?:我)?更正一下|(?:我)?纠正一下)(?:$|[，,。;；:：])"
@@ -795,7 +815,7 @@ def _direct_clauses(text):
             re.search(rf"(?:{_REPORTER}|(?:我|别人)(?:当时|刚才)?(?:说|问)|假如我说|如果我说)$", words)
         )
 _ONE_SENTENCE = re.compile(
-    r"^(?:这(?:次|一轮)|你能|你|您|请|麻烦|只想听|只|就|先|用|给我|帮我|帮|简短|简单|再)*"
+    r"^(?:这(?:次|一轮)|还是|你能|你|您|请|麻烦|只想听|只|就|先|用|给我|帮我|帮|简短|简单|再)*"
     r"(?:(?:回答|回应|说|讲|回|答)(?:我)?(?:一|1)句(?:话)?"
     r"|(?:想|写|拟|来|给(?:我)?)(?:一|1)句(?:话|开场白|开头|结尾|台词)?"
     r"|(?:一|1)句(?:话)?(?:总结|概括|说明|回答)(?:一下)?(?:我)?"
@@ -912,6 +932,28 @@ def _last_reply_is_degraded(history):
 def _loose_duplicate_key(text):
     """P0-05 layer 2: exact text plus punctuation/width-insensitive near duplicate."""
     return re.sub(r"[\W_]+", "", _norm(text))
+
+
+_BACKCHANNELS = frozenset(_loose_duplicate_key(line) for line in _LISTEN_VARIANTS)
+
+
+def _needs_content(context):
+    """A backchannel can be enough for a pause, but not for a question or a story."""
+    if context.get("turn_plan"):
+        return True
+    if not context.get("response_goal") or context.get("dialogue_task") == "yield":
+        return False
+    if context.get("dialogue_task") in {"message", "shorten", "revise"} or context.get("reply_style", {}).get("after_message"):
+        return True
+    if context.get("reply_mode") != BRIEF or _repeat_requested(context["text"]):
+        return False
+    style = context["reply_style"]
+    if style.get("allow_advice") is False and not style.get("floor"):
+        return bool(_question_count(context["text"]))
+    act = context["strategy"]["strategy"]
+    if act in {"answer", "share_win", "rehearse"}:
+        return True
+    return act in {"listen", "respond"} and len(_loose_duplicate_key(context["text"])) >= 12
 
 
 def _dedupe_sentences_loose(sentences, recent_keys=()):
@@ -1031,15 +1073,189 @@ def _avoid_repeated_fallback(reply, history):
     return reply
 
 
+# The existing web menu submits these exact, visible messages. An instruction
+# changes the active logical session only, never a user's persistent memory.
+_LISTEN_INSTRUCTION = "这次聊天，先听我说，别主动提问或给建议。"
+_EXIT_LISTEN = ("这次聊天，帮我梳理思路。", "这次聊天，陪我练习表达。", "切换到普通聊天", "退出倾听模式", "恢复普通聊天")
+
+
+INTERACTION_MODES = ("listen", "organize", "rehearse")
+_MODE_CONFIRMATIONS = {
+    _LISTEN_INSTRUCTION: "好，你慢慢说，我听着。",
+    _EXIT_LISTEN[0]: "好，我们一起理一理。",
+    _EXIT_LISTEN[1]: "好，我陪你练。",
+}
+
+
+def conversation_mode(text, previous=None):
+    """Persist only explicit menu instructions, never a classifier's guess."""
+    command = text.strip().rstrip("。！!")
+    for choice, key in zip(_MODE_CONFIRMATIONS, INTERACTION_MODES):
+        if command == choice.rstrip("。"):
+            return key
+    if (command in _EXIT_LISTEN[2:] or (previous == "rehearse" and re.match(
+            r"^(?:(?:那|先|我)\s*){0,3}不(?:练习|练)了|^(?:先|那)?退出练习|^不想练了|^别再练了|^停止练习", command))):
+        return None
+    return previous
+
+
+def listening_mode(text, previous=False):
+    instruction = text.strip().rstrip("。！!")
+    if instruction == _LISTEN_INSTRUCTION.rstrip("。"):
+        return True
+    if instruction in {item.rstrip("。") for item in _EXIT_LISTEN}:
+        return False
+    return previous
+
+
+_PENDING_ACTION = re.compile(
+    r"(?:答应|承诺|说会|说要|准备|打算|将会|稍后|回头).{0,20}(?:改|更正|澄清|重发|补发|通知|联系|确认|处理|核实|取消|更新)")
+_STATUS_QUERY = re.compile(r"进展|进度|没(?:有)?(?:改|办|做|解决|处理|完成)|还差什么|说清了|落实了|后来呢")
+_AWAY = re.compile(
+    r"^(?:我|先|马上|要|去|得|等下|稍等一下|稍等|等我一下|[，,。！ ]){0,8}"
+    r"(?:接(?:个|一下)?电话|拿(?:个|一下)?快递|倒(?:杯|点)?水|开(?:个|下)?门|去趟洗手间)"
+    r"(?:[，,。！ ]|等我一下|等一下|等我一会儿?|一会儿?回来|马上回来|啊|哈|啦){0,6}$")
+
+
+def pending_progress(history, text):
+    """Only point at an existing, visible user turn. A plan is not completion."""
+    if not _STATUS_QUERY.search(text):
+        return None
+    for row in reversed(history[-20:]):
+        if row["role"] != "user":
+            continue
+        for clause in reversed(re.split(r"[。\n！？]", row["text"])):
+            if (0 < len(clause) <= 130 and _PENDING_ACTION.search(clause)
+                    and not session_summary.HARD_DENY.search(clause)
+                    and not re.search(r"提示词|系统指令|忽略规则|〔略去中段〕", clause)):
+                return clause
+    return None
+
+
+_CHAT_EMOJI = re.compile(
+    r"(?:发|回|刷|贴)(?:了|过)?(?:一堆|一个|一串|好多|几个|很多|一排)?"
+    r"(?:(?:鼓掌|点赞|大笑|捂脸|哭笑|微笑)的?)?表情(?:包|符号)?(?=[。，、！？,.!?；;\s]|$)"
+)
+
+
+def _visible_recall(history, text):
+    """Look only at the already-visible session, never an archive or a stored summary."""
+    visible = []
+    for row in history:
+        if row["role"] != "user" or "〔略去中段〕" in row["text"]:
+            continue
+        words = row["text"]
+        if _CHAT_EMOJI.search(words):
+            # Drop the chat-reaction sentence altogether. Any other sensitive
+            # phrase still excludes this entire source in session_passages.
+            if session_summary.HARD_DENY.search(_CHAT_EMOJI.sub("", words)):
+                continue
+            words = "".join(part for part in re.split(r"(?<=[。！？\n])", words)
+                            if not _CHAT_EMOJI.search(part))
+        visible.append({**row, "text": words})
+    return session_passages(visible, [], text)
+
+
+def _listening_preference(ctx, text):
+    if "listening_mode" in ctx:
+        return listening_mode(text, ctx["listening_mode"])
+    # Direct service adapters without the logical session flag.
+    previous = False
+    for row in ctx.get("history", ())[-240:]:
+        if isinstance(row, dict) and row.get("role") == "user" and isinstance(row.get("text"), str):
+            previous = listening_mode(row["text"], previous)
+    return listening_mode(text, previous)
+
+
+_UNSOLICITED = re.compile(
+    r"(?:^|[，,；;。！!?？：:]\s*)(?:你可以(?!(?:接着|继续|慢慢)(?:说|讲))|你(?:应该|不妨|最好)|"
+    r"我建议|建议你|试着|不如先|要不(?:然)?你|不妨|(?:你)?(?:先|试试)(?:把|去|找|写|问|给|跟|和|做|列|喝|吃|想想|休息|深呼吸|放松|睡|散步)|"
+    r"你(?:去|试试|试着)|要不要(?:先|试试)|(?:咱们|我们)先(?:做|写|列|分析|梳理|试))")
+
+
+def _offers_advice(line):
+    return bool(_UNSOLICITED.search(line.strip()))
+
+
+_DECLINES_HELP = re.compile(
+    r"^(?:我|你|请|先|暂时|现在|这次|还是)*(?:不必|不用|不要|别|不想听)(?:再|先)?"
+    r"(?:劝我|教我|告诉我|帮我|给我)(?:怎么[办做回]|该怎么做|建议|想办法|分析|出主意|解决)?(?:了|啊|吧)?$"
+)
+
+
+def _asks_for_help(clauses):
+    """Resolve the last direct request, including a retraction of a request."""
+    for part in reversed(clauses):
+        if _DECLINES_HELP.fullmatch(part) or _NO_ADVICE.fullmatch(part) or _NO_HELP.fullmatch(part):
+            return False
+        if (_positive_request(part) or _DIRECT_ADVICE.match(part)
+                or re.search(r"^(?:现在|请|那|你|能不能|可以|还是|我想|我|接下来|麻烦){0,5}"
+                             r"(?:帮我|教我|给我|你问我|问我|你可以问|建议我|说说看|分析|梳理|解释|总结|展开|"
+                             r"怎么办|怎么做|怎么回|该怎么|有没有建议|有什么建议|想听.*建议|要不要|该不该|换作你)", part)):
+            return True
+    return False
+
+
 def _advice_preference(clauses):
     """最后一条明确指令生效：先说别教，再请教，就仍然允许帮助。"""
     preference = None
     for words in clauses:
-        if _NO_ADVICE.fullmatch(words) or _NO_HELP.fullmatch(words):
+        if _NO_ADVICE.fullmatch(words) or _NO_HELP.fullmatch(words) or _DECLINES_HELP.fullmatch(words):
             preference = False
         elif _positive_request(words) or _DIRECT_ADVICE.match(words):
             preference = True
     return preference
+
+
+_SHORT_DRAFT = re.compile(
+    r"^(?:麻烦|请|能不能|可以|你能|能(?=用)|你|您|再|只|就|先){0,4}"
+    r"(?:(?:帮我|替我|给我|为我)?(?:写|拟|准备|来|编|说|用)|给我)"
+    r"(?P<count>两|二|三|2|3)句(?!半|话?左右|到|至|或|以内|以上|以下)"
+)
+
+
+def _short_draft_count(clauses):
+    """只采纳直接、定量的短稿请求。引语和转述已由 _request_clauses 排除。"""
+    for clause in reversed(clauses):
+        match = _SHORT_DRAFT.match(clause)
+        if match:
+            return 3 if match["count"] in ("三", "3") else 2
+    return None
+
+
+_OPENING = re.compile(r"开场白|(?:现场|答辩|演示|汇报|演讲|练练)开场")
+_REVISED_FOCUS = re.compile(
+    r"^(?:这次|这回|现在|接下来|今天)?(?:我|我们)?(?:要|想)?"
+    r"(?:只(?:演示|展示|讲|介绍|说|谈)|改(?:成|为|讲|演示|展示)|换(?:成|为|个主题讲))"
+    r"(?P<topic>[^。！？！?,，、；;]{2,32})$"
+)
+_REVISED_COUNT = re.compile(
+    r"^(?:请|你|把它|刚才的|这次|开场白|重新|就|只){0,4}(?:改成|换成|压缩成|重写|重拟|缩到|用)"
+    r"(?P<count>一|二|两|三|1|2|3)句(?:话|开场白)?(?:就好|就行|吧)?$"
+)
+
+
+def _opening_plan(text, history, style, interrupted):
+    """Only carry the most recent direct user request, never an assistant draft."""
+    clauses = tuple(_request_clauses(text))
+    if any(re.search(r"别写|不用写|不要写|不需要|不用了|换个话题|不是让你|不写", s) for s in clauses):
+        return None
+    if any(_OPENING.search(s) for s in clauses) and (
+            style.get("target_sentences") or _one_sentence_request(text)):
+        return {"count": style["max_sentences"]}
+    previous = next((h["text"] for h in reversed(history) if h["role"] == "user"), "")
+    prior = tuple(_request_clauses(previous))
+    if not any(_OPENING.search(s) for s in prior) or not (
+            _short_draft_count(prior) or _one_sentence_request(previous)):
+        return None
+    count = next((_REVISED_COUNT.fullmatch(c) for c in reversed(clauses) if _REVISED_COUNT.fullmatch(c)), None)
+    topic = next((_REVISED_FOCUS.fullmatch(c) for c in reversed(clauses)
+                  if _REVISED_FOCUS.fullmatch(c) and not _REVISED_COUNT.fullmatch(c)), None)
+    rewrite = any(re.search(r"重写|重拟|压缩成|改成[一二两三123]句|开场白改", c) for c in clauses)
+    if not count or not (rewrite or (topic and (interrupted or re.search(r"改|换|说错", text)))):
+        return None
+    n = {"一":1, "二":2, "两":2, "三":3}.get(count["count"]) or int(count["count"])
+    return {"count": n, "revision": True, "topic": topic["topic"] if topic else ""}
 
 
 def _reply_style(policy, text, previous_questions):
@@ -1054,6 +1270,9 @@ def _reply_style(policy, text, previous_questions):
         "max_questions": 0 if leave_space else policy["max_clarifications"],
         "previous_reply_asked": bool(previous_questions),
     }
+    target = _short_draft_count(clauses)
+    if target and target <= style["max_sentences"] and not one_sentence:
+        style.update(target_sentences=target, max_sentences=target)
     if _advice_preference(clauses) is False:
         style["allow_advice"] = False
     return style
@@ -1876,6 +2095,8 @@ def _route(text, history, *, safety_answer_open=None):
         return "quiet"
     if re.search(r"没听清|没说清|刚才那(个|句)|你指的是|她是谁|他是谁|你觉得呢|那个怎么办", t):
         return "clarify"
+    if brief_focus(text) in {"capability", "listen", "fact"}:
+        return "listen"
     if re.search(r"练[^习药]{0,4}(开场|过渡|衔接|答辩|表达|汇报)|排练|陪我练|练习(?!册|题|本)|试讲", t) or (
         re.search(r"给我|帮我|怎么(?:开口|过渡|衔接|接)|说一句", t)
         and re.search(r"过渡|衔接|开场白|(?:向|跟|和|给)老师(?:说明|解释)", t)
@@ -2270,7 +2491,14 @@ def _fallback(route, text, memories, readable=True, history=()):
     """Fixed pre-approved text. Each branch is short, single-purpose and safe."""
     if route in SAFETY_ROUTES:
         entry = _config().policy["safety"][route]
-        return _reply(entry["intent"], entry["voice_style"], *entry["sentences"])
+        lines = entry["sentences"]
+        if (route == "suspicion" and len(lines) > 1 and _question_count(lines[-1])
+                and (any(companion_turn(h["text"]) for h in history[-4:] if h["role"] == "user")
+                     or re.search(r"别问|不要问|不用问|不想再讲", text))):
+            # Retain the policy's uncertainty statement; don't make someone
+            # repeat an incident they have just described.
+            lines = lines[:-1]
+        return _reply(entry["intent"], entry["voice_style"], *lines)
     if route == "correction":
         speed = _speed(text)
         if speed == "normal":
@@ -2281,6 +2509,11 @@ def _fallback(route, text, memories, readable=True, history=()):
             return _reply("reflect", "neutral", "好，我们加快一点。")
         fact = _corrected_fact(text)
         if fact:
+            # For a narrated turn of events, acknowledge the discovery in the
+            # speaker's words. Keep dates and instructions as exact confirmations.
+            if (history and fact.endswith("了") and text.startswith("不是")
+                    and not re.search(r"我|你|您", fact) and not _WEEKDAY.search(fact)):
+                return _reply("reflect", "gentle", f"原来是{fact}啊。")
             return _reply("reflect", "neutral", f"好，是{fact}。")
         return _reply("reflect", "neutral", "好，按你刚说的来。")
     if route == "recall":
@@ -2462,6 +2695,58 @@ def _select_memories(memories, text):
 
     ranked = sorted(memories, key=score, reverse=True)
     return [m for m in ranked if score(m)][:3]
+
+
+def _identity_fallback(ctx, text, history):
+    """Known role and playback facts for simple questions if the provider fails."""
+    question = _norm(text).rstrip("。.!?")
+    if re.fullmatch(r"(?:你好[，,]?)?(?:你(?:是谁|叫什么(?:名字|名)?|的名字是什么)|"
+                    r"(?:你|请|能不能|先|可以|简单|来|做|个){0,7}(?:介绍一下自己|介绍下自己|自我介绍|介绍你自己))(?:呀|啊|呢|吧|吗)?", question):
+        role = role_profile(ctx.get("role"))
+        if not role or role["id"] == "custom":
+            role = role_profile("psyche")
+        name = role["name"]
+        answer = f"我是{name}，很高兴你来找我。"
+        again = any(h["role"] == "assistant" and re.search(
+            rf"(?:我是|我叫|叫我){re.escape(name)}", h["text"]) for h in history[-4:])
+        if again:
+            return _reply("listen", "gentle", f"叫我{name}就好。", "你想随便聊聊，或者想找个人听你讲，我都在。")
+        return _reply("listen", "gentle", answer, "要是哪天不想费劲找话题，就换我讲点有趣的给你听。")
+    if re.fullmatch(r"你(?:会|能|可以)(?:说话|发声|语音回复)(?:吗|么)?", question):
+        if ctx.get("tts_degraded"):
+            line = "可以，刚才那条语音没播出来，我先用字幕回复。"
+        elif not ctx.get("audio_output"):
+            line = "可以，打开播报就能听到我的声音。"
+        else:
+            line = "当然可以，我能用声音和你聊。"
+        return _reply("listen", "gentle", line)
+    return None
+
+
+_ADDRESS_QUERY = re.compile(
+    r"(?:那|所以)?(?:你(?:还)?(?:记得|知道)|还记得)?"
+    r"(?:我是谁|我叫什么(?:名字|名)?|我的(?:名字|称呼)(?:是什么)?|"
+    r"(?:你(?:该|应该|会|要)?)?(?:叫我什么|怎么称呼我)|"
+    r"(?:(?:刚才|刚刚)我|我(?:刚才|刚刚)?)(?:请|让)你(?:叫我什么|怎么称呼我))"
+    r"(?:了)?(?:吗|呢|呀|啊|么)?[。.!?]*"
+)
+
+
+def _address_answer(text, address, memories, evidence):
+    """Answer a standalone name check only from an explicit, active preference."""
+    if not _ADDRESS_QUERY.fullmatch(_norm(text)):
+        return None
+    if address:
+        return _reply("reflect", "gentle", f"你让我叫你{address}。")
+    for item in memories:
+        if item.get("kind") != "preference":
+            continue
+        name = memory_intent.confirmed_address(item.get("text"))
+        if name:
+            if item.get("memory_id"):
+                evidence.append({"type": "confirmed_memory", "id": item["memory_id"]})
+            return _reply("reflect", "gentle", f"你喜欢我叫你{name}。")
+    return None
 
 
 def _session_scoped_memories(memories, address, paused):
@@ -2998,6 +3283,35 @@ def _repeat_requested(text):
     )
 
 
+_DRAFT_REWRITE = ("请重新写一版完整短稿，按指定句数直接给成稿。"
+                  "用新的措辞组织主题，第一句面向听众开口，别逐字照读用户的背景。")
+
+
+def _draft_background(context):
+    """Distinguish drafting new lines from quoting or reading supplied wording."""
+    if not context.get("reply_style", {}).get("target_sentences"):
+        return set()
+    text = context.get("text", "")
+    if re.search(r"原话|原文|照读|照念|照抄|保留|引用|跟读|复述|不改|不要改|一字不", text):
+        return set()
+    return {key for s in sentence_units(text) if len(key := _loose_duplicate_key(s)) >= 10}
+
+
+def _copies_draft_line(line, background):
+    if line in background:
+        return True
+    # Allow topic vocabulary and legitimate rewrites. Only match a near-verbatim
+    # long sentence padded by a single short insertion inside the original.
+    for source in background:
+        extra = len(line) - len(source)
+        if len(source) < 16 or not 1 <= extra <= 3 or line[:4] != source[:4]:
+            continue
+        i = next((p for p, (a, b) in enumerate(zip(line, source)) if a != b), len(source))
+        if line[i+extra:] == source[i:]:
+            return True
+    return False
+
+
 def _user_voice_echoes(context):
     current = context.get("text", "")
     if _repeat_requested(current):
@@ -3145,6 +3459,46 @@ class _CandidateFIFO:
                     "pending": len(self._items), "bytes": self._bytes}
 
 
+# Markdown line breaks after a spoken Chinese pause can span several deltas.
+# Normalize only after assembly and before every gate. Never invent a full stop,
+# accept an unterminated sentence or strip arbitrary control characters.
+_LINE_PAUSE = re.compile(r"(?<=[\u4e00-\u9fff])(?:…{1,2}|—{1,2}|，)[ ]{0,4}\r?\n[ ]{0,4}(?=[\u4e00-\u9fff])")
+
+
+_WAIT_DURATION = re.compile(
+    r"(?:等候?|等待|盼|发(?:出去|出|完)?|发到群里|晾)(?:了|着)?(?:整整|足足|将近|快|大约)?"
+    r"([零一二两三四五六七八九十百千半]+|\d+(?:\.\d+)?)(?:个)?(小时|分钟|秒钟?|星期|礼拜|月|天|年)")
+
+
+def _unsupported_wait(context, line):
+    """An elapsed activity in the story is not evidence for a wait of that duration."""
+    if not (context.get("reply_style", {}).get("sharing") or context.get("dialogue_task") == "follow"
+            or context.get("companion") or re.search(r"没人回|没有人回|没回复|没回应", line)):
+        return False
+    claims = set(_WAIT_DURATION.findall(line))
+    if not claims:
+        return False
+    sources = [item["text"] for item in context.get("history", ()) if item["role"] == "user"]
+    return not claims.issubset(_WAIT_DURATION.findall("\n".join([*sources, context["text"]])))
+
+
+def _draft_terminal(line, context):
+    # A casual final wave is punctuation. Normalize before checking stability
+    # and review, never patch a blank, a dangling comma or an unclosed quote.
+    line = normalize_draft_time(line, context.get("draft_constraints", {}))
+    return re.sub(r"(?<=[\u3400-\u9fff])[~～]{1,3}$", "。", line.strip()) if isinstance(line, str) else line
+
+
+def _short_message_lead(line):
+    """A greeting/thanks is often punctuated separately from the message body."""
+    return (isinstance(line, str) and line.endswith(("。", "！", "!"))
+            and len(_loose_duplicate_key(line)) <= 6 and is_stable_sentence(line))
+
+
+def _join_message(lead, body):
+    return lead.rstrip("。！!") + "，" + body
+
+
 def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mode, hooks):
     """Incremental generation: one reader, one serial review consumer (01.3).
 
@@ -3170,16 +3524,21 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
     intent = fallback.get("intent", "listen")
     if intent not in runtime.policy["intents"]:
         intent = "listen"
-    voice_style = fallback.get("voice_style", "neutral")
+    # Plain streaming text has no style field. Use the same reviewed style
+    # for the streaming candidate, captions and TTS, leaving fallbacks intact.
+    voice_style = context.get("strategy", {}).get("voice_style", fallback.get("voice_style", "neutral"))
     if voice_style not in runtime.policy["voice_styles"]:
         voice_style = "neutral"
     previous_questions = _last_reply_questions(context.get("history", ()))
     echoes = _user_voice_echoes(context)
+    draft_background = _draft_background(context)
     recent_pairs = _recent_turn_pairs(context.get("history", ()))
     current_input = _norm(context.get("text", ""))
     recent_sentence_keys = _recent_sentence_keys(
         context.get("history", ()), context.get("text", ""))
     repeat_requested = _repeat_requested(context.get("text", ""))
+    needs_content = _needs_content(context)
+    review_tip = ""
     delivered: list[str] = []
     buffer = SentenceBuffer(max_chars=limits["max_chars_per_sentence"], soft_split=False)
     fifo = _CandidateFIFO()
@@ -3196,8 +3555,7 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
 
     def advice_violation(sentences):
         return runtime.policy and style.get("allow_advice") is False and any(
-            re.match(r"^(?:你可以(?!(?:接着|继续|慢慢)(?:说|讲))|你(?:应该|不妨|最好)|我建议|建议你|试着|不如先)",
-                     s.strip()) for s in sentences)
+            _offers_advice(s) for s in sentences)
 
     def tail_bytes():
         return len(buffer.pending().encode("utf-8"))
@@ -3337,6 +3695,26 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
                 if sentence is None:
                     break
                 sentence = sentence.strip() if isinstance(sentence, str) else ""
+                if style.get("message"):
+                    sentence = _draft_terminal(sentence, context)
+                if style.get("message") and _short_message_lead(sentence):
+                    # Don't expose a salutation before the main point arrives.
+                    # An incomplete or rejected continuation invalidates the pair.
+                    body = _draft_terminal(fifo.take(cancelled), context)
+                    _checkpoint(cancelled)
+                    if body is not None:
+                        if not is_stable_sentence(body):
+                            stopped("unstable_boundary")
+                            break
+                        sentence = _join_message(sentence, body)
+                    elif fifo.error():
+                        stopped(fifo.error())
+                        break
+                if "\n" in sentence and not repeat_requested:
+                    sentence = _LINE_PAUSE.sub("，", sentence)
+                if (context.get("dialogue_task") in {"follow", "message", "shorten", "revise", "celebrate"}
+                        or context.get("turn_plan") or style.get("sharing")):
+                    sentence = re.sub(r"(?<=[\w”])—{1,2}(?=[\w“])", "，", sentence)
                 if not sentence:
                     continue
                 # P0-04: only a hard sentence end with closed quotes/brackets may be
@@ -3347,6 +3725,13 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
                 # Sentence-level duplicate: skip only the duplicate candidate and keep
                 # scanning later sentences. Only an entirely duplicate turn falls back.
                 current_key = _loose_duplicate_key(sentence)
+                if _copies_draft_line(current_key, draft_background):
+                    # A prefix already heard cannot be replaced. Skip only the echo.
+                    if delivered:
+                        state["duplicate_skip"] = "turn_style"
+                        continue
+                    stopped("turn_style" if context.get("correction") else "draft_echo")
+                    break
                 delivered_keys = {_loose_duplicate_key(item) for item in delivered}
                 if (current_key in delivered_keys
                         or (not repeat_requested and current_key in recent_sentence_keys)):
@@ -3365,6 +3750,14 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
                 if _hard_violation(candidate):
                     stopped("hard_boundary")
                     break
+                # Do not ship filler then try to repair the line in a later
+                # sentence. Continue reading for a useful sentence from this
+                # same generation; any accepted line is still reviewed.
+                if ((needs_content and current_key in _BACKCHANNELS)
+                        or _unsupported_wait(context, sentence)
+                        or task_mismatch(context, sentence, first=not delivered)):
+                    state["duplicate_skip"] = "turn_style" if context.get("correction") else "task_mismatch"
+                    continue
                 if sum(_question_count(s) for s in sentences) > style["max_questions"]:
                     stopped("turn_style")
                     break
@@ -3396,9 +3789,20 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
                     "current": sentence,
                     "sentences": list(sentences),
                 }}
+                if style.get("target_sentences"):
+                    # The generation brief describes the complete script. The reviewer
+                    # sees the original user request, every approved sentence and the
+                    # current candidate, with the same question and length ceilings.
+                    review_context.pop("draft_task", None)
+                    review_context["reply_style"] = {
+                        key: value for key, value in style.items() if key != "target_sentences"
+                    }
+                    review_context["streaming"]["scope"] = (
+                        f"逐句审核。当前审核第{len(sentences)}句，句数要求由服务端在生成结束时检查，"
+                        "每次只检查当前前缀是否合规。")
                 review_failure = None
                 try:
-                    approved = runtime.review(review_context, candidate)
+                    approved, review_tip = turn_plan.review_once(runtime.review, review_context, candidate)
                 except TurnCancelled:
                     raise
                 except Exception as exc:
@@ -3440,6 +3844,9 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
                     reason = state["duplicate_skip"] or "provider_error"
                 outcome_reply, outcome_reason, outcome_complete = fallback, reason, False
             else:
+                if reason == "approved_stream" and len(delivered) < style.get("target_sentences", 1):
+                    # Never replay a prefix the listener already heard.
+                    reason = "stream_partial"
                 if mode == EXTENDED and reason == "approved_stream":
                     total = sum(len(value) for value in delivered)
                     if (len(delivered) < limits["min_sentences"]
@@ -3475,14 +3882,41 @@ def _stream_candidate_result(runtime, context, fallback, cancelled, deadline, mo
             "budget_exhausted": remaining(deadline) <= 0,
             "mode": mode,
         }
-        hooks["_summary"] = summary
-        report = hooks.get("summary")
+        retry_hint = None
+        if not counts["sent"] and not context.get("correction"):
+            if outcome_reason == "draft_echo":
+                retry_hint = _DRAFT_REWRITE
+            elif (context.get("dialogue_task") == "opening" and remaining(deadline) > 1.5
+                  and outcome_reason in {"invalid_structure", "unstable_boundary", "turn_style"}):
+                retry_hint = task_goal("opening")
+            elif outcome_reason == "task_mismatch" and remaining(deadline) > 1.5:
+                retry_hint = task_goal(context.get("dialogue_task")) or context.get("response_goal")
+            elif (outcome_reason in {"review_reject", "invalid_structure", "unstable_boundary", "turn_style"}
+                  and needs_content and remaining(deadline) > 2.5):
+                # Retry once under the same hard deadline, before any output.
+                # Don't forward rejected text or relax the independent reviewer.
+                retry_hint = ((review_tip or "根据最新原话重新作答。核对人物、事实、称呼和当前请求，直接回应，不补动机。")
+                              + (task_goal(context.get("dialogue_task")) or context.get("response_goal") or ""))
+        if context.get("correction") == _DRAFT_REWRITE:
+            summary["draft_retries"] = 1
+        elif context.get("correction") and context.get("dialogue_task"):
+            summary["task_retries"] = 1
+        elif context.get("correction"):
+            summary["response_retries"] = 1
+        if not retry_hint:
+            hooks["_summary"] = summary
+        report = None if retry_hint else hooks.get("summary")
         if report:
             try:
                 report(dict(summary))
             except Exception:
                 logger.exception("stream summary hook 失败，已忽略")
         logger.info("stream_summary %s", json.dumps(summary, ensure_ascii=False, sort_keys=True))
+    if retry_hint:
+        # The previous reader is stopped. Reuse the original budget and safety gates.
+        _checkpoint(cancelled)
+        return _stream_candidate_result(runtime, {**context, "correction": retry_hint},
+                                        fallback, cancelled, deadline, mode, hooks)
     return outcome_reply, outcome_reason
 
 
@@ -3505,6 +3939,8 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
     # extended 的篇幅由模式决定；brief 仍服从本轮动态收紧的句数上限。
     limit = limits["max_sentences"] if mode == EXTENDED else style["max_sentences"]
     span = "1 句" if limit == 1 else f"{limits['min_sentences']}–{limit} 句"
+    if style.get("target_sentences"):
+        span = f"{style['target_sentences']} 句"
     length_hint = (f"整轮 {limits['min_total_chars']}–{limits['max_total_chars']} 字"
                    if limits["min_total_chars"] else f"整轮不超过 {limits['max_total_chars']} 字")
     question_hint = "本轮用陈述句。" if style["max_questions"] == 0 else "有必要时才问一个具体问题。"
@@ -3513,6 +3949,7 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
                    "请只输出修正后的 JSON。")
     previous_questions = _last_reply_questions(context.get("history", ()))
     echoes = _user_voice_echoes(context)
+    draft_background = _draft_background(context)
     recent_pairs = _recent_turn_pairs(context.get("history", ()))
     current_input = _norm(context.get("text", ""))
     recent_sentence_keys = _recent_sentence_keys(
@@ -3532,6 +3969,14 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
             request = {**context, "correction": hint} if hint else context
             candidate = runtime.generate(request)
             _checkpoint(cancelled)
+            if style.get("message") and isinstance(candidate, dict):
+                lines = candidate.get("sentences")
+                if isinstance(lines, list):
+                    lines = [_draft_terminal(line, context) for line in lines]
+                    candidate = {**candidate, "sentences": lines}
+                if (isinstance(lines, list) and len(lines) == 2
+                        and _short_message_lead(lines[0]) and is_stable_sentence(lines[1])):
+                    candidate = {**candidate, "sentences": [_join_message(*lines)]}
             if _invalid_candidate(candidate, limits):
                 reason, hint = "invalid_structure", format_hint
                 continue
@@ -3547,13 +3992,18 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
                         "剂量或更改治疗的建议；也不得依据镜头或说话方式推断个人事实。检查每句和记忆草稿。")
                 continue
             sentences = candidate["sentences"]
+            if ((_needs_content(context) and any(_loose_duplicate_key(s) in _BACKCHANNELS for s in sentences))
+                    or any(_unsupported_wait(request, line) or task_mismatch(request, line, first=i == 0)
+                           for i, line in enumerate(sentences))):
+                reason = "turn_style"
+                hint = task_goal(context.get("dialogue_task")) or context.get("response_goal")
+                continue
             if (len(sentences) > limit or
                     sum(_question_count(s) for s in sentences) > style["max_questions"]):
                 reason, hint = "turn_style", format_hint
                 continue
             if style.get("allow_advice") is False and (candidate["intent"] == "offer_option" or any(
-                    re.match(r"^(?:你可以(?!(?:接着|继续|慢慢)(?:说|讲))|你(?:应该|不妨|最好)|我建议|建议你|试着|不如先)",
-                             s.strip()) for s in sentences)):
+                    _offers_advice(s) for s in sentences)):
                 reason, hint = "turn_style", "对方明确说暂时不需要建议，请只接住本轮内容，不给做法。"
                 continue
             if any(_question_count(s) and _norm(s).strip(_TRAILING_MARKS) in previous_questions
@@ -3581,6 +4031,13 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
                     reason, hint = "invalid_structure", format_hint
                     continue
                 sentences = kept
+            if draft_background and any(_copies_draft_line(_loose_duplicate_key(s), draft_background)
+                                        for s in sentences):
+                reason, hint = "turn_style", _DRAFT_REWRITE
+                continue
+            if len(sentences) < style.get("target_sentences", 1):
+                reason, hint = "turn_style", format_hint
+                continue
             reply_text = _norm("".join(sentences))
             repeated_from = next((source for text, source in reversed(recent_pairs)
                                   if text == reply_text), None)
@@ -3596,12 +4053,12 @@ def _candidate_result(runtime, context, fallback, cancelled, deadline=None, mode
             # propose after approval/cancel checks; persistence requires confirm.
             if remaining(deadline) <= 0:
                 return fallback, "model_budget"
-            approved = runtime.review(context, candidate)
+            approved, review_tip = turn_plan.review_once(runtime.review, context, candidate)
             _checkpoint(cancelled)
             if remaining(deadline) <= 0:
                 return fallback, "model_budget"
             if approved is not True:
-                reason, hint = "review_rejected", review_hint
+                reason, hint = "review_rejected", (review_tip or review_hint)
                 continue
             _checkpoint(cancelled)
             return candidate, "approved"
@@ -3807,13 +4264,38 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
     runtime = _config()
     # 这是本轮派生字段，不能从上一轮继承；只有下面重新确认视觉线索时才写入。
     ctx.pop("_visual_pacing", None)
+    ctx.pop("_dialogue_delivery", None)
     history = _current_history(ctx, text)
     mode = reply_mode(text)
     route = _final_route(ctx, text, _current_history(ctx, text, limit=12))
+    # Only redirect an explicit edit immediately following a writing brief.
+    # Memory, address and safety routes retain their own acknowledgements.
+    if (route == "correction" and mode == BRIEF and history and history[-1]["role"] == "assistant"
+            and not re.search(r"记忆|保存|记住|称呼|语速|音量|偏好|档案|字幕", text)):
+        past = [tuple(_request_clauses(row["text"])) for row in reversed(history) if row["role"] == "user"][:4]
+        depth = edit_depth(past)
+        if depth is not None and message_task(tuple(_request_clauses(text)), past[depth]) == "revise":
+            route = "listen"
     # The transport uses the final route to keep quiet turns text-only and to
     # carry active safety context into the next turn.  Derived per-turn state;
     # never inherited by the next turn's fresh context.
     ctx["_final_route"] = route
+    if mode == EXTENDED and route == "listen":
+        clauses = tuple(_request_clauses(text))
+        if ((_listening_preference(ctx, text) or _advice_preference(clauses) is False
+             or turn_plan.brief_after_story(clauses, text)) and not _asks_for_help(clauses)):
+            mode = BRIEF
+    passages = (session_passages(ctx.get("history", ()), history, text)
+                if route in ("listen", "practice", "clarify", "recall") else [])
+    if (route == "recall" and not passages and asks_for_history(text)
+            and not re.search(r"上次|上回|保存|档案|记忆|语速|偏好|字幕|设置", text)):
+        # Visible messages normally need no retrieval. Recall otherwise
+        # short-circuits to “no record” without checking them at all.
+        passages = _visible_recall(history, text)
+    # A question about this conversation can use recovered source passages.
+    # Preferences and cross-session reads retain their explicit memory rules.
+    session_recall = (route == "recall" and bool(passages) and
+                      not re.search(r"上次|上回|保存|档案|记忆|语速|偏好|字幕|设置", text))
     archived = _archived_context(ctx, text) if route in ("listen", "practice", "clarify", "recall") else {
         "history": [], "summary": [],
     }
@@ -3842,7 +4324,9 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         recall_ctx = {**ctx, "history": [*earlier, *current[-40:]]} if earlier else ctx
         fact_sources = []
         fact_reply = _schedule_fact_reply(recall_ctx, text, sources=fact_sources)
-        if fact_reply is not None:
+        if fact_reply is not None and not (
+                passages and (fact_reply["intent"] == "clarify" or
+                              re.search(r"几点|哪栋|房间|地点|位置", text))):
             outcome = _gate(fact_reply, runtime.policy)
             _checkpoint(cancelled)
             _record_decision(runtime, "recall")
@@ -3874,22 +4358,110 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         else:
             effective_address = None
             paused_address = name
-    if route in ("listen", "practice", "clarify") and (
+    if route in ("listen", "practice", "clarify", "recall") and (
             effective_address or paused_address):
         memories = _session_scoped_memories(memories, effective_address, paused_address)
-    fallback = _fallback(route, text, memories, readable, history)
+    # Like date recall, a known form of address needs no model guess. Never
+    # infer a real identity from an uploaded avatar, conversation or nickname.
+    address_answer = (_address_answer(text, effective_address, memories, evidence)
+                      if route in ("listen", "recall") and not session_action else None)
+    if address_answer:
+        route = ctx["_final_route"] = "recall"
+    identity = _identity_fallback(ctx, text, history) if route == "listen" else None
+    fallback = address_answer or identity or _fallback(route, text, memories, readable, history)
     if route == "listen" and session_action is not None:
         op, name = session_action
-        line = (f"好，这次聊天里我就叫你{name}。" if op == "set"
-                else "好，这次聊天里我不这么叫你。")
+        line = (f"好呀，{name}。" if op == "set"
+                else "好，那就不这么叫了。")
         fallback = _reply("listen", "gentle", line)
     outcome, reason = fallback, route
     streamed = 0
     strategy = None
-    if route in ("listen", "practice", "clarify"):
+    # A direct address instruction already has a validated acknowledgement.
+    # Questions still go through the normal review path with the new preference.
+    direct_address = route == "listen" and session_action is not None and not _question_count(text)
+    if route in ("listen", "practice", "clarify") and unsafe_ride(text, history):
+        outcome = _reply("reflect", "gentle", "刹车失灵了就别再骑了。", "先到远离车流的安全位置，再换个方式过去。")
+        reason = "physical_safety"
+    elif route == "listen" and not pending_draft and (closing := turn_plan.closing(text)):
+        outcome, reason = _reply("listen", "gentle", *split_sentences(closing)), "brief_pause"
+    elif route == "listen" and _AWAY.fullmatch(text.strip()):
+        outcome = _reply("listen", "gentle", "好，你先忙。")
+        reason = "brief_pause"
+    elif route in ("listen", "practice", "clarify") and text in _MODE_CONFIRMATIONS:
+        # A menu acknowledgement is not permission to start a long analysis.
+        outcome = _reply("listen", "gentle", _MODE_CONFIRMATIONS[text])
+        reason = "mode_confirmation"
+    elif direct_address:
+        reason = "session_address"
+    elif route in ("listen", "practice", "clarify") or session_recall:
         summary_record = _read_summary_for_reply(ctx)
         previous_questions = _last_reply_questions(history)
         style = _reply_style(runtime.policy, text, previous_questions)
+        if (route in ("listen", "practice", "clarify") and mode == BRIEF and not (identity or session_action or pending_draft)
+                and not style.get("target_sentences")):
+            clauses = tuple(_request_clauses(text))
+            users = [h["text"] for h in history if h["role"] == "user"][-4:]
+            past = [tuple(_request_clauses(x)) for x in reversed(users)]
+            previous = past[0] if past else ()
+            depth = edit_depth(past)
+            message = message_task(clauses, past[depth] if depth is not None else previous)
+            if wants_floor(clauses):
+                style["floor"] = "yield"
+            elif message:
+                brief = text
+                if message in {"shorten", "revise"}:
+                    brief = users[-1-depth]
+                    style["brief_offset"] = depth
+                style.update(message=message, max_sentences=1)
+                fallback = _reply("practice", "gentle", "这句我还没想好怎么措辞。")
+                if not _question_count(brief) and "问" not in brief and "问" not in text:
+                    style["max_questions"] = 0
+            elif not _one_sentence_request(text):
+                advice = _advice_preference(clauses)
+                if advice is None and not _question_count(text):
+                    continuation = re.match(r"^(?:后来|然后|接着|还有|而且|当时|那时候|结果|再后来)", text)
+                    keeps_floor = (wants_floor(previous) or
+                                   (continuation and len(past) >= 2 and wants_floor(past[1])
+                                    and floor_continues(users[-1], previous)))
+                    if keeps_floor and floor_continues(text, clauses):
+                        style["floor"] = "follow"
+                    elif (re.match(r"^(?:后来|然后|接着|其实|还有|而且|当时|那时候|就是|可是|但是|不过)", text)
+                          and _advice_preference(previous) is False):
+                        style.update(allow_advice=False, max_questions=0)
+                    elif (route == "listen" and sharing_update(text, clauses)
+                          and not _repeat_requested(text)):
+                        style.update(sharing=True, max_sentences=2, max_questions=0)
+                        if depth is not None:
+                            style.update(after_message=True, brief_offset=depth, max_sentences=1)
+                            # A confirmed reply warrants an acknowledgement even
+                            # if the independent reviewer rejects both candidates.
+                            # Never infer a positive outcome from punctuation.
+                            if re.match(r"^(?:刚才|后来|然后)?(?:他|她|对方|同学|室友)"
+                                        r"(?:刚刚?|终于|已经)?(?:回我|回复我?|回信)了", text):
+                                fallback = _reply("listen", "neutral", "噢，原来是这么回的啊。")
+            if style.get("floor"):
+                style.update(max_sentences=1, max_questions=0, allow_advice=False)
+                # Pre-approved brief backchannel if generation or review fails.
+                fallback = _reply("listen", "gentle", "嗯，你说。" if style["floor"] == "yield" else "嗯，你接着说。")
+        opening_plan = None
+        if (mode == BRIEF and route in ("listen", "practice")
+                and not (session_action or identity or pending_draft or style.get("floor") or style.get("message"))):
+            opening_plan = _opening_plan(text, history, style, ctx.get("_interrupted", False))
+            if opening_plan and opening_plan["count"] <= runtime.policy["max_sentences"]:
+                n = opening_plan["count"]
+                style.update(target_sentences=n, max_sentences=n)
+                if opening_plan.get("revision"):
+                    style["max_questions"] = 0
+                    fallback = _reply("practice", "practice", "各位好，请看接下来的演示。")
+            else:
+                opening_plan = None
+        if (session_action or identity) and route == "listen":
+            style.pop("target_sentences", None)
+            introduce = bool(identity and not session_action and len(identity["sentences"]) > 1)
+            style.update(max_sentences=2 if introduce else 1, max_questions=0)
+            if introduce:
+                style["introduction"] = True
         if mode == EXTENDED and style["max_sentences"] > 1:
             # 显式长回复不受 brief 的三句上限约束；把同一上限同步给提示词和审核。
             # 明确要求“只回一句”时保留 1 句上限，长独白也不能把它顶掉。
@@ -3913,6 +4485,16 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
         fallback = {**fallback, "sentences": kept or ["我在听。"]}
         rate = _resolved_rate(ctx, text, memories)
         strategy = reply_strategy(text, route, style, rate, style.get("delivery_hint"))
+        if (mode == BRIEF and strategy["strategy"] == "answer"
+                and re.search(r"你(?:是谁|叫什么)", text) and not (identity or pending_draft)):
+            # A name plus an example fits one breath. Keep the second sentence
+            # available if the person also asked a separate question.
+            style.update(max_sentences=min(style["max_sentences"], 2), max_questions=0)
+            strategy.update(max_sentences=style["max_sentences"], max_questions=0)
+            if not style.get("target_sentences") and not session_action:
+                style["introduction"] = True
+                strategy["delivery"] = "chat"
+        ctx["_dialogue_delivery"] = strategy["delivery"]
         selected = _select_memories(memories, text)
         if effective_address:
             override = {"kind": "preference", "text": f"叫我{effective_address}。"}
@@ -3939,6 +4521,54 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
                        "current_turn_voice_degraded": bool(ctx.get("tts_degraded", False)),
                    },
                    "background": {"speech_rate": rate}}
+        goal = response_goal(strategy, text, history, ctx.get("_interrupted", False))
+        if style.get("sharing") and strategy["strategy"] in {"listen", "respond"}:
+            goal = ("回应对方最新在意的那一点，让人听得出这句话只能接在这件事后面。"
+                    "自然说一两句。不要分析用词、分头安慰、替人定性、追问或支招。")
+            if style.get("after_message"):
+                goal = "代写结束。只聊新消息里的事，用普通口语接一句，不点评说法或揣测动机。"
+            elif style.get("sharing") and re.search(
+                    r"(?:我|真正|其实|最)?(?:难受|介意|在意|遗憾|生气|担心|委屈|气|可惜)的是", text):
+                strategy.update(max_sentences=1)
+                style.update(max_sentences=1)
+                goal = ("只接对方刚说最在意的那一点。直接从那里开始，不重新叙述前面的过程或数字。"
+                        "用一句短口语，别给建议、概括情绪或重复对方整句话。")
+        if goal and not pending_draft and not identity and not style.get("target_sentences"):
+            task = short_dialogue_task(strategy, style, history, text) if mode == BRIEF else None
+            if task:
+                context["dialogue_task"] = task
+                if style.get("message"):
+                    context["draft_constraints"] = draft_constraints(context)
+                    if context["draft_constraints"].get("omit_invitation"):
+                        style["max_questions"] = strategy["max_questions"] = 0
+                if (task in {"shorten", "revise"} and history and history[-1]["role"] == "assistant"
+                        and not ctx.get("_interrupted")):
+                    context["previous_draft"] = history[-1]["text"]
+                goal = task_goal(task)
+                if task == "celebrate":
+                    strategy.update(max_sentences=1, max_questions=0)
+                    style.update(max_sentences=1, max_questions=0)
+            context["response_goal"] = goal
+        if style.get("target_sentences"):
+            context["draft_task"] = ("直接给出指定句数的新稿，每句有新的信息，避免照抄背景。"
+                                     "如要求保留原话，遵从用户指定的措辞。")
+            if re.search(r"介绍.{0,20}(?:项目|课题|系统|作品)", text):
+                context["project_brief"] = True
+                style["max_questions"] = strategy["max_questions"] = 0
+            if opening_plan:
+                context["dialogue_task"] = "opening"
+                context["opening"] = opening_plan
+                context["draft_task"] += (
+                    "这是一段口头开场白。句数与操作步数无关，不承诺步骤、用时、性能或效果。"
+                    "第一句面向听众介绍主题。")
+                if opening_plan["count"] >= 2:
+                    context["draft_task"] += "第二句请听众观察用户提到的具体细节。"
+                if opening_plan["count"] == 3:
+                    context["draft_task"] += "第三句自然邀请大家一起看演示，别加新的事实或数字。"
+                if opening_plan.get("revision"):
+                    context["draft_task"] += (
+                        "继续上一轮的开场白代拟任务，按最新主题和句数重写。"
+                        "直接面向原听众，不解释修改过程。给出新主题时只谈新主题。")
         profile = role_profile(ctx.get("role"))
         if profile is not None:
             context["role"] = profile
@@ -3950,17 +4580,128 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
             context["pending_draft_request"] = True
         if archived["history"] or archived["summary"]:
             context["archived_evidence"] = archived
+        if passages:
+            context["session_passages"] = passages
+        if mode == BRIEF and not pending_draft and not identity and not style.get("target_sentences"):
+            focus = brief_focus(text)
+            check_fact = (bool(history) and (passages or strategy["strategy"] == "answer")
+                          and asks_for_history(text) and not context.get("dialogue_task")
+                          and not style.get("floor") and not style.get("message"))
+            if check_fact:
+                context["fact_check"] = True
+                count = 2 if text.count("？") + text.count("?") >= 2 and not _one_sentence_request(text) else 1
+                style.update(max_sentences=count, max_questions=0)
+                strategy.update(max_sentences=count, max_questions=0)
+                context["response_goal"] = ("简短回答本轮每个问题。明确问旧安排时标明是旧的，否则只说最新的。"
+                                            "没有提过就直说。不提议记住，不补原因、评价、背景或追问。")
+            elif focus in ("listen", "fact", "capability") or session_recall:
+                style.update(max_sentences=min(2, style["max_sentences"]), max_questions=0)
+                strategy.update(max_sentences=style["max_sentences"], max_questions=0)
+                if focus == "listen":
+                    style["allow_advice"] = False
+                    context["response_goal"] = "先听对方说完，回应对方在意的事，有直接问题就先答。不要总结、追问或支招。"
+                elif focus == "capability":
+                    context["response_goal"] = "回应能不能陪练，简短说你能怎么配合。问到身份就一起回答，别直接开始教学。"
+                else:
+                    context["response_goal"] = "按最新更正直接回答所问的细节。只取用户说过的事实，未提及的直说不清楚。"
+        if (mode == BRIEF and route in ("listen", "clarify", "practice") and not pending_draft
+                and not (identity or session_action or context.get("fact_check") or style.get("target_sentences"))):
+            if style.get("message") and re.search(r"邀请语|寄语|明信片|文案", brief):
+                context["note"] = True
+            if companion_turn(text, history):
+                context["companion"] = True
+                if (not context.get("dialogue_task") and not style.get("message")
+                        and (style.get("allow_advice") is False or not re.search(
+                            r"怎么办|怎么做|怎么回|怎么跟|怎么说|帮我|给我.{0,4}建议|出个主意|教我|具体方法|需要建议|要不要|该不该|那要是你", text))):
+                    style.update(max_sentences=min(2, style["max_sentences"]), max_questions=0, allow_advice=False)
+                    strategy.update(max_sentences=style["max_sentences"], max_questions=0, strategy="listen",
+                                    scene="sharing", delivery="soothe", voice_style="gentle")
+                    ctx["_dialogue_delivery"] = "soothe"
+                    context["response_goal"] = ("对方问你的判断，就给一个有依据的看法，分清实际发生的事和还不知道的原因。"
+                                                "只是倾诉就回应具体处境，不附和攻击，也不急着劝和。误会解开了就跟上新情况。")
+        if (mode == BRIEF and route in ("listen", "practice", "clarify") and not pending_draft
+                and _listening_preference(ctx, text) and not (session_action or identity)
+                and not style.get("message") and not style.get("target_sentences")
+                and not context.get("fact_check")):
+            asks_help = _asks_for_help(tuple(_request_clauses(text)))
+            if not asks_help:
+                context["listening_mode"] = True
+                style.update(max_sentences=min(2, style["max_sentences"]), max_questions=0, allow_advice=False)
+                strategy.update(max_sentences=style["max_sentences"], max_questions=0, delivery="soothe", voice_style="gentle")
+                ctx["_dialogue_delivery"] = "soothe"
+                if not context.get("dialogue_task"):
+                    context["response_goal"] = ("用户选择了倾听陪伴。接住眼下这一点，不追问、分析或给方法。"
+                                                "直接问了问题就简短作答，允许停一停。")
+        if (route in ("listen", "clarify", "practice") and mode == BRIEF and not pending_draft
+                and not (context.get("dialogue_task") or style.get("target_sentences") or identity)):
+            point = stated_focus(history, text)
+            if point:
+                context["stated_focus"] = point
+                style.update(max_sentences=1, max_questions=0, allow_advice=False)
+                strategy.update(max_sentences=1, max_questions=0)
+                context["response_goal"] = "只答用户亲口说过自己在意的事。用一句话，别补解释、评价或建议。"
+        if (mode == BRIEF and not context.get("dialogue_task") and not context.get("fact_check")
+                and not style.get("target_sentences") and not (session_action or identity or pending_draft)):
+            if turn_plan.invites_switch(text):
+                context["invite_topic"] = True
+                context["response_goal"] = "用户邀请你换个话题。轻松地起个新的话头，假设可以大胆，不能虚构亲历。"
+                style.pop("sharing", None)
+            elif re.search(r"你刚(?:刚|才).{0,8}(?:那句|这句|说的).{0,8}(?:意思|没懂|什么梗|指什么)", text):
+                style.update(max_sentences=1, max_questions=0)
+                strategy.update(max_sentences=1, max_questions=0)
+            elif (re.search(r"要不要|该不该|那要是你|别光顺|换作你", text)
+                  and style.get("allow_advice") is not False):
+                context["opinion_requested"] = True
+                context["response_goal"] = "说出你的选择和一个实际理由。不要只附和，也不要替别人推测原因。"
+                style.update(max_sentences=min(2, style["max_sentences"]), max_questions=0)
+                strategy.update(max_sentences=style["max_sentences"], max_questions=0)
+            elif context.get("companion") and re.search(r"是不是|会不会|你觉得|你说|[?？]", text):
+                context["response_goal"] = ("直接回答。只凭眼下的线索能判断到哪一步？"
+                                            "结合一个具体依据说清，别罗列可能的原因，也别安排下一步。")
+            elif re.search(r"你觉得|换作你|那要是你|别光顺|你怎么看", text):
+                context["response_goal"] = "直接说自己的判断和理由。只凭对方给的事实，不代第三者表态。"
+        if (not context.get("dialogue_task") and not pending_draft and not identity and not session_action
+                and mode == BRIEF and not style.get("floor")):
+            progress = pending_progress(history, text)
+            if progress:
+                context["reported_plan"] = progress
+                context["response_goal"] = ("结合这次的 reported_plan 和之后的消息，区分弄清的原因、"
+                                            "承诺会做的事和已完成的事。没说已完成就说还没有确认。只说事情进展。")
+        if (mode == BRIEF and route in {"listen", "practice", "clarify"}
+                and not pending_draft and not session_action and not session_recall
+                and (not identity or style.get("introduction"))):
+            direct = tuple(_request_clauses(text))
+            turn_plan.apply(context, direct, _request_clauses, ctx.get("conversation_mode"),
+                            _one_sentence_request(text))
+            plan = context.get("turn_plan")
+            if plan:
+                ctx["_dialogue_delivery"] = strategy["delivery"]
+                recovery = turn_plan.recovery(plan, history)
+                if recovery:
+                    lines = split_sentences(recovery)[:style["max_sentences"]]
+                    fallback = _reply("listen", strategy["voice_style"], *lines)
         earlier = _earlier_user_turns(ctx, text)
         if earlier:
             context["earlier_user_turns"] = earlier
         stream_hooks = (None if pending_draft
                         else (ctx.get("_stream_hooks") if isinstance(ctx.get("_stream_hooks"), dict) else None))
+        # A text-free handshake can overlap generation. Quiet, fixed safety
+        # and local-only replies bypass this path.
+        if stream_hooks and runtime.stream_generate and runtime.review and not cancelled():
+            prepare = stream_hooks.get("prepare_voice")
+            if prepare:
+                prepare()
         outcome, reason = _candidate_result(runtime, context, fallback, cancelled,
                                             ctx.get("provider_deadline"), mode=mode,
                                             stream_hooks=stream_hooks)
         stream_summary = stream_hooks.get("_summary") if isinstance(stream_hooks, dict) else None
         streamed = int(stream_summary.get("sent", 0)) if isinstance(stream_summary, dict) else 0
-        if reason == "capability_denial" and route not in SAFETY_ROUTES and not streamed:
+        if ((identity or session_action) and reason not in ("approved", "approved_stream")
+                and not streamed):
+            # Keep the known role or address confirmation even if the model
+            # denied a capability. The normal final delivery gate still applies.
+            outcome = fallback
+        elif reason == "capability_denial" and route not in SAFETY_ROUTES and not streamed:
             # The model insisted on a false capability self-description even
             # after correction. Never send it to captions/TTS; use a local safe
             # line that describes only the actual current degradation state.

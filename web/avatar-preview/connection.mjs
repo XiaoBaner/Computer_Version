@@ -35,6 +35,7 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
   let retryTimer;
   let retryCount = 0;
   let request;
+  let refreshRequest;
   let disposed = false;
   // P0-01: the WebSocket transport is the single owner of input.audio seq/epoch.
   // A frame dropped under backpressure never consumes a seq, so the server sees
@@ -215,25 +216,27 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
     // session (same page id) without remounting or resetting conversation.
     async refreshBootstrap() {
       if (disposed || !bootstrap) return null;
-      try {
+      if (refreshRequest?.owner === session) return refreshRequest.result;
+      const owner = session;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 25000);
+      const result = (async () => {
         const response = await fetch("/api/session/bootstrap", {
-          headers: { "X-Page-ID": pageId }, cache: "no-store",
+          headers: { "X-Page-ID": pageId }, cache: "no-store", signal: controller.signal,
         });
         if (!response.ok) return null;
         const data = await response.json();
-        if (!data || data.session_id !== bootstrap.session_id) return null;
-        bootstrap = {
-          ...bootstrap,
-          voices: data.voices, role_voices: data.role_voices,
-          voice_catalog: data.voice_catalog, voice: data.voice,
-          readiness: data.readiness,
-          ...(data.features ? { features: data.features } : {}),
-          ...(data.build ? { build: data.build } : {}),
-        };
+        if (disposed || session !== owner || !bootstrap || data?.session_id !== bootstrap.session_id
+          || typeof data.features?.tts !== "boolean" || !Array.isArray(data.voices)) return null;
+        bootstrap = { ...bootstrap, ...data, features: { ...bootstrap.features, ...data.features } };
+        owner.refreshTts?.(data);
         return data;
-      } catch {
-        return null;
-      }
+      })().catch(() => null).finally(() => {
+        clearTimeout(timeout);
+        if (refreshRequest?.owner === owner) refreshRequest = undefined;
+      });
+      refreshRequest = { owner, controller, result };
+      return result;
     },
     resetAudioEpoch() {
       beginAudioEpoch();
@@ -245,6 +248,7 @@ export function createConnection({ catalog, mount, onStatus, onSend, onUnconfirm
       disposed = true;
       clearTimeout(retryTimer);
       request?.abort();
+      refreshRequest?.controller.abort();
       socket?.close();
       session?.dispose();
       pending.clear();

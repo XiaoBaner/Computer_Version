@@ -273,7 +273,7 @@ async function observerState() {
 async function fillInput(value) {
   return evaluateValue(`(() => {
     const input = document.getElementById('v4-input');
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new Event('input', { bubbles: true }));
     return input.value;

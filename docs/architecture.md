@@ -71,7 +71,7 @@ flowchart LR
 1. **页面初始化**：`preview.mjs` 以 `X-Page-ID` 调用 `GET /api/session/bootstrap`（匿名 Cookie 身份），获取 `session_id`、`ws_path`、`voice_style`、`voice`、`voices`、`features`；断线按指数退避重连。
 2. **建立会话**：连接 `/ws/session`，发送 `session.ready`（`audio_output`，可选 `voice`）；服务端 `SessionRegistry.claim` 占用逻辑会话并发送欢迎回合（开场白不写入记忆）。
 3. **输入**：
-   - 文字：`input.text`（≤2000 字；同 `input_id` 同文幂等重发，异文返回 `CONFLICT`）。
+   - 文字：`input.text`（输入与语音单轮统一上限 8000 个 Unicode 码点，WebSocket 单帧上限 64 KiB，超限草稿保留。Enter 发送，Shift+Enter 换行。同 `input_id` 同文幂等重发，异文返回 `CONFLICT`）。
    - 语音：浏览器采集 16 kHz PCM 分帧为 `input.audio`；服务端 ASR 适配器输出临时/最终转写，`UtteranceBuffer` + `HoldPolicy` 合并为逻辑话轮（≤8000 字转写）。
 4. **回合处理**：`service.respond` 先确定性路由与预审 fallback；仅 listen / practice / clarify 等可进入模型候选。候选依次经过结构检查、硬边界检查、轮次风格检查、独立审核（必须 `allow: true`）与最终门禁，最多一次纠正重写，失败用预审/恢复短句。
 5. **输出**：逐句发送 `reply.text`；若 TTS 可用，按句流式发送 `reply.audio`（`pcm_s16le`，采样率 16000/22050/24000，句内固定），浏览器播放并回执 `reply.playback`（started/ended/shown）；仅实际展示或播完的助手句进入历史。
@@ -156,7 +156,7 @@ CI（`.github/workflows/contract.yml`）：`contract` job 在 Ubuntu 24.04 + Pyt
 
 为避免把设计当现状，集中记录：
 
-- **视觉**：默认 8 类 `blendshape-au-v1` 是规则占位，真实 ONNX 权重未交付；12 s 聚合 `onVisionState` 未接 WebSocket/对话（契约通道已关闭）；视线代理在真实样本不可用；光流法（LK + 头部运动补偿）仅有算法章节 `vision/docs/lk-optical-flow-chapter.md`、离线工具（`lk_extract.py`/`lk_eval.py`/`lk_fuse.mjs`/`lk_replay.mjs`/`dtw.mjs`）与 `extras.lk`/`fuseClipLK` 可选接口，运行时 `lk.js`/`startVision({lk:true})` 未交付；多脸/旁观者未实现。
+- **视觉**：默认 8 类 `blendshape-au-v1` 是规则占位，真实 ONNX 权重未交付；12 s 聚合 `onVisionState` 未接 WebSocket/对话（契约通道已关闭）；视线代理在真实样本不可用；浏览器 LK 使用连续帧像素做头动补偿，当前帧的有效残差进入时序融合，可视化数据只在本地回调消费。DTW 与片段评估仍为离线工具；多脸/旁观者未实现。
 - **心理学**：`techniques.yml`、`select_technique()`、`technique_id`、忠实度技术审核、`techniques_reviewed`、完整心理情绪档案/机构导出、30 轮抽检/5–7 人研究未合入/未完成（PR #39 已关闭）。
 - **安全/记忆钩子**：`app/transport.py` 尚未提供 `active_safety_route` / `safety_answer_open`（生产 WS 的多轮安全澄清/撤回更依赖旧历史路径）；`priority_safety_*`、`early_safety_notice`、`archive_enabled`（周存档）、`decision_trace_sink`（持久决策链）、`voice_delivery`（语音韵律弱线索）目前只在库/测试中存在或未由 Flask 设置。
 - **危机话术核准**：`conversation/policy.yml` 的 `safety.approval` 为占位，`service.health()['crisis_text_approved']` 为 `false`；现场启用前必须完成团队核准。

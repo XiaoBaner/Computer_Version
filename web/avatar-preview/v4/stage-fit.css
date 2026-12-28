@@ -1,0 +1,90 @@
+/* The stage is the whole window. Only the scene art and the objects that
+   belong to its coordinate system receive the additional cover scale.
+   Independent CSS scale keeps the existing parallax transforms intact. */
+/* The parallax planes and split desk extend beyond the stage. Hidden
+   overflow would still allow focus or scroll anchoring to pan the stage. */
+.viewport, #stage { overflow: clip; overflow-anchor: none; }
+#stage:not(.mobile) {
+  width: var(--stage-w, 1600px);
+  height: var(--stage-h, 900px);
+  border-radius: 0;
+  box-shadow: none;
+}
+#stage :is(#bg, #bg-fx, #fx, #object-layer, #debug-canvas, .room-glow) {
+  inset: 50% auto auto 50% !important;
+  margin: -450px 0 0 -800px;
+  width: 1600px !important;
+  height: 900px !important;
+  transform-origin: center;
+  scale: var(--scene-cover, 1);
+}
+#stage:not(.mobile) .lake-only {
+  transform-origin: left top;
+  scale: var(--scene-cover, 1);
+}
+#stage:not(.mobile) .lamp-glow {
+  left: calc(50% + 320px * var(--scene-cover, 1));
+  top: calc(50% + 40px * var(--scene-cover, 1));
+}
+#stage:not(.mobile) .lamp-reflect {
+  left: calc(50% + 130px * var(--scene-cover, 1));
+  top: calc(50% + 226px * var(--scene-cover, 1));
+}
+#stage:not(.mobile) .lamp-window {
+  left: calc(50% + 530px * var(--scene-cover, 1));
+  top: calc(50% + 210px * var(--scene-cover, 1));
+}
+#stage:not(.mobile) .note-card {
+  left: clamp(18px, calc(50% - 396px * var(--scene-cover, 1)), 80%);
+  top: clamp(106px, calc(50% - 226px * var(--scene-cover, 1)), 65%);
+}
+#stage .life-note {
+  z-index: 48;
+  font-size: max(14px, calc(14px * var(--ui-inverse, 1)));
+}
+
+/* Portraits own the camera. Desktop and narrow windows use the same frame
+   instead of laying a shrunken avatar against the bottom of a second frame. */
+#stage #avatar-wrap {
+  width: 100%;
+  height: 100%;
+  bottom: 0;
+  left: 50%;
+  opacity: 1;
+}
+#stage #avatar-wrap #avatar {
+  height: var(--portrait-height, 100%) !important;
+  top: var(--portrait-top, 0%);
+  bottom: auto;
+  max-width: none !important;
+  width: auto !important;
+}
+#stage #avatar-wrap #avatar:is([data-look="live2d"], [data-look="cubism"]) {
+  height: 90% !important;
+  top: 10%;
+}
+#stage #avatar-wrap #avatar[data-look="photo"] {
+  mask-image: linear-gradient(#000 var(--photo-fade-start, 100%), transparent var(--photo-fade-end, 100%));
+}
+#stage #avatar-wrap #avatar:is([data-look="he"], [data-look="qiu"], [data-look="yu"]) {
+  height: 82% !important;
+  top: 0;
+}
+#stage > #human-stage {
+  width: auto;
+  height: 96%;
+  top: 4%;
+  bottom: auto;
+}
+#stage.mobile #bg-fx { object-fit: cover; }
+@media (max-height: 435px) {
+  #stage.mobile #avatar-wrap, #stage.mobile #human-stage {
+    width: auto;
+    left: 20%;
+    height: calc(100dvh - 212px);
+    top: 52px;
+    bottom: auto;
+  }
+  #stage.mobile #avatar-wrap { width: 40vw; }
+  #stage.mobile .flow { left: 40vw; max-height: calc(100dvh - 234px); }
+}

@@ -2,6 +2,8 @@
 // File validation -> preview + consent -> structured detection steps ->
 // success confirm or failure with four-point manual calibration.
 import { analyze } from '../photo-fit.mjs';
+import { previewSpeech } from './articulation.mjs';
+import { createPerformance } from './face-performance.mjs';
 import { qualitySummary, validateRigManifest, manualPhotoEvidence, subjectEvidenceOk } from './avatar-contract.mjs';
 import { RENDER_ERROR_CODES, normalizeRenderError } from './avatar-errors.mjs';
 import { photoModelFailureMessage, photoModelStatus } from './photo-models.mjs';
@@ -556,7 +558,9 @@ export function bindPhotoUpload({ trigger, apply, onNotice, analyzeImpl, analyze
     const rig = state.pendingRig;
     try {
       try { rig.pause?.(); } catch (error) {}
-      const result = rig.draw(refs.ctx, pose, amount);
+      const result = pose.posture && typeof rig.renderPreview === 'function'
+        ? rig.renderPreview(refs.ctx, pose, amount)
+        : rig.draw(refs.ctx, pose, amount);
       if (result && typeof result.catch === 'function') result.catch(() => {});
       // Keep this preview in explicit frame control: adapter-internal loops
       // must not paint over the source comparison or double-drive the canvas.
@@ -608,37 +612,21 @@ export function bindPhotoUpload({ trigger, apply, onNotice, analyzeImpl, analyze
     }
   }
 
-  function actionFrame(kind, index) {
-    const blinkFrames = [
-      { eyelid: 'open', gazeX: 0, mouth: 'closed', amount: 0 },
-      { eyelid: 'closed', gazeX: 0, mouth: 'closed', amount: 0 },
-      { eyelid: 'closed', gazeX: 0.36, mouth: 'slightly_open', amount: 0.32 },
-      { eyelid: 'open', gazeX: 0.36, mouth: 'slightly_open', amount: 0.32 },
-      { eyelid: 'open', gazeX: -0.28, mouth: 'slightly_open', amount: 0.18 },
-      { eyelid: 'open', gazeX: 0, mouth: 'closed', amount: 0 },
-    ];
-    const auditionFrames = [
-      { eyelid: 'open', gazeX: 0, mouth: 'closed', amount: 0 },
-      { eyelid: 'open', gazeX: 0, mouth: 'slightly_open', amount: 0.3 },
-      { eyelid: 'open', gazeX: 0, mouth: 'wide', amount: 0.88 },
-      { eyelid: 'open', gazeX: 0, mouth: 'round', amount: 0.72 },
-      { eyelid: 'closed', gazeX: 0.3, mouth: 'slightly_open', amount: 0.34 },
-      { eyelid: 'open', gazeX: -0.22, mouth: 'slightly_open', amount: 0.2 },
-      { eyelid: 'open', gazeX: 0, mouth: 'closed', amount: 0 },
-    ];
-    const list = kind === 'audition' ? auditionFrames : blinkFrames;
-    const frame = list[Math.min(index, list.length - 1)];
+  // Inspect the same lid curve, expression driver and lips as the live
+  // portrait. The preview clock is local; it never sends a TTS request.
+  function actionFrame(kind, ms, perform) {
+    const audition = kind === 'audition';
+    const blinkAge = ms - (audition ? 665 : 166);
+    const speech = previewSpeech(ms);
+    const gazeX = ms < 195 ? 0 : ms < 604 ? .33 : ms < 952 ? -.23 : 0;
+    const pose = perform({
+      state: 'ready', now: ms, blinkAge, blinkDuration: 145, gazeX, gazeY: 0,
+      expression: ms > 990 ? 'neutral' : audition ? 'relief' : 'attentive',
+      motionLevel: 'full', natural: true, ...speech,
+    }, ms);
     return {
-      pose: {
-        state: 'ready', expression: 'neutral', mouth: frame.mouth,
-        eyelid: frame.eyelid, gazeX: frame.gazeX, gazeY: 0,
-        motionLevel: 'full', natural: true,
-      },
-      amount: frame.amount,
-      total: list.length,
-      eyelid: frame.eyelid === 'closed',
-      gaze: frame.gazeX !== 0,
-      mouth: frame.amount > 0,
+      pose, amount: speech.mouthLevel, eyelid: pose.eyeOpen <= .05,
+      gaze: Math.abs(pose.gazeX) > .08, mouth: speech.mouthLevel > 0,
     };
   }
 
@@ -650,9 +638,8 @@ export function bindPhotoUpload({ trigger, apply, onNotice, analyzeImpl, analyze
       syncPreviewButtons();
     }
     const token = ++state.previewToken;
-    const interval = kind === 'audition' ? 160 : 145;
-    let index = 0;
-    let nextAt = performance.now();
+    const perform = createPerformance();
+    let elapsed = 0, last;
     state.previewAction = null;
     state.controller = kind;
     refs.previewStatus.textContent = kind === 'audition'
@@ -669,11 +656,12 @@ export function bindPhotoUpload({ trigger, apply, onNotice, analyzeImpl, analyze
     };
     const step = (now) => {
       if (!state || state.previewToken !== token || !state.pendingRig) return;
-      if (now < nextAt) {
-        state.previewAction = requestAnimationFrame(step);
-        return;
-      }
-      const frame = actionFrame(kind, index);
+      // Keep at least one contact sample on slower software renderers.
+      const age = elapsed - (kind === 'audition' ? 665 : 166);
+      const stepLimit = age >= -92 && age < 160 ? 32 : 82;
+      elapsed += Math.max(0, Math.min(stepLimit, now - (last ?? now)));
+      last = now;
+      const frame = actionFrame(kind, elapsed, perform);
       if (paintCandidateFrame(frame.pose, frame.amount)) {
         state.previewFrames = (state.previewFrames || 0) + 1;
         if (frame.eyelid) state.previewSeen.eyelid = true;
@@ -683,9 +671,7 @@ export function bindPhotoUpload({ trigger, apply, onNotice, analyzeImpl, analyze
         refs.canvas.dataset.previewActions = Object.entries(state.previewSeen)
           .filter(([, seen]) => seen).map(([key]) => key).join(',');
       }
-      index += 1;
-      if (index >= frame.total) { finish(); return; }
-      nextAt = performance.now() + interval;
+      if (elapsed >= 1310) { finish(); return; }
       state.previewAction = requestAnimationFrame(step);
     };
     state.previewAction = requestAnimationFrame(step);

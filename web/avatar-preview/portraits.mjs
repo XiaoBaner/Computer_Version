@@ -1,5 +1,9 @@
 import { faces, bindSculpt } from "./sculpt.mjs";
-import { bindPhotoEditor, animateLips } from "./photo-editor.mjs";
+import { articulate, previewSpeech } from "./v4/articulation.mjs";
+import { createPerformance, previewExpression } from "./v4/face-performance.mjs";
+import { paintPortraitLips } from "./v4/portrait-lips.mjs";
+import { paintPortraitEyes, loadPortraitLids } from "./v4/portrait-eyes.mjs";
+import { bindPhotoEditor } from "./photo-editor.mjs";
 import { RENDER_ERROR_CODES, RenderError, assertFrameVisible, normalizeRenderError } from "./v4/avatar-errors.mjs";
 
 const presets = [
@@ -15,11 +19,12 @@ const byId = (id) => document.getElementById(id);
 const clamp = (x) => Math.max(-1, Math.min(1, Number(x) || 0));
 
 export function savedPreset(id) {
-  return id === "custom" || presets.some(([key]) => key === id) ? id : "psyche";
+  return id === "custom" || id === "live2d" || presets.some(([key]) => key === id) ? id : "psyche";
 }
 
 export function mouthGap(pose) {
-  if (pose.state === "interrupted") return 0;
+  if (["interrupted","closing","closed","ended"].includes(pose.state)
+    || ["closed","pressed"].includes(pose.mouth)) return 0;
   const fallback = { slightly_open: .32, round: .72, wide: 1 }[pose.mouth];
   return Math.max(0, clamp(pose.mouthLevel ?? fallback));
 }
@@ -82,7 +87,7 @@ export function paintCharacter(c, base, pose, thumbnail = false) {
   const concern = pose.expression === "concern";
   const thoughtful = pose.expression === "thoughtful";
   const soft = pose.expression === "relief";
-  const blink = { closed: 0, half: .5, open: 1 }[pose.eyelid] ?? 1;
+  const blink = pose.eyeOpen ?? { closed: 0, half: .5, open: 1 }[pose.eyelid] ?? 1;
   const ink = "#45342f";
   c.lineCap = "round";
   for (const side of [-1, 1]) {
@@ -102,17 +107,19 @@ export function paintCharacter(c, base, pose, thumbnail = false) {
       c.quadraticCurveTo(x, y + 3, x + 6, y);
       c.stroke();
     }
-    const browY = 94 - (pose.expression === "attentive" ? 3 : 0)
+    const browY = pose.affect
+      ? 94 - 5*pose.affect.brow - (side===1 ? 4*pose.affect.asym : 0) - 3*pose.affect.accent
+      : 94 - (pose.expression === "attentive" ? 3 : 0)
       - (pose.expression === "clarify" && side === 1 ? 6 : 0);
     c.lineWidth = 3.8;
     c.beginPath();
-    c.moveTo(x - side * 10, browY - (concern ? 5 : 0));
+    c.moveTo(x - side * 10, browY - (pose.affect ? pose.affect.knit*5 : concern ? 5 : 0));
     c.quadraticCurveTo(x, browY - (thoughtful ? 2 : 7), x + side * 10, browY);
     c.stroke();
   }
-  const opening = mouthGap(pose);
-  const smile = concern || thoughtful || pose.mouth === "pressed" ? 1 : soft ? 8 : 5;
-  const widthM = pose.mouth === "round" ? 8 : 14 + opening * 2;
+  const {shape, gap:opening, width:lipWidth} = articulate(pose, mouthGap(pose));
+  const smile = shape==="pressed" ? 1 : pose.affect ? 4+5*pose.affect.smile : concern || thoughtful ? 1 : soft ? 8 : 5;
+  const widthM = (shape === "round" ? 11 : 14 + opening * 2) * lipWidth;
   c.lineWidth = 3.4;
   c.strokeStyle = "#85493e";
   c.beginPath();
@@ -138,6 +145,31 @@ export function framing(base, value) {
   return { height, top: Math.max(100 - height, 6 - hair * height) };
 }
 
+// V4 shares one portrait frame across desktop and narrow windows. Camera
+// distance moves the lips instead of scaling every source image identically.
+// Crown rows measured at the first seven opaque pixels in the supplied PNGs.
+const crownRow = { psyche: 75, lin: 10, tang: 17 };
+export function stageFraming(base, value, rig) {
+  const t = Math.max(0, Math.min(100, Number(value) || 0));
+  const crown = base === "photo" ? rig?.projection?.crown ?? 68 / 1448 : crownRow[base] / 1448;
+  const lip = base === "photo" ? rig?.projection?.lip ?? .346 : faces[base].mouth / 1448;
+  const headroom = 10;
+  const face = Math.max(.12, Math.min(.60, lip - crown));
+  // Waist, default conversation, shoulder. At the default the lip line is
+  // 41% down the screen, clear of both long captions and the foreground.
+  const target = t <= 72 ? 35.6 + 5.4 * t / 72 : 41 + 6 * (t - 72) / 28;
+  const height = (target - headroom) / face;
+  const top = headroom - crown * height;
+  const bottom = rig?.projection?.bottom;
+  if (base === "photo" && bottom > lip && top + bottom * height < 100) {
+    // A close crop may contain no torso. Blend only the lower edge that
+    // would otherwise cut straight across the scene. Keep the mouth opaque.
+    const blend = Math.min(10 / height, (bottom - lip) * .54);
+    return { height, top, fadeStart: (bottom - blend) * 100, fadeEnd: bottom * 100 };
+  }
+  return { height, top };
+}
+
 function thumbnail(item) {
   const { x, y } = item.landmarks;
   const size = item.base === "lin" ? 650 : 780;
@@ -145,35 +177,47 @@ function thumbnail(item) {
   item.c.drawImage(item.image, x-size/2, y-size*.42, size, size, 0, 0, 180, 180);
 }
 
+// Project the neck and the collar as separate joints. Clip in output space
+// before placing each section so its two neighbours share an exact pixel row.
+// Upper face, eyelid atlas and lip atlas always share the same rigid frame.
+export function portraitJoints(f, h, posture) {
+  const { pitch, yaw, roll, breath } = posture;
+  const neck = f.chin + f.span*.22, collar = neck + f.span*1.18;
+  const dx = f.span*yaw*.8, dy = f.span*pitch*.87, lift = -f.span*.024*breath;
+  const a = -dx/(collar-neck), b = (lift-dy)/(collar-neck);
+  const torso = -lift/(h-collar);
+  const r = roll*.68;
+  const upper = Math.round(neck+dy), lower = Math.round(collar+lift);
+  // First-order projection of small rotations about the neck. The shirt
+  // rises at the clavicle only; the bottom centre remains fixed.
+  return [
+    { from:0, to:upper, matrix:[1,r,-r,1,dx+r*neck,dy-r*f.x] },
+    { from:upper, to:lower, matrix:[1,r,a,1+b,dx-a*neck,dy-r*f.x-b*neck] },
+    { from:lower, to:h, matrix:[1,r,0,1+torso,0,-r*f.x-h*torso] },
+  ];
+}
+
 function paintReal(c, item, pose) {
   const { image, landmarks: f } = item;
-  c.save();
-  c.drawImage(image, 0, 0);
-  if (pose.eyelid === "closed" || pose.eyelid === "half") {
-    const half = pose.eyelid === "half";
-    const w = (item.base === "lin" ? 31 : 36) * (f.eye || 1);
-    for (const sign of [-1, 1]) {
-      const x = f.x + sign*f.span/2, y = f.y;
-      const shade = c.createLinearGradient(0, y - w*.5, 0, y + w*.4);
-      shade.addColorStop(0, f.lid);
-      shade.addColorStop(.65, f.lid);
-      shade.addColorStop(1, "#88544a");
-      c.fillStyle = shade;
+  const p=pose.posture;
+  const moving=p && (p.pitch || p.yaw || p.roll || p.breath);
+  const {width,height}=image;
+  const sections=moving ? portraitJoints(f,height,p) : [{from:0,to:height}];
+  for (const {from,to,matrix} of sections) {
+    c.save();
+    if (matrix) {
       c.beginPath();
-      c.moveTo(x-w, y+4);
-      c.quadraticCurveTo(x, y-w*1.15, x+w, y+4);
-      c.quadraticCurveTo(x, y + (half ? -7 : w*.65), x-w, y+4);
-      c.fill();
-      c.strokeStyle = "#583c35";
-      c.lineWidth = 3.1;
-      c.beginPath();
-      c.moveTo(x-w, y+4);
-      c.quadraticCurveTo(x, y + (half ? -7 : w*.65), x+w, y+4);
-      c.stroke();
+      c.rect(0,from,width,to-from);
+      c.clip();
+      c.transform(...matrix);
     }
+    c.drawImage(image, 0, 0);
+    if (!from) {
+      paintPortraitEyes(c, image, f, pose);
+      paintPortraitLips(c, image, f, pose, mouthGap(pose));
+    }
+    c.restore();
   }
-  animateLips(c, image, f.x, f.mouth, Math.round(f.radius), f.arc, mouthGap(pose));
-  c.restore();
 }
 
 function paintItem(c, item, pose) {
@@ -185,6 +229,7 @@ function paintItem(c, item, pose) {
 
 export function bindPortraits({ canvas, render, appearance, onSelect, onRenderError, canRestore }) {
   const list = byId("real-looks");
+  loadPortraitLids();
   const distance = byId("closeness");
   const distanceKey = "psyche-closeness-v1";
   try {
@@ -200,54 +245,72 @@ export function bindPortraits({ canvas, render, appearance, onSelect, onRenderEr
   let selected = "psyche";
   let lastPose;
   let preference;
-  let previewFrame;
+  const dialog = byId("custom-dialog");
+  let previewFrame, previewStarted = null, revision = 0;
+  let perform = createPerformance();
   let motionLevel = "full";
   try { preference = savedPreset(localStorage.getItem(storageKey)); } catch {}
 
   function setCamera() {
-    const base = choices.get(selected).base;
+    const { base, rig, human } = choices.get(selected);
+    const zoom = distance.valueAsNumber;
     byId("framing").hidden = !base;
-    if (base && base !== "custom") {
-      const { height, top } = choices.get(selected).rig?.framing(distance.valueAsNumber) ?? framing(base, distance.valueAsNumber);
+    const portrait = base === "live2d" || base === "cubism";
+    if (portrait) rig.zoom(zoom);
+    if (base === "custom") human.zoom(dialog ? zoom * .58 : zoom);
+    if (base && base !== "custom" && !portrait) {
+      const { height, top, fadeStart, fadeEnd } = dialog ? stageFraming(base, zoom, rig) : rig?.framing(zoom) ?? framing(base, zoom);
+      if (dialog) {
+        canvas.style.setProperty("--portrait-height", height + "%");
+        canvas.style.setProperty("--portrait-top", top + "%");
+        canvas.style.setProperty("--photo-fade-start", (fadeStart ?? 100) + "%");
+        canvas.style.setProperty("--photo-fade-end", (fadeEnd ?? 100) + "%");
+      }
       canvas.style.height = height + "%";
       canvas.style.top = top + "%";
       canvas.style.maxWidth = "none";
       canvas.style.bottom = "auto";
     } else {
-      for (const prop of ["height", "top", "max-width", "bottom"]) canvas.style.removeProperty(prop);
+      for (const prop of ["height", "top", "max-width", "bottom", "--portrait-height", "--portrait-top",
+        "--photo-fade-start", "--photo-fade-end"])
+        canvas.style.removeProperty(prop);
     }
   }
   distance.addEventListener("input", () => {
     setCamera();
-    if (selected === "custom") choices.get(selected).human.zoom(distance.valueAsNumber);
     try { localStorage.setItem(distanceKey, distance.value); } catch {}
   });
 
   function select(id, save = true, options = {}) {
     const item = choices.get(id);
     if (!item || item.button.disabled) return;
-    const previous = selected;
+    revision++;
+    previewStarted = null;
+    perform = createPerformance();
     cancelAnimationFrame(previewFrame);
     choices.get(selected)?.rig?.pause();
     selected = id;
     setCamera();
     canvas.hidden = id === "custom";
     byId("human-stage").hidden = id !== "custom";
-    if (id === "custom") item.human.zoom(distance.valueAsNumber);
-    preview.hidden = id === "psyche" || (id === "photo" && motionLevel === "off");
+    preview.hidden = (!dialog && id === "psyche") || Boolean(item.rig && motionLevel === "off");
     lastPose = undefined;
-    if (save) {
+    if (save && id !== "cubism") {
       preference = savedPreset(id);
       try {
         if (id !== "photo") localStorage.setItem(storageKey, id);
       } catch {}
     }
     for (const [key, { button }] of choices) button.setAttribute("aria-pressed", String(key === id));
-    status.textContent = id === "photo" ? (options.persist === false ? "照片 · 仅本页" : "照片 · 正在保存…") : "当前 · " + item.name;
+    status.textContent = id === "photo" ? (options.persist === false ? "照片 · 仅本页" : "照片 · 正在保存…")
+      : id === "live2d" ? (options.persist === false ? "动态立绘 · 仅本页" : "动态立绘 · 正在保存…") : "当前 · " + item.name;
     canvas.dataset.look = id;
     canvas.setAttribute("aria-label", "数字人普绪喀，形象为" + item.name);
     appearance.textContent = id === "psyche" ? original : id === "photo"
-      ? "根据照片生成的动态形象，跟随对话调整口型、视线和表情。" : item.name + (item.base ? " · 写实形象" : " · 动态插画形象");
+      ? "根据照片生成的动态形象，跟随对话调整口型、视线和表情。" : id === "live2d"
+      ? "根据 2D 图片生成的 动态立绘，跟随对话调整眨眼、口型和呼吸。"
+      : id === "cubism" ? "本机 Live2D 模型 · 仅本页使用"
+      : item.name + (item.base ? " · 写实形象" : " · 动态插画形象");
     render();
     if (onSelect && save) {
       try { onSelect(id, { save, persist: options.persist !== false }); } catch (error) { console.warn("portrait selection listener failed", error); }
@@ -310,48 +373,89 @@ export function bindPortraits({ canvas, render, appearance, onSelect, onRenderEr
     handlingRenderError = true;
     try {
       cancelAnimationFrame(previewFrame);
-      if (choices.has("photo")) forget();
-      if (selected === "photo") select("psyche", false, { persist: false });
+      if (source === "cubism") {
+        if (selected === "cubism") select("psyche", false, {persist:false});
+        forgetCubism();
+      } else if (source === "live2d") {
+        if (choices.has("live2d")) forgetLive2D();
+        if (selected === "live2d") select("psyche", false, { persist: false });
+      } else {
+        if (choices.has("photo")) forget();
+        if (selected === "photo") select("psyche", false, { persist: false });
+      }
       try { onRenderError?.(normalized, { source, fallback: "psyche" }); } catch (callbackError) {}
     } finally {
       handlingRenderError = false;
     }
     return normalized;
   }
+  const modelButton = byId("use-cubism");
+  function forgetCubism() {
+    const entry = choices.get("cubism");
+    choices.delete("cubism");
+    entry?.rig?.dispose();
+    modelButton?.setAttribute("aria-pressed", "false");
+  }
+  async function selectCubism(current = () => dialog?.open) {
+    if (!modelButton || modelButton.disabled || !current()) return false;
+    if (choices.has("cubism")) { select("cubism", true, {persist:false}); return true; }
+    const ticket = revision;
+    let rig;
+    modelButton.disabled = true;
+    modelButton.setAttribute("aria-busy","true");
+    status.textContent = "正在检查本机 Live2D 模型…";
+    try {
+      const adapter = await import("./v4/cubism-portrait.mjs");
+      if (!await adapter.hasCubismAssets()) throw new Error("未安装本机 Cubism 运行库或模型。单张图片请选「动态立绘」。");
+      if (revision !== ticket || !current()) return false;
+      rig = await adapter.createCubismPortrait();
+      await verifyCandidateFrame(rig);
+      if (revision !== ticket || !current()) { rig.dispose(); return false; }
+      rig.setErrorHandler(error => {
+        if (choices.get("cubism")?.rig !== rig) return;
+        if (selected === "cubism") handleActiveRenderError(error,"cubism");
+        else forgetCubism();
+      });
+      choices.set("cubism", {button:modelButton, rig, image:rig, base:"cubism", name:"本机 Live2D 模型"});
+      modelButton.disabled = false;
+      select("cubism", true, {persist:false});
+      return selected === "cubism";
+    } catch (error) {
+      rig?.dispose();
+      if (revision === ticket) status.textContent = error.message || "模型加载失败，已保留当前形象。";
+    } finally {
+      modelButton.disabled = false;
+      modelButton.removeAttribute("aria-busy");
+    }
+    return false;
+  }
+  modelButton?.addEventListener("click", () => selectCubism());
+  function previewPose(pose, ms) {
+    return {...pose, ...previewSpeech(ms), state:"speaking", expression:previewExpression(ms),
+      eyelid:ms>960 && ms<1060 ? "closed" : "open", blinkAge:ms-875, blinkDuration:145, gazeX:0, gazeY:0};
+  }
   preview.addEventListener("click", () => {
     const item = choices.get(selected);
-    if (!item?.image || selected === "psyche") return;
+    if (!item?.image) return;
     closeSettings();
+    if (dialog?.open) dialog.close();
     cancelAnimationFrame(previewFrame);
+    lastPose = undefined;
+    previewStarted = performance.now();
+    // V4 already has a frame loop. Keep the original page's preview independent.
+    if (dialog) { render(); return; }
     const c = canvas.getContext("2d");
-    const start = performance.now();
-    const tick = (now) => {
-      const t = (now - start) / (item.rig ? 2950 : 1600);
-      lastPose = undefined;
-      if (t >= 1 || (item.rig && motionLevel === "off") || ["speaking", "interrupted", "closing"].includes(byId("stage").dataset.state)) {
+    const tick = now => {
+      const ms = now-previewStarted;
+      if (ms >= 3000 || ["speaking","interrupted","closing"].includes(byId("stage").dataset.state)) {
+        previewStarted = null;
+        lastPose = undefined;
         render();
         return;
       }
-      if (item.rig?.getRenderError?.()) {
-        handleActiveRenderError(item.rig.getRenderError(), "photo");
-        return;
-      }
-      if (!item.rig) c.clearRect(0, 0, canvas.width, canvas.height);
-      const level = Math.abs(Math.sin(t * Math.PI * 5)) * Math.sin(t * Math.PI);
-      try {
-        paintItem(c, item, {
-          motionLevel,
-          mouthLevel: item.rig ? Math.min(1,level*(.95+.4*Math.sin(34*t))+.14*Math.abs(Math.sin(28*t))) : level,
-          expression: item.rig && t<.35 ? "attentive" : "relief",
-          mouth: item.rig && t>.23 && t<.36 ? "round" : "wide",
-          gazeX: item.rig && t>.4 && t<.56 ? .36 : 0,
-          eyelid: t > .24 && t < (item.rig ? .29 : .32) ? "closed" : "open",
-        });
-      } catch (error) {
-        cancelAnimationFrame(previewFrame);
-        handleActiveRenderError(error, item.rig ? "photo" : "preview");
-        return;
-      }
+      if (!item.rig) c.clearRect(0,0,canvas.width,canvas.height);
+      try { paintItem(c,item,previewPose({motionLevel},ms)); }
+      catch (error) { handleActiveRenderError(error,item.rig ? selected : "preview"); return; }
       previewFrame = requestAnimationFrame(tick);
     };
     previewFrame = requestAnimationFrame(tick);
@@ -368,10 +472,29 @@ export function bindPortraits({ canvas, render, appearance, onSelect, onRenderEr
     remove.hidden = true;
     choose.querySelector("span").textContent = "照片生成";
   }
+  function forgetLive2D() {
+    const item = choices.get("live2d");
+    if (!item) return;
+    try { item.rig.dispose(); } catch (error) {}
+    item.c.clearRect(0, 0, 180, 180);
+    item.button.remove();
+    choices.delete("live2d");
+    const removeLive2D = byId("remove-live2d");
+    if (removeLive2D) removeLive2D.hidden = true;
+    const chooseLive2D = byId("choose-live2d");
+    if (chooseLive2D?.querySelector("span")) chooseLive2D.querySelector("span").textContent = "动态立绘";
+  }
   remove.addEventListener("click", () => {
     if (selected === "photo") select("psyche");
     forget();
     choose.focus();
+  });
+  const removeLive2DButton = byId("remove-live2d");
+  const chooseLive2D = byId("choose-live2d");
+  removeLive2DButton?.addEventListener("click", () => {
+    if (selected === "live2d") select("psyche");
+    forgetLive2D();
+    chooseLive2D?.focus();
   });
   function usePhotoRig(rig, options = {}) {
     // Verify thumbnail AND main candidate frame in independent targets before
@@ -415,6 +538,52 @@ export function bindPortraits({ canvas, render, appearance, onSelect, onRenderEr
     select("photo", true, { persist: options.persist !== false });
     closeSettings();
   }
+  function useLive2DRig(rig, options = {}) {
+    if (!rig || typeof rig.thumbnail !== "function" || typeof rig.draw !== "function") {
+      throw new RenderError(RENDER_ERROR_CODES.RENDER_FAILED);
+    }
+    const thumb = document.createElement("canvas");
+    thumb.width = thumb.height = 180;
+    try {
+      rig.thumbnail(thumb.getContext("2d", { willReadFrequently: true }));
+      assertFrameVisible(thumb, { minRatio: 0.01, code: RENDER_ERROR_CODES.FIRST_FRAME_TRANSPARENT });
+      const main = document.createElement("canvas");
+      main.width = 271;
+      main.height = 362;
+      const mainCtx = main.getContext("2d", { willReadFrequently: true });
+      if (typeof rig.renderPreview === "function") {
+        rig.renderPreview(mainCtx, { eyelid: "open", mouth: "closed", expression: "neutral", state: "ready" });
+      } else {
+        rig.draw(mainCtx, { state: "ready", expression: "neutral", mouth: "closed", eyelid: "open", motionLevel: "off", natural: false }, 0);
+      }
+      assertFrameVisible(main, { minRatio: 0.01, code: RENDER_ERROR_CODES.FIRST_FRAME_TRANSPARENT });
+      main.width = 1;
+      main.height = 1;
+    } catch (error) {
+      thumb.width = thumb.height = 1;
+      throw normalizeRenderError(error, RENDER_ERROR_CODES.RENDER_FAILED);
+    }
+    const item = choices.get("live2d") || tile("live2d", "动态立绘");
+    const oldRig = item.rig;
+    if (typeof rig.setErrorHandler === "function") {
+      rig.setErrorHandler((error) => {
+        if (choices.get("live2d")?.rig === rig) handleActiveRenderError(error, "live2d");
+      });
+    }
+    try { oldRig?.dispose(); } catch (error) {}
+    Object.assign(item, { rig, image: rig, base: "live2d", name: "动态立绘" });
+    item.c.clearRect(0, 0, 180, 180);
+    item.c.drawImage(thumb, 0, 0);
+    thumb.width = thumb.height = 1;
+    if (removeLive2DButton) removeLive2DButton.hidden = false;
+    if (chooseLive2D?.querySelector("span")) chooseLive2D.querySelector("span").textContent = "更换立绘";
+    select("live2d", true, { persist: options.persist !== false });
+    closeSettings();
+  }
+  function clearLive2D() {
+    if (selected === "live2d") select("psyche", false, { persist: false });
+    forgetLive2D();
+  }
   // The legacy photo editor calls apply(rig) synchronously; usePhotoRig throws on
   // unverified frames, so guard its caller from replacing the old avatar.
   bindPhotoEditor(choose, (rig) => {
@@ -425,7 +594,7 @@ export function bindPortraits({ canvas, render, appearance, onSelect, onRenderEr
     }
   });
   document.addEventListener("click", (event) => {
-    if (!event.target.closest(".settings, #portrait-dialog, #sculpt-dialog, #role-popover")) settings.open = false;
+    if (!event.target.closest(".settings, #portrait-dialog, #sculpt-dialog, #live2d-wizard, #role-popover")) settings.open = false;
   });
   settings.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -434,14 +603,21 @@ export function bindPortraits({ canvas, render, appearance, onSelect, onRenderEr
     }
   });
   window.addEventListener("pagehide", () => {
-    if (selected === "photo") select("psyche", false);
+    revision++;
+    if (["photo","live2d","cubism"].includes(selected)) select("psyche", false);
+    forgetCubism();
     forget();
+    forgetLive2D();
   });
   return {
     select(id, save = true, options = {}) { select(id, save, options); },
     selected: () => selected,
+    selectCubism,
     restorePhoto(rig, options = {}) { usePhotoRig(rig, options); },
     photoRig() { return choices.get("photo")?.rig || null; },
+    restoreLive2D(rig, options = {}) { useLive2DRig(rig, options); },
+    live2dRig() { return choices.get("live2d")?.rig || null; },
+    clearLive2D() { clearLive2D(); },
     restoreSculpt(recipe) { return sculpt?.loadRecipe ? sculpt.loadRecipe(recipe) : Promise.reject(new Error("3D 编辑器不可用")); },
     reportRenderError(error, source = "photo") { return handleActiveRenderError(error, source); },
     active: () => selected !== "psyche",
@@ -452,19 +628,31 @@ export function bindPortraits({ canvas, render, appearance, onSelect, onRenderEr
       motionLevel = pose.motionLevel ?? "full";
       if (item.rig) preview.hidden = motionLevel === "off";
       if (item.rig?.getRenderError?.()) {
-        handleActiveRenderError(item.rig.getRenderError(), "photo");
+        handleActiveRenderError(item.rig.getRenderError(), selected);
         return;
       }
-      const key = [selected, pose.expression, pose.eyelid, pose.mouth, mouthGap(pose),
-        pose.gazeX, pose.gazeY, pose.eyeExpression, pose.state, pose.motionLevel,
-        pose.natural, pose.mouthTone, pose.jawLevel].join("/");
-      if (lastPose === key) return;
-      lastPose = key;
+      const now = pose.now ?? performance.now();
+      if (dialog && previewStarted !== null) {
+        const ms = now-previewStarted;
+        if (ms >= 3000 || pose.playback || pose.voiceQueued || ["speaking","interrupted","closing","closed"].includes(pose.state)) {
+          previewStarted = null;
+        } else pose = previewPose(pose,Math.max(0,ms));
+      }
+      pose = perform(pose, now);
+      if (selected !== "live2d" && selected !== "cubism") {
+        const key = [selected, pose.expression, pose.eyelid, pose.mouth, mouthGap(pose),
+          pose.gazeX, pose.gazeY, pose.eyeExpression, pose.state, pose.motionLevel,
+          pose.natural, pose.mouthTone, pose.jawLevel, pose.eyeOpen, ...Object.values(pose.affect),
+          ...(item.landmarks||selected==="photo" ? Object.values(pose.posture) : [])].join("/");
+        if (lastPose === key) return;
+        lastPose = key;
+      }
       if (!item.rig) c.clearRect(0, 0, canvas.width, canvas.height);
       try {
         paintItem(c, item, pose);
+        return !item.human; // The separate 3D view does not update this canvas.
       } catch (error) {
-        handleActiveRenderError(error, item.rig ? "photo" : "look");
+        handleActiveRenderError(error, item.rig ? (selected) : "look");
       }
     },
     invalidate() { lastPose = undefined; },

@@ -64,7 +64,7 @@ export function initSceneryEntry() {
   const hour = () => Number(clock.format(new Date()));
   const currentStyle = () => cityScene(CITY, hour());
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const setScene = (key) => { if (window.__psyche && window.__psyche.setScene) window.__psyche.setScene(key); };
+  const setScene = (key) => window.__psyche?.setScene?.(key);
   const toast = (title, body) => { if (window.__psycheToast) window.__psycheToast({ title, body }); };
 
   for (const key of Object.keys(names)) {
@@ -192,11 +192,6 @@ export function initSceneryEntry() {
     const id = ++generation;
     release();
     if (panel.open) panel.close();
-    if (source === 'original') {
-      hideLoading();
-      setScene('room');
-      return;
-    }
     showLoading(source === 'capture' ? '正在请求摄像头权限…' : '正在为你搭配背景…', source === 'capture');
     let reason = '';
     let match = null;
@@ -235,13 +230,14 @@ export function initSceneryEntry() {
       }
     }
     const style = match ? { ...match, light: currentStyle().light } : currentStyle();
-    let key = source === 'manual' && manual ? manual : choosePhoto(style, match ? '' : CITY, 'clear');
+    let key = source === 'original' ? 'room' :
+      source === 'manual' && manual ? manual : choosePhoto(style, match ? '' : CITY, 'clear');
     if (!Object.hasOwn(names, key)) key = 'lake';
-    loadingText.textContent = '正在载入实拍背景 · ' + names[key] + '…';
-    await wait(160);
+    showLoading('正在载入实拍背景 · ' + names[key] + '…', false);
+    const committed = await setScene(key);
     if (id !== generation) return;
-    setScene(key);
     hideLoading();
+    if (!committed) return;
     if (source === 'capture' && match) {
       toast('已用摄像头搭配背景', (match.environment === 'inside' ? '室内' : '室外') + ' · ' + match.top + ' → ' + names[key]);
     } else if (reason) {
@@ -253,11 +249,11 @@ export function initSceneryEntry() {
 
   panel.querySelector('.capture-view').addEventListener('click', () => choose('capture'));
   localButton.addEventListener('click', () => choose('city'));
-  skipButton.addEventListener('click', () => choose('city'));
+  skipButton.addEventListener('click', cancel);
   panel.querySelector('.keep-room').addEventListener('click', () => choose('original'));
   panel.addEventListener('cancel', (event) => {
     event.preventDefault();
-    choose('city');
+    cancel();
   });
   function cancel() {
     generation++;

@@ -6,7 +6,7 @@
 // default-pointer selection generations.
 import {
   AVATAR_VERSION, RIG_MANIFEST_VERSION, AVATAR_SOURCES, QUALITY_KEYS,
-  validateAvatarContract, photoRestoreGate,
+  validateAvatarContract, photoRestoreGate, live2dRestoreGate,
 } from './avatar-contract.mjs';
 
 const DB_NAME = 'psyche-avatars-v1';
@@ -615,7 +615,7 @@ export async function saveAvatarWithStatus(record, options = {}) {
     ...record,
     baseId: record.baseId || record.source || 'avatar',
     version: Number.isFinite(record.version) ? record.version : (existing?.version || 1),
-    label: record.label || existing?.label || (record.source === 'photo' ? '照片动态形象' : record.source === 'sculpt' ? '3D 角色' : '内置形象'),
+    label: record.label || existing?.label || (record.source === 'photo' ? '照片动态形象' : record.source === 'sculpt' ? '3D 角色' : record.source === 'live2d' ? '动态立绘' : '内置形象'),
     createdAt: record.createdAt || existing?.createdAt || now,
     updatedAt: now,
   };
@@ -1208,6 +1208,13 @@ export function reviewAvatarRecord(record) {
       qualityReview: missing.length ? 'partial' : 'seven-key',
       qualityKeys: Object.keys(record.quality || {}).sort(), missingQuality: missing.slice(),
     };
+  }
+  if (record.source === 'live2d') {
+    const gate = live2dRestoreGate(record);
+    if (!gate.ok) {
+      return { usable: false, reason: 'unverifiable_live2d', gate: gate.reason, structureVersion: AVATAR_VERSION };
+    }
+    return { usable: true, reason: null, structureVersion: AVATAR_VERSION };
   }
   if (record.source === 'sculpt') {
     const recipe = record.rigManifest?.recipe;

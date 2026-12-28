@@ -240,7 +240,7 @@ node vision/tools/model_readiness.mjs --bundle vision/tests/fixtures/bundle-resn
 - 输出状态可带 `temporal`（逐类证据）与 `temporal_events`（已完成的时序事件）；
 - **Worker 支持**：`workerInitConfig` 把 `emotionTemporal: config.emotionTemporal === true` 传入 Worker `init`，worker body 用 `temporal: config.emotionTemporal === true` 创建 tracker，主线程与 Worker 行为一致（`vision/tests/speech-policy.test.mjs`、`index-wiring.test.mjs`）；
 - 离线复算：`computeMetrics(frames, { emotionTemporal: true, emotionSpeechPolicy: "mask" })` 透传同一配置（`replay-metrics.test.mjs`）；
-- `extras.lk` 仍可作为时序证据的可选输入（形状 `{t_ms, mouth, cheek, mode}`），但**LK 光流采集模块未随本 PR 交付**（见下节），默认不提供。
+- `extras.lk` 可接收同帧 `{t_ms, mouth, cheek, mode}`。无效、说话或不同步时不注入 LK 数据，继续走既有时序及质量判断。
 
 ### 讲话干扰策略（speechPolicy）
 
@@ -275,13 +275,8 @@ const vector = buildSegmentVector(statsByChannel, spec); // Float32Array(224)
 - 现有 `createOnnxClassifier` 是单图/测试替身，**不能**只换文件名当成 v2 接通；
   郭子毅的片段包到位后，再在适配器上接 session 与四个输出头。
 
-## LK 光流（未随本 PR 交付，仅实验分支）
+## 浏览器 LK 光流
 
-**状态：未交付 / 不可在本 head 复跑。** 当前树中没有 `vision/runtime/emotion/lk.js`，也没有
-`startVision({ lk: true })` 选项或 demo 勾选框；运行时实现只在实验分支 `exp/lk-runtime`
-（提交未随本 PR 入库，未核验）。本 PR 只交付：
+`startVision(video, onObservation, { emotion: true, emotionTemporal: true, onLiveLK })` 使用本地相机路径。默认 Worker 与主线程共用 `live-lk-adapter.js`。在默认规则分类器下，传入函数 `onLiveLK(diag)` 便可接收跟踪状态、点数、归一化位移、去头动残差和矢量。收到 `null` 时清空旧画面。勿将此回调写入持久化记录或发送给后端。完整实验见[视觉演示手册](live-cv-demo.md)。
 
-- 时序证据对 `extras.lk` 的可选接口（`{t_ms, mouth, cheek, mode}`；`createTemporalEvidence.update(map, t, speaking, lk)` 可接受，缺省/过期/低覆盖时忽略）；
-- 离线研究工具 `vision/tools/lk_eval.py`、`lk_extract.py`、`lk_fuse.mjs`、`lk_replay.mjs` 与离线文档（不是产品运行时能力）。
-
-不要按“已接入 LK 运行时”的说明调用 `startVision({ lk: true })`：该选项在本 head 不存在。
+按需加载的旧 `lk: true` 接口不适用于当前版本。DTW 与片段评估仍为离线工具。

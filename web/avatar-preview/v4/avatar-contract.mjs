@@ -2,14 +2,14 @@
 // Pure data helpers shared by the v4 custom dialog, photo-fit, upload wizard and tests.
 export const AVATAR_VERSION = 1;
 export const RIG_MANIFEST_VERSION = 2;
-export const AVATAR_SOURCES = Object.freeze(['photo', 'sculpt', 'preset']);
+export const AVATAR_SOURCES = Object.freeze(['photo', 'sculpt', 'preset', 'live2d']);
 export const QUALITY_KEYS = Object.freeze([
   'faceConfidence', 'eyesScore', 'mouthScore', 'matteScore',
   'poseScore', 'occlusionScore', 'resolutionScore',
 ]);
 export const EYELID_STATES = Object.freeze(['open', 'half', 'closed']);
 export const MOUTH_SHAPES = Object.freeze(['closed', 'slightly_open', 'wide', 'round', 'pressed']);
-export const RIG_TYPES = Object.freeze(['pr65-webgl2', 'manual-4pt', 'humanforge', 'canvas-preset']);
+export const RIG_TYPES = Object.freeze(['pr65-webgl2', 'manual-4pt', 'humanforge', 'canvas-preset', 'canvas-live2d']);
 
 const clamp01 = (value) => Math.max(0, Math.min(1, Number.isFinite(Number(value)) ? Number(value) : 0));
 
@@ -71,8 +71,11 @@ function digestPoints(points, width, height) {
   const scale = Math.max(width || 1, height || 1);
   for (let i = 0; i < points.length; i += 1) {
     const p = points[i] || [];
-    for (const value of [p[0], p[1], p[2] || 0]) {
-      const q = Math.round((Number(value) || 0) / scale * 1000);
+    const isArray = Array.isArray(p);
+    const coords = isArray ? [p[0], p[1], p[2] || 0] : [p?.x, p?.y, p?.z || 0];
+    for (const value of coords) {
+      // Photo landmarks are pixels; object anchors (Live2D / manual) are normalized 0..1.
+      const q = isArray ? Math.round((Number(value) || 0) / scale * 1000) : Math.round((Number(value) || 0) * 1e6);
       hash ^= (q & 0xffff);
       hash = Math.imul(hash, 16777619) >>> 0;
     }
@@ -80,14 +83,15 @@ function digestPoints(points, width, height) {
   return 'fnv1a-' + hash.toString(16).padStart(8, '0');
 }
 
-/** Build a complete RigManifest for photo / manual-4pt / sculpt / preset sources. */
+/** Build a complete RigManifest for photo / manual-4pt / sculpt / preset / live2d sources. */
 export function buildRigManifest({
   source = 'preset', canvas = {}, anchors = {}, landmarks = {}, rig = {}, textures = [],
   extra = {}, recipe = null, base = null, avatarMeta = {},
 } = {}) {
   if (!AVATAR_SOURCES.includes(source)) throw new Error('invalid avatar source');
   const type = rig.type || (source === 'photo' ? 'pr65-webgl2'
-    : source === 'sculpt' ? 'humanforge' : 'canvas-preset');
+    : source === 'sculpt' ? 'humanforge'
+    : source === 'live2d' ? 'canvas-live2d' : 'canvas-preset');
   if (!RIG_TYPES.includes(type)) throw new Error('invalid rig type');
   const width = Number(canvas.width) || 1086;
   const height = Number(canvas.height) || 1448;
@@ -119,15 +123,17 @@ export function buildRigManifest({
       height: Number(landmarks.height) || height,
     },
     rig: {
-      mesh: source === 'sculpt' ? 'humanforge-head' : source === 'preset' ? 'preset-canvas' : 'face-tessellation-mantle',
-      eyes: 'dual-iris-lids',
-      mouth: 'lip-contour',
+      mesh: source === 'sculpt' ? 'humanforge-head' : source === 'preset' ? 'preset-canvas'
+        : source === 'live2d' ? 'live2d-procedural' : 'face-tessellation-mantle',
+      eyes: source === 'live2d' ? 'procedural-eyelids' : 'dual-iris-lids',
+      mouth: source === 'live2d' ? 'procedural-mouth' : 'lip-contour',
       ...(rig || {}),
     },
     eyelids: [...EYELID_STATES],
     mouths: [...MOUTH_SHAPES],
     textures: Array.isArray(textures) && textures.length ? textures.map((t) => ({ ...t })) : [
-      { role: source === 'photo' ? 'face' : 'canvas', width, height, format: source === 'photo' ? 'canvas-photo' : 'canvas-webgl2' },
+      { role: source === 'photo' || source === 'live2d' ? 'face' : 'canvas', width, height,
+        format: source === 'photo' ? 'canvas-photo' : source === 'live2d' ? 'canvas-live2d' : 'canvas-webgl2' },
     ],
     ...extra,
   };
@@ -142,8 +148,18 @@ export function validateRigManifest(manifest) {
   if (manifest.version !== RIG_MANIFEST_VERSION) errors.push('version');
   if (!RIG_TYPES.includes(manifest.type)) errors.push('type');
   if (!AVATAR_SOURCES.includes(manifest.source)) errors.push('source');
+  if (manifest.source === 'live2d' && manifest.type !== 'canvas-live2d') errors.push('type');
   if (!manifest.canvas || !(manifest.canvas.width > 0) || !(manifest.canvas.height > 0)) errors.push('canvas');
   if (!manifest.anchors || typeof manifest.anchors !== 'object') errors.push('anchors');
+  if (manifest.source === 'live2d') {
+    for (const key of ['leftEye', 'rightEye', 'mouth']) {
+      const point = manifest.anchors?.[key];
+      const x = Number(point?.x), y = Number(point?.y);
+      if (!point || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) {
+        errors.push('anchors.' + key);
+      }
+    }
+  }
   if (!manifest.landmarks || typeof manifest.landmarks !== 'object' || typeof manifest.landmarks.digest !== 'string') errors.push('landmarks');
   if (!manifest.rig || typeof manifest.rig !== 'object') errors.push('rig');
   if (!Array.isArray(manifest.eyelids) || !EYELID_STATES.every((s) => manifest.eyelids.includes(s))) errors.push('eyelids');
@@ -236,6 +252,35 @@ export function photoRestoreGate(record) {
   }
   const checked = validateRigManifest(manifest);
   if (!checked.ok) return { ok: false, reason: 'missing_binding', errors: checked.errors };
+  return { ok: true, reason: null };
+}
+
+/** A saved Live2D-style record is restorable when its cutout asset and 2D rig manifest are intact. */
+export function live2dRestoreGate(record) {
+  if (!record || record.source !== 'live2d') return { ok: false, reason: 'wrong_source' };
+  const asset = record.transparentAsset;
+  if (typeof asset !== 'string' || !/^data:image\/(png|webp|jpeg);base64,/.test(asset)) {
+    return { ok: false, reason: 'missing_asset' };
+  }
+  const manifest = record.rigManifest;
+  if (!manifest || typeof manifest !== 'object' || manifest.type !== 'canvas-live2d'
+      || manifest.version !== RIG_MANIFEST_VERSION) {
+    return { ok: false, reason: 'missing_binding' };
+  }
+  const checked = validateRigManifest(manifest);
+  if (!checked.ok) return { ok: false, reason: 'missing_binding', errors: checked.errors };
+  const anchors = record.landmarks?.anchors || manifest.anchors || record.anchors;
+  if (!anchors || typeof anchors !== 'object') return { ok: false, reason: 'missing_anchors' };
+  for (const key of ['leftEye', 'rightEye', 'mouth']) {
+    const point = anchors[key];
+    const x = Number(point?.x), y = Number(point?.y);
+    if (!point || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) {
+      return { ok: false, reason: 'missing_anchors' };
+    }
+  }
+  if (!(manifest.canvas.width > 0) || !(manifest.canvas.height > 0)) {
+    return { ok: false, reason: 'invalid_canvas' };
+  }
   return { ok: true, reason: null };
 }
 

@@ -44,6 +44,36 @@ def read_credential_fields(path: str | Path) -> tuple[str, str]:
     return api_key, api_host
 
 
+def tts_override() -> tuple[str, str, str] | None:
+    """Optional speech-only CSV. An invalid explicit choice must fail closed."""
+    value = os.environ.get("PSYCHE_TTS_CREDS")
+    if value is None:
+        return None
+    try:
+        path = Path(value.strip()).expanduser()
+        key, host = read_credential_fields(path)
+    except (OSError, ValueError, RuntimeError):
+        raise ValueError("PSYCHE_TTS_CREDS 无效，请检查云语音凭据文件。") from None
+    return str(path), key, host
+
+
+def resolve_tts_credentials(launch_state: dict | None = None) -> tuple[bool, str | None]:
+    """Return configured/path only. Never change credentials for the chat provider."""
+    try:
+        override = tts_override()
+    except ValueError:
+        return False, None
+    if override is not None:
+        return True, override[0]
+    if launch_state is None:
+        launch_state = resolve_launch_credentials(None, discover_desktop=False)
+    env_pair = (os.environ.get("DASHSCOPE_API_KEY", "").strip()
+                and os.environ.get("DASHSCOPE_API_HOST", "").strip())
+    path = (launch_state.get("csv_path")
+            if launch_state.get("csv_applied") and not env_pair else None)
+    return bool(launch_state.get("dashscope_configured")), path
+
+
 def _has_credential_fields(path: Path) -> bool:
     try:
         read_credential_fields(path)

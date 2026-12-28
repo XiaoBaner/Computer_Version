@@ -17,8 +17,9 @@ import { createMicMode } from "./mic-mode.mjs";
 import { stopAnswer } from "./turn-control.mjs";
 import { createTelemetry, summarizeLatency } from "./telemetry.mjs";
 import { createPlaybackTracker } from "./playback-timing.mjs";
+import { dialogueCue, CUE_LABELS, speakingLevel, captionPatch, captionText, effectiveAudioState, conversationLabel, conversationMixState } from "./dialogue-motion.mjs";
 import { validateContractCatalog } from "./contract-check.mjs";
-import { applyRoleVoiceChoice, resolveBootstrapVoice } from "./voice-role.mjs";
+import { applyRoleVoiceChoice, resolveBootstrapVoice, resolveRefreshedVoice, voiceServiceIssue } from "./voice-role.mjs";
 import { computeMixTargets } from "./audio-mix.mjs";
 import { createVoicePreviewController } from "./voice-preview.mjs";
 import { buildDeviceMatrix } from "./device-status.mjs";
@@ -28,8 +29,12 @@ import {
   practiceExitInstruction, supportedModes, allModesSupported, feedbackForErrorCode,
 } from "./modes.mjs";
 
+import { bindComposer } from './composer.mjs';
+import { bindLKPanel } from './live-lk-panel.mjs';
+
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
+const lkPanel = bindLKPanel(document);
 const params = new URLSearchParams(location.search);
 const telemetry = createTelemetry();
 window.__psycheTelemetry = telemetry;
@@ -115,7 +120,9 @@ function setDialogueCapability({ connected, status, source }) {
   const chip = $('capability-chip');
   const labelEl = $('dialogue-status');
   if (labelEl) labelEl.textContent = label;
-  if (chip) chip.hidden = !connected;
+  if (chip) chip.hidden = !connected || (ready && stage.dataset.ui === 'user');
+  const retry = $('capability-retry');
+  if (retry) retry.hidden = ready;
   try { liveUiSync?.(); } catch (e) {}
 }
 let liveUiSync = null;
@@ -130,6 +137,7 @@ window.__psycheDialogueStatus = () => ({
 
 const rolePop = ensureRolePopover();
 wireRoleMenu();
+const composer = bindComposer($('v4-input'), stage, $('composer-limit'));
 wireDemoDock();
 let liveSettingsHook = null;
 
@@ -267,12 +275,39 @@ function renderRolePopover() {
     html += '<button type="button" class="role-card' + (r.kind === 'illustration' ? ' illustration' : '') + (id === cur ? ' active' : '') + '" data-role="' + id + '" aria-pressed="' + (id === cur) + '"><span class="thumb"><img src="' + url + '" alt=""></span><span><b>' + r.name + '</b><small>' + r.tag + '</small></span>' + (id === cur ? '<span class="badge">当前</span>' : '') + '</button>';
   }
   html += '</div>';
-  const customActive = cur === 'custom';
+  const nativeActive = cur === 'custom' && $('avatar')?.dataset.look === 'cubism';
+  const customActive = cur === 'custom' && !nativeActive;
+  html += '<button type="button" id="role-native" class="role-custom' + (nativeActive ? ' active' : '') +
+    '" aria-pressed="' + nativeActive + '" hidden><svg width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8Z M2 12l10 5 10-5 M2 16l10 5 10-5"/></svg>' +
+    '<b>Live2D 半身</b><span>' + (nativeActive ? '使用中' : '切换形象') + '</span></button>';
   html += '<button type="button" class="role-custom' + (customActive ? ' active' : '') + '" id="role-custom-open" aria-pressed="' + customActive + '">'
     + '<span class="role-custom-ico" aria-hidden="true">✦</span>'
-    + '<span class="role-custom-txt"><b>' + (customActive ? '自定义形象 · 使用中' : '自定义数字人') + '</b><small>上传照片生成动态形象 · 3D 捏脸 · 可使用全部可用音色</small></span>'
+    + '<span class="role-custom-txt"><b>' + (customActive ? '自定义形象 · 使用中' : '自定义数字人') + '</b><small>照片 · 动态立绘 · Live2D 模型 · 3D 捏脸 · 不限音色</small></span>'
     + '<span class="role-custom-go">打开 ›</span></button>';
   rolePop.innerHTML = html;
+  const native = rolePop.querySelector('#role-native');
+  const current = () => !rolePop.hidden && native?.isConnected;
+  if (native && window.__psycheSelectCubism) {
+    import('./cubism-portrait.mjs').then(adapter => adapter.hasCubismAssets())
+      .then(ok => { if (ok && current()) native.hidden = false; }).catch(() => {});
+    native.addEventListener('click', async () => {
+      native.disabled = true;
+      native.setAttribute('aria-busy','true');
+      const label = native.querySelector('span');
+      label.textContent = '载入中…';
+      try {
+        if (await window.__psycheSelectCubism(current)) {
+          closeRolePopover(true);
+        } else if (current()) {
+          label.textContent = '重试';
+          toast('形象未切换', $('look-status')?.textContent || '请稍后重试。');
+        }
+      } finally {
+        native.disabled = false;
+        native.removeAttribute('aria-busy');
+      }
+    });
+  }
   rolePop.querySelectorAll('[data-role]').forEach((b) => b.addEventListener('click', () => {
     const id = b.dataset.role; if (!window.__psycheSetRole) return;
     window.__psycheSetRole(id);
@@ -290,7 +325,7 @@ function showRoleToast(id) {
   const list = window.__psycheLiveVoices ? window.__psycheLiveVoices.list(id, group) : [];
   const extra = catalog
     ? (list.length ? ' · 可用音色：' + list.map((x) => x[1]).join(' / ')
-      : ' · ' + r.name + '暂时只能用文字回复，不会用其它声音代替')
+      : ' · ' + r.name + '的音色暂不可用，不会用其它声音代替')
     : ' · 音色：' + r.tag;
   toast('已切换角色：' + r.name, r.tag + extra);
 }
@@ -430,6 +465,20 @@ function startLive() {
   const brand = $('brand-status'), brandDot = document.querySelector('#brand-pill .dot');
   const stateText = $('state-text'), stateDot = document.querySelector('#state-chip .dot'), stateChip = $('state-chip');
   const flowPrev = $('flow-prev'), flowCurrent = $('flow-current'), flowBar = $('flow-bar'), flowMeta = $('flow-meta'), flowNext = $('flow-next');
+  const flowPerson = document.createElement('span');
+  flowPerson.id = 'flow-person';
+  flowMeta.after(flowPerson);
+  const indicators = [$('flow')?.querySelector('.wv'), stateChip?.querySelector('.wave')].filter(Boolean);
+  let lastCaption = null, lastLevel = -1, emphasizedLine = -1, heldPosition = false;
+  function showLevel(level) {
+    if (level === lastLevel) return;
+    lastLevel = level;
+    for (const indicator of indicators) indicator.style.setProperty('--aperture', String(level));
+  }
+  function showCue(cue, level = 0) {
+    if (stage.dataset.dialogue !== cue) stage.dataset.dialogue = cue;
+    showLevel(cue === 'speaking' ? level : 0);
+  }
   const form = $('dock'), input = $('v4-input'), sendBtn = $('v4-send');
   const micBtn = $('v4-mic'), micLabel = $('v4-mic-label'), camBtn = $('v4-cam'), camLabel = $('v4-cam-label');
   const speakBtn = $('v4-speak'), speakLabel = $('v4-speak-label'), interruptBtn = $('v4-interrupt');
@@ -437,6 +486,7 @@ function startLive() {
   const endItem = $('menu-end');
   const newChatBtn = $('v4-new-chat'), draftStatus = $('draft-status');
   const unsentPanel = $('unsent-panel'), unsentList = $('unsent-list'), unsentMerge = $('unsent-merge');
+  const modeTrigger = $('menu-mode');
   const modeBar = $('mode-bar'), modeNote = $('mode-note'), modeStatus = $('mode-status');
   const modePopover = $('mode-popover'), replyFeedback = $('reply-feedback'), srStatus = $('sr-status'), stateLive = $('state-live');
   let session = null, devices = null, bootstrap = null, connection = null, memoryView = null, memoryBound = false;
@@ -507,15 +557,31 @@ function startLive() {
       replyFeedback.hidden = true;
     }
   }
+  function hideModeBar() {
+    if (!modeBar || modeBar.hidden) return;
+    modeBar.hidden = true;
+    window.__psycheLayerClosed?.(modeBar);
+  }
+  // Older servers accept ordinary messages without advertising native modes.
+  // Keep their mode buttons disabled and preview these as plain text only.
+  const canSuggest = () => !ended && connected && dialogueStatus.dialogueReady;
   function updateModesUI() {
     const available = !ended && allModesSupported(dialogueStatus.dialogue, connected);
-    if (modeNote) {
-      modeNote.textContent = available ? '' : '快捷方式不可用，仍可直接输入。';
-      modeNote.hidden = available;
+    if (modeTrigger) {
+      modeTrigger.hidden = !canSuggest();
+      modeTrigger.querySelector('span').textContent = available ? '模式' : '聊法';
+      if (modeTrigger.hidden) hideModeBar();
+    }
+    if (modeNote) modeNote.hidden = true;
+    if (modeStatus) modeStatus.hidden = !available;
+    if (modeBar) {
+      modeBar.querySelector('.mode-label').textContent = available ? '对话模式' : '选择一句开场白';
+      for (const suggestion of modeBar.querySelectorAll('[data-suggestion]')) suggestion.hidden = available;
     }
     if (modeBar) {
       for (const btn of Array.from(modeBar.querySelectorAll('[data-mode]'))) {
         const mode = btn.dataset.mode;
+        btn.hidden = !available;
         btn.disabled = !available;
         btn.setAttribute('aria-disabled', String(!available));
         btn.setAttribute('aria-pressed', String(activeMode === mode));
@@ -538,6 +604,7 @@ function startLive() {
   }
   // --- B029 role/voice snapshots and preference resolution (03.4 / 01.5) ---
   function roleNameOf(roleId) {
+    if (roleId === 'custom' && $('avatar')?.dataset.look === 'cubism') return 'Live2D';
     const roles = window.__psycheRoles || {};
     if (roleId && roles[roleId] && roles[roleId].name) return roles[roleId].name;
     if (!roleId && typeof window.__psycheRoleName === 'function') return window.__psycheRoleName();
@@ -584,13 +651,28 @@ function startLive() {
     const conn = connection;
     if (!conn || typeof conn.refreshBootstrap !== 'function') return null;
     const data = await conn.refreshBootstrap();
-    if (!data) return null;
-    if (bootstrap && bootstrap.session_id === data.session_id) {
-      bootstrap = Object.assign({}, bootstrap, {
-        voices: data.voices, role_voices: data.role_voices,
-        voice_catalog: data.voice_catalog, voice: data.voice,
-      });
-    }
+    if (!data || ended || conn !== connection || !bootstrap || bootstrap.session_id !== data.session_id) return null;
+    // Resolve after the await: the user may have changed roles or explicitly
+    // chosen another voice while the probe was running.
+    const roleId = window.__psycheRole?.() || 'psyche';
+    const next = resolveRefreshedVoice({
+      data, roleId, group: roleGroupFor(roleId), currentVoice: voiceId, speechOn,
+      savedVoice: savedVoiceFor(roleId),
+      staleVoice: staleVoiceNotice?.roleId === roleId ? staleVoiceNotice.voice : null,
+      rejected: voiceRejectNotice?.roleId === roleId,
+    });
+    bootstrap = { ...bootstrap, ...data, features: { ...bootstrap.features, ...data.features } };
+    window.__psycheReadiness = bootstrap.readiness || window.__psycheReadiness;
+    window.__psycheBootFeatures = { ...bootstrap.features };
+    ttsOn = bootstrap.features.tts;
+    voiceId = next.voiceId;
+    speechOn = next.speechOn;
+    staleVoiceNotice = next.staleVoice ? { roleId, voice: next.staleVoice } : null;
+    session?.syncVoiceState?.({ voiceId, audioOutput: speechOn });
+    noteGoodVoice(roleId, voiceId, speechOn);
+    updateDock();
+    window.__psycheRenderVoicePopover?.();
+    window.__psycheRenderRolePopover?.();
     return data;
   }
   function handleVoiceRejection(event) {
@@ -632,49 +714,33 @@ function startLive() {
     // Refresh the deployed-voice manifest once; never auto-retry the rejected
     // combination.  If the previously used voice also disappeared, fall back
     // explicitly to text without overwriting the saved preference.
-    Promise.resolve(refreshVoiceManifest()).then(() => {
-      const nowRole = typeof window.__psycheRole === 'function' ? window.__psycheRole() : 'psyche';
-      if (nowRole === roleId && voiceId) {
-        const list = window.__psycheLiveVoices.list(roleId, roleGroupFor(roleId));
-        if (!list.some((v) => v[0] === voiceId)) {
-          voiceId = null; speechOn = false;
-          try { session?.syncVoiceState?.({ voiceId: null, audioOutput: false }); } catch (e) {}
-          noteGoodVoice(roleId, null, false);
-          voiceRejectNotice = {
-            roleId, code: voiceRejectNotice ? voiceRejectNotice.code : (event.code || ''),
-            message, note: message + ' 当前角色暂时只能用文字回复，请重新选择音色。',
-            fallbackText: true, at: Date.now(),
-          };
-          toast(roleNameOf(roleId) + '暂时只能用文字回复', '上次可用的音色也已不在最新可用清单中，请重新选择音色；仍可继续文字聊天。');
-        }
-      }
-      updateDock();
-      if (currentView) renderFlow(currentView);
-      if (typeof window.__psycheRenderVoicePopover === 'function') window.__psycheRenderVoicePopover();
-      if (typeof window.__psycheRenderRolePopover === 'function') window.__psycheRenderRolePopover();
-    }).catch(() => {});
+    refreshVoiceManifest().catch(() => {});
   }
   function snapshotEditorDraft() {
     modeDraft = {
+      revision: editorRevision,
       value: input ? input.value : '',
       selectionStart: input ? input.selectionStart : null,
       selectionEnd: input ? input.selectionEnd : null,
       scrollLeft: input ? input.scrollLeft : 0,
+      scrollTop: input ? input.scrollTop : 0,
     };
   }
   function restoreEditorDraft() {
     if (!modeDraft || !input) { modeDraft = null; return; }
     const draft = modeDraft;
     modeDraft = null;
+    if (composing || draft.revision !== editorRevision) return;
     if (input.value !== draft.value) {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      if (setter) setter.call(input, draft.value); else input.value = draft.value;
+      input.value = draft.value;
+      composer.sync();
       editorRevision += 1;
     }
     try {
       input.focus();
       if (draft.selectionStart != null && draft.selectionEnd != null) input.setSelectionRange(draft.selectionStart, draft.selectionEnd);
       input.scrollLeft = draft.scrollLeft || 0;
+      input.scrollTop = draft.scrollTop || 0;
     } catch (e) {}
   }
   function closeModePopover(restoreDraft) {
@@ -683,28 +749,30 @@ function startLive() {
     if (restoreDraft) restoreEditorDraft(); else modeDraft = null;
   }
   window.__psycheCloseModePopover = () => closeModePopover(true);
-  function openModePreview(mode) {
+  function openModePreview(mode, asText = false) {
     if (ended) return;
-    if (!allModesSupported(dialogueStatus.dialogue, connected)) {
+    if (asText ? !canSuggest() : !allModesSupported(dialogueStatus.dialogue, connected)) {
       updateModesUI();
       toast('模式快捷方式不可用', '当前会话暂不支持切换模式，仍可直接输入文字。');
       return;
     }
     if (!MODE_INSTRUCTIONS[mode]) return;
     if (!modePreviewMode) snapshotEditorDraft();
-    modePreviewMode = mode;
+    modePreviewMode = { mode, asText };
+    hideModeBar();
     if (!modePopover) return;
     document.querySelectorAll('#stage > .popover').forEach((p) => { if (p !== modePopover) p.hidden = true; });
     const title = $('mode-title'), instr = $('mode-instruction');
-    if (title) title.textContent = '切换对话模式 · ' + (MODE_LABELS[mode] || '');
+    if (title) title.textContent = (asText ? '发送消息 · ' : '切换对话模式 · ') + (MODE_LABELS[mode] || '');
+    $('mode-confirm').textContent = asText ? '发送' : '发送这条指令';
     if (instr) instr.textContent = MODE_INSTRUCTIONS[mode];
     modePopover.hidden = false;
     try { window.__psycheLayerOpened?.(modePopover); } catch (e) {}
   }
   function confirmModePreview() {
-    const mode = modePreviewMode;
-    if (!mode) return;
-    if (ended || !connected || !connection || !allModesSupported(dialogueStatus.dialogue, connected)) {
+    if (!modePreviewMode) return;
+    const { mode, asText } = modePreviewMode;
+    if (ended || !connected || !connection || (asText ? !canSuggest() : !allModesSupported(dialogueStatus.dialogue, connected))) {
       closeModePopover(true);
       updateModesUI();
       return;
@@ -721,7 +789,7 @@ function startLive() {
       closeModePopover(true);
       return;
     }
-    pendingMode = { mode, instruction };
+    pendingMode = asText ? null : { mode, instruction };
     closeModePopover(false);
     lastSrText = '';
     updateModesUI();
@@ -795,8 +863,7 @@ function startLive() {
     renderUnsent();
   }
   function writeEditorValue(value) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    if (setter) setter.call(input, value); else input.value = value;
+    input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
   function setEditorCaretToEnd() {
@@ -931,6 +998,8 @@ function startLive() {
       if (probe !== capabilityProbe || !connected || ended) return;
       setDialogueCapability({ connected: true, status: data, source: source || 'ready' });
       if (dialogueStatus.dialogueReady) stopCapabilityPoll();
+      const tts = data?.components?.tts;
+      if (typeof tts?.ready === 'boolean' && tts.ready !== ttsOn) await refreshVoiceManifest();
     } catch (e) { /* keep the last confirmed capability */ }
   }
   function startCapabilityPoll() {
@@ -1020,6 +1089,13 @@ function startLive() {
       return entries.filter((v) => !allow || allow.includes(v.id));
     },
     current() { return voiceId; },
+    issue() { return voiceServiceIssue(bootstrap?.readiness?.components?.tts); },
+    needsRefresh() {
+      const status = bootstrap?.readiness?.components?.tts;
+      if (!connected || ended || !status || status.reason === 'cloud_billing_restricted') return false;
+      return Date.now() / 1000 - status.probed_at >= (status.ready ? 300 : 5);
+    },
+    refresh: refreshVoiceManifest,
     preference() {
       if (!bootstrap || !window.__psycheRole) return { ready: false, unavailable: false, staleVoice: null };
       const roleId = window.__psycheRole();
@@ -1081,7 +1157,7 @@ function startLive() {
         notify: (title, body) => {
           if (title === '该角色暂无已部署音色') {
             const rname = roleNameOf(roleId);
-            toast(rname + '暂时只能用文字回复', '该角色没有已部署的音色，已关闭语音播报，仅显示字幕；不会借用其它角色的声音，仍可继续文字聊天。');
+            toast(rname + '的音色暂不可用', '当前字幕保留，音色恢复后可重新开启播报。');
           } else if (title === '上次的音色暂不可用') {
             staleVoiceNotice = { roleId, voice: saved };
             voiceRejectNotice = null;
@@ -1097,8 +1173,8 @@ function startLive() {
       speechOn = out.speechOn;
       if (out.unavailable) {
         staleVoiceNotice = { roleId, voice: out.staleVoice || saved };
-      } else if (!staleVoiceNotice || staleVoiceNotice.roleId !== roleId) {
-        // keep any stale notice for this role until an explicit choice
+      } else {
+        staleVoiceNotice = null;
       }
       if (out.voiceId) voiceRejectNotice = null;
       noteGoodVoice(roleId, out.voiceId, out.speechOn);
@@ -1138,13 +1214,13 @@ function startLive() {
       forceListen = false;
       applyMicState(micMode.setForceListen(false));
     }
-    if (forceListen && currentView && shouldReleaseInterrupt(currentView.state, connected)) {
+    if (forceListen && currentView && shouldReleaseInterrupt(effectiveAudioState(currentView), connected)) {
       forceListen = false;
       applyMicState(micMode.setForceListen(false));
     }
     halfState = decideHalfDuplex({
       mode: 'auto', asrAvailable, permission: micPermission, connected,
-      turnState: (currentView && currentView.state) || 'ready', speechOn,
+      turnState: effectiveAudioState(currentView), speechOn,
       micOn: !!(mic && mic.checked), forceListen,
     });
     if (micLabel) micLabel.textContent = asrAvailable ? halfState.label : '麦克风不可用';
@@ -1211,7 +1287,7 @@ function startLive() {
     const roleId = window.__psycheRole ? window.__psycheRole() : 'psyche';
     const roleGroup = window.__psycheRoleGroup ? window.__psycheRoleGroup(roleId) : 'female';
     const roleVoices = bootstrap && window.__psycheLiveVoices ? window.__psycheLiveVoices.list(roleId, roleGroup) : [];
-    return buildDeviceMatrix({
+    const matrix = buildDeviceMatrix({
       connected, ended,
       features: (bootstrap && bootstrap.features) || {},
       micOptionHidden: !micOpt || micOpt.hidden,
@@ -1227,6 +1303,16 @@ function startLive() {
       roleName: roleNameOf(roleId),
       roleVoicesCount: roleVoices.length,
     });
+    if (connected && !ended) {
+      const issue = voiceServiceIssue(bootstrap?.readiness?.components?.tts);
+      if (!ttsOn && issue) matrix.speak.reason = issue;
+      if (ttsOn && roleVoices.length && !voiceId) {
+        matrix.speak.available = false;
+        matrix.speak.label = '请选择音色';
+        matrix.speak.reason = '请在声音菜单选择当前角色的音色，再开启播报。';
+      }
+    }
+    return matrix;
   }
   window.__psycheDeviceStatus = () => deviceStateNow();
   function syncDeviceButton(btn, entry, on) {
@@ -1237,7 +1323,7 @@ function startLive() {
       btn.disabled = false;
       btn.removeAttribute('aria-disabled');
       btn.classList.remove('unavailable');
-      btn.removeAttribute('title');
+      btn.title = entry.label;
     } else {
       // Keep the entry focusable and clickable so it can explain the reason
       // instead of silently swallowing clicks on a disabled control.
@@ -1304,25 +1390,10 @@ function startLive() {
     const el = $('device-help');
     const btn = el && el.querySelector('[data-device-recheck]');
     if (btn) { btn.disabled = true; btn.textContent = '检查中…'; }
-    let data = null;
-    try { data = await connection?.refreshBootstrap?.(); } catch (error) { data = null; }
+    const prev = { ...bootstrap?.features };
+    const data = await refreshVoiceManifest().catch(() => null);
     if (!connected) { try { connection?.retry?.(); } catch (error) { /* ignore */ } }
-    const prev = Object.assign({}, (bootstrap && bootstrap.features) || {});
-    let needsRebind = false;
-    if (data && data.session_id && bootstrap && data.session_id === bootstrap.session_id) {
-      bootstrap = Object.assign({}, bootstrap, {
-        voices: data.voices ?? bootstrap.voices,
-        role_voices: data.role_voices ?? bootstrap.role_voices,
-        voice_catalog: data.voice_catalog ?? bootstrap.voice_catalog,
-        voice: data.voice ?? bootstrap.voice,
-        readiness: data.readiness ?? bootstrap.readiness,
-        features: Object.assign({}, bootstrap.features || {}, data.features || {}),
-      });
-      window.__psycheReadiness = bootstrap.readiness || window.__psycheReadiness;
-      ttsOn = !!(bootstrap.features && bootstrap.features.tts);
-      window.__psycheBootFeatures = Object.assign({}, bootstrap.features || {});
-      needsRebind = !!((bootstrap.features.asr && !prev.asr) || (bootstrap.features.vision && !prev.vision));
-    }
+    const needsRebind = data && ((data.features.asr && !prev.asr) || (data.features.vision && !prev.vision));
     updateDock();
     try { window.__psycheRenderSettings?.(); } catch (error) { /* ignore */ }
     if (needsRebind) {
@@ -1335,9 +1406,9 @@ function startLive() {
     const entry = matrix[kind] || matrix.mic;
     const elNow = $('device-help');
     if (elNow && !elNow.hidden && elNow.dataset.kind === kind) {
-      renderDeviceHelp(kind, entry.available ? '当前已可用。' : '仍未恢复：' + entry.reason);
+      renderDeviceHelp(kind, !data ? '未能获取最新状态，请稍后重试。' : entry.available ? '当前已可用。' : '仍未恢复。');
     }
-    return { ok: entry.available, entry };
+    return { ok: !!data && entry.available, entry };
   }
   window.__psycheRecheckDevices = recheckDevices;
 
@@ -1392,68 +1463,71 @@ function startLive() {
     const roleName = (sealedRole && sealedRole.roleName)
       || (window.__psycheRoleName && window.__psycheRoleName()) || '普绪喀';
     const lines = view.replyProgress?.lines || [];
-    const streamed = view.streamText || '';
-    let prevText = '', curText = '', nextText = '', meta = '', barPct = 0, speaking = false;
-    let textOnly = false;
-    let streaming = false;
-    const linesText = lines.map((l) => l.text || '').join('');
+    const cue = dialogueCue(view, speechOn);
+    const cueChanged = stage.dataset.dialogue !== cue;
+    showCue(cue, speakingLevel(view));
+    let prevText = '';
+    const curText = captionText(view, lastCaption);
     const started = lines.findIndex((l) => l.status === 'started');
     const done = lines.filter((l) => l.status === 'ended' || l.status === 'shown' || l.status === 'failed').length;
-    // Reviewed text already delivered as reply.text (lines) and reviewed text
-    // still arriving as reply.delta must never replace or duplicate each other:
-    // the delta stream is a prefix stream, so only its unseen tail is appended.
-    let tail = '';
-    if (streamed) {
-      if (!linesText) tail = streamed;
-      else if (streamed.startsWith(linesText)) tail = streamed.slice(linesText.length);
-    }
-    if (lines.length) {
-      if (started >= 0) {
-        const cur = started;
-        const before = lines.slice(0, cur).filter((l) => l.text);
-        prevText = before.length ? before[before.length - 1].text : '';
-        curText = lines[cur]?.text || '';
-        speaking = lines[cur]?.status === 'started';
-        const rest = lines.slice(cur + 1).map((l) => l.text || '').join('');
-        nextText = rest + tail;
-        const zh = { started: '正在说', queued: '准备中', pending: '准备中', ended: '已播完', shown: '已显示', cancelled: '已打断', failed: '语音失败 · 仅字幕' }[lines[cur]?.status] || '准备中';
-        meta = roleName + ' · 第 ' + (cur + 1) + ' 句 · ' + zh;
-        barPct = Math.round(done / Math.max(1, lines.length) * 100);
-      } else if (tail) {
-        // Model is still streaming: show every approved line plus the unseen tail.
-        curText = linesText + tail;
-        streaming = true;
-        barPct = Math.min(92, Math.max(12, Math.round(done / Math.max(1, lines.length) * 100)));
-        meta = roleName + ' · 文字生成中';
-      } else if (done === lines.length) {
-        // no audio was played (TTS unavailable / text-only): show the whole shown reply together
-        textOnly = true;
-        curText = linesText;
-        barPct = 100;
-        meta = roleName + ' · 仅字幕';
-      } else {
-        curText = linesText;
-        barPct = Math.round(done / Math.max(1, lines.length) * 100);
-        meta = roleName + ' · 已审文字';
-      }
-    } else if (streamed) {
-      curText = streamed;
-      const waitingTts = view.state === 'tts_preparing';
-      meta = roleName + ' · ' + (waitingTts ? '语音准备中' : (view.streaming ? '文字生成中' : '等待语音'));
-      barPct = waitingTts ? 22 : 16;
-      streaming = !!view.streaming;
-    } else if (view.caption) { curText = view.caption; meta = roleName + ' · 字幕'; }
+    // Only count delivered sentences, never guess the TTS time or final length.
+    const received = Math.max(lines.length, view.replyProgress?.received || 0);
+    const barPct = received ? Math.round(done / received * 100) : 0;
+    const sentence = cue === 'speaking' && started >= 0 ? '第 ' + (started + 1) + ' 句 · ' : '';
+    const meta = roleName + ' · ' + sentence + CUE_LABELS[cue];
     // transcriptDraft only drives styling; both draft and final text come from transcript.
     if (view.transcript) prevText = '你：' + view.transcript;
-    if (view.transcript && view.transcriptDraft) prevText = '草稿：' + view.transcript;
+    if (view.transcript && view.transcriptDraft) prevText = stage.dataset.ui === 'user' ? view.transcript : '草稿：' + view.transcript;
+    const person = conversationLabel(cue, roleName, !!curText, view.transcriptDraft);
+    if (flowPerson.textContent !== person) flowPerson.textContent = person;
     flowPrev.classList.toggle('draft', !!view.transcriptDraft);
-    flowPrev.textContent = prevText;
-    flowMeta.textContent = meta || roleName + ' · 等待回应';
+    if (flowPrev.textContent !== prevText) flowPrev.textContent = prevText;
+    if (flowMeta.textContent !== meta) flowMeta.textContent = meta;
     flowBar.style.width = barPct + '%';
-    if (flowNext) { flowNext.textContent = nextText ? '接下来：' + nextText : ''; flowNext.hidden = !nextText; }
-    const chars = Array.from(curText || '');
-    flowCurrent.replaceChildren(...chars.map((ch) => { const s = document.createElement('span'); s.className = 'ch' + (speaking || streaming || textOnly || !lines.length ? ' on' : ''); s.textContent = ch; return s; }));
-    try { window.__psycheFlowAfterRender?.(); } catch (e) {}
+    if (flowNext && !flowNext.hidden) {
+      flowNext.textContent = '';
+      flowNext.hidden = true;
+    }
+    const patch = captionPatch(lastCaption, viewTurn, curText);
+    if (patch) {
+      // The service only releases reviewed sentences. Stagger the new glyphs
+      // within a bounded window. Neither audio start nor a pause replays it.
+      const enter = !['interrupted','stopping','offline','closing'].includes(cue);
+      const step = Math.min(27, 390 / Math.max(1,patch.value.length));
+      const chars = Array.from(patch.value, (ch,i) => {
+        const span = document.createElement('span');
+        span.className = enter ? 'ch on arrive' : 'ch on';
+        if (enter) span.style.setProperty('--enter', Math.round(step*i)+'ms');
+        span.textContent = ch;
+        return span;
+      });
+      if (patch.append) flowCurrent.append(...chars);
+      else flowCurrent.replaceChildren(...chars);
+      lastCaption = { turn:viewTurn, text:curText };
+    }
+    // Only the audio cursor moves on playback events. Never reinsert the transcript.
+    const cursorChanged = started !== emphasizedLine;
+    if (patch || cursorChanged) {
+      emphasizedLine = started;
+      const prefix = started < 0 ? '' : lines.slice(0, started).map(l => l.text || '').join('');
+      const current = lines[started]?.text || '';
+      const mark = current && curText.startsWith(prefix + current);
+      const from = mark ? Array.from(prefix).length : 0;
+      const to = mark ? from + Array.from(current).length : 0;
+      const chars = flowCurrent.children;
+      for (let i = 0; i < chars.length; i++) chars[i].classList.toggle('voiced', i >= from && i < to);
+    }
+    // While awaiting audio stay near the sentence the listener is about to
+    // hear. Text-only streams follow the incoming words. Stopping must never
+    // jump the reader forward to approved but as yet unspoken sentences.
+    const hold = ['pause','stopping','interrupted','offline','closing'].includes(cue)
+      || view.replyProgress?.interrupted === true
+      || (stage.dataset.ui === 'user' && speechOn && ['writing','buffering'].includes(cue)
+          && !lines.some(l => l.status === 'shown' || l.status === 'failed'));
+    if (patch || cursorChanged || cueChanged || heldPosition !== hold) {
+      heldPosition = hold;
+      window.__psycheFlowAfterRender?.(cue, viewTurn, hold);
+    }
   }
   function renderState(view) {
     const unified = deriveUnifiedState(view, { everConnected, errorCode: lastError, asrFinal, greeting });
@@ -1467,9 +1541,13 @@ function startLive() {
       updateReplyFeedback();
       return unified;
     }
-    const label = stateLabel(unified);
+    const cue = dialogueCue(view, speechOn);
+    const cueOwnsChip = ['THINKING', 'TEXT_STREAMING', 'TTS_PREPARING', 'SPEAKING'].includes(unified)
+      || (['IDLE', 'LISTENING'].includes(unified) && view.voiceQueued);
+    const label = cueOwnsChip ? CUE_LABELS[cue] : stateLabel(unified);
     if (stateText) stateText.textContent = label;
-    if (stateDot) stateDot.className = 'dot ' + (STATE_TONE[unified] || '');
+    const cueTone = cue === 'speaking' ? 'speaking' : ['thinking', 'writing', 'buffering', 'pause'].includes(cue) ? 'thinking' : '';
+    if (stateDot) stateDot.className = 'dot ' + (cueOwnsChip ? cueTone : STATE_TONE[unified] || '');
     if (label !== lastStateAnnounced) { lastStateAnnounced = label; announceState(label); }
     updateReplyFeedback();
     return unified;
@@ -1529,6 +1607,9 @@ function startLive() {
       startCapabilityPoll();
     } else if (state === 'offline') {
       connected = false;
+      lkPanel?.reset();
+      showCue('offline');
+      flowPerson.textContent = '正在重新连接';
       stopCapabilityPoll();
       capabilityProbe += 1;
       setDialogueCapability({ connected: false, status: window.__psycheReadiness, source: 'offline' });
@@ -1552,15 +1633,22 @@ function startLive() {
     updateDock();
     syncAutoMic();
   }
-  function onView(next) {
+  function onView(next, change) {
     if (ended) return;
     currentView = next;
+    // The meter publishes many times per second. It cannot advance a
+    // sentence, scroll captions, clear the draft or refresh the controls.
+    if (change === 'mouth' && next.playback && next.playback === lastPlaybackKey) {
+      avatarCtl?.setView(next);
+      showLevel(speakingLevel(next));
+      return;
+    }
     if (['preparing', 'tts_preparing', 'speaking'].includes(next.state) && window.__psycheVoicePreview?.busy?.()) {
       try { window.__psycheStopPreview?.('reply-playback'); } catch (e) {}
     }
     if (next.connected) devices?.ready?.();
     if (avatarCtl) avatarCtl.setView(next);
-    if (window.__psycheSceneLife) window.__psycheSceneLife.setDialogueState(next.state);
+    if (window.__psycheSceneLife) window.__psycheSceneLife.setDialogueState(conversationMixState(next, speechOn));
     if (next.playback && next.playback !== lastPlaybackKey) {
       lastPlaybackKey = next.playback;
       try {
@@ -1597,7 +1685,7 @@ function startLive() {
     if (next.connected && !connected) { connected = true; if (brand) brand.textContent = '会话已连接'; if (brandDot) brandDot.className = 'dot'; }
     if (next.transcriptDraft || next.transcript) asrFinal = false;
     // 正常播完 / 被打断后清空采集层候选帧，旧帧不得跨轮。
-    if (devices && !['speaking', 'tts_preparing', 'preparing'].includes(next.state)) {
+    if (devices && !['speaking', 'tts_preparing', 'preparing'].includes(effectiveAudioState(next))) {
       try { devices.clearCaptureBuffer?.(); } catch (e) {}
     }
     renderState(next);
@@ -1642,9 +1730,12 @@ function startLive() {
         pendingMode = null;
         updateModesUI();
       } else {
-        const direct = modeForInstruction(accepted);
+        const direct = allModesSupported(dialogueStatus.dialogue, connected) && modeForInstruction(accepted);
         if (direct) {
           activeMode = direct;
+          updateModesUI();
+        } else if (/^(切换到普通聊天|退出倾听模式|恢复普通聊天)[。！!]*$/.test(accepted)) {
+          activeMode = null;
           updateModesUI();
         } else if (practiceExitInstruction(accepted, activeMode)) {
           // 03.2 / 02.4: leave practice -> ordinary listen.  No background,
@@ -1699,6 +1790,7 @@ function startLive() {
       if (event.code === 'AUDIO_GAP') {
         title = String(event.message || '').includes('积压') ? '语音识别 · 音频积压' : '语音识别 · 音频不连续';
       } else if (event.code === 'TTS_UNAVAILABLE') {
+        refreshVoiceManifest().catch(() => {});
         const detail = String(event.message || '');
         title = /首包/.test(detail) ? '语音合成 · 首包超时' : (/超时/.test(detail) ? '语音合成 · 超时' : '语音合成 · 已降级字幕');
       } else if (event.code === 'ASR_UNAVAILABLE') title = '语音识别不可用';
@@ -1741,7 +1833,7 @@ function startLive() {
         toast('尚未连接会话', '连接恢复后再发送，输入内容已保留。');
         return;
       }
-      if (autoListen && currentView && ['speaking', 'tts_preparing', 'preparing'].includes(currentView.state)) {
+      if (autoListen && currentView && ['speaking', 'tts_preparing', 'preparing'].includes(effectiveAudioState(currentView))) {
         applyMicState(micMode.setForceListen(true)); updateHalfDuplex(); syncAutoMic();
       }
       const context = sceneContextNow();
@@ -1764,6 +1856,7 @@ function startLive() {
       // revision is unchanged; a newer draft typed in the meantime stays put.
       if (editorRevision === revision) {
         input.value = '';
+        composer.sync();
         editorRevision += 1;
         setDraftStatus('');
       }
@@ -1795,7 +1888,25 @@ function startLive() {
       const pop = $('end-popover');
       if (pop) pop.hidden = true;
     }, true);
+    // Other panels can dismiss this non-modal preview without a cancel click.
+    if (modePopover) new MutationObserver(() => {
+      if (modePopover.hidden && modePreviewMode) closeModePopover(false);
+    }).observe(modePopover, { attributes:true, attributeFilter:['hidden'] });
+    modeTrigger?.addEventListener('click', () => {
+      if (!modeBar || !canSuggest()) return;
+      if (!modeBar.hidden) { hideModeBar(); return; }
+      modeBar.hidden = false;
+      window.__psycheLayerOpened?.(modeBar);
+      modeBar.querySelector('button:not([hidden]):not(:disabled)')?.focus();
+    });
     modeBar?.querySelectorAll('[data-mode]').forEach((btn) => {
+      const suggestion = document.createElement('button');
+      suggestion.type = 'button';
+      suggestion.hidden = true;
+      suggestion.dataset.suggestion = btn.dataset.mode;
+      suggestion.textContent = btn.textContent;
+      suggestion.addEventListener('click', () => openModePreview(suggestion.dataset.suggestion, true));
+      btn.after(suggestion);
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         openModePreview(btn.dataset.mode);
@@ -1850,6 +1961,7 @@ function startLive() {
         toast('播报开关失败', '浏览器音频未能启用，已保持字幕模式。');
       } finally {
         voiceBusy = false;
+        if (!ended && currentView) renderFlow(currentView);
         updateDock();
       }
     });
@@ -1871,13 +1983,7 @@ function startLive() {
         closeDeviceHelp();
       }
     });
-    input.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      // IME composition Enter selects candidates; it must never be cancelled or redirected to send.
-      if (composing || e.isComposing || e.keyCode === 229 || e.which === 229) return;
-      e.preventDefault();
-      form.requestSubmit();
-    });
+
 
     // real end-session (take over the menu item from the local prototype handler)
     endItem.addEventListener('click', (e) => {
@@ -1902,19 +2008,19 @@ function startLive() {
     pop.hidden = false;
     const data = bootstrap;
     if (ended || !data || (!connected && !everConnected)) {
-      pop.innerHTML = '<h3>结束对话</h3><div style="font-size:12.5px;line-height:1.7;opacity:.9;position:relative">当前未连接会话，没有可结束的对话。</div><div class="row"><button type="button" data-end-ok>知道了</button></div>';
+      pop.innerHTML = '<h3>结束对话</h3><div style="line-height:1.7;position:relative">当前未连接会话，没有可结束的对话。</div><div class="row"><button type="button" data-end-ok>知道了</button></div>';
       pop.querySelector('[data-end-ok]').onclick = () => { pop.hidden = true; };
       return;
     }
     const scope = '将停止当前播报、麦克风、摄像头与试听，并释放连接。未发送的文字会留在本页，不会自动发送；未保存的便签不会保留；回信按本次对话生成并在本页展示，关闭后清除。'
       + (data.features && data.features.archive_close ? ' 归档授权将按本会话单独收尾。' : '');
-    pop.innerHTML = '<h3>结束本次对话？</h3><div style="font-size:12.5px;line-height:1.7;opacity:.9;position:relative">' + scope + '</div><div class="row"><button type="button" data-end-cancel>再聊一会</button><button type="button" data-end-confirm>结束对话</button></div>';
+    pop.innerHTML = '<h3>结束本次对话？</h3><div style="line-height:1.7;position:relative">' + scope + '</div><div class="row"><button type="button" data-end-cancel>再聊一会</button><button type="button" data-end-confirm>结束对话</button></div>';
     pop.querySelector('[data-end-cancel]').onclick = () => { pop.hidden = true; };
     pop.querySelector('[data-end-confirm]').onclick = () => confirmEnd(pop, data);
   }
   function renderEndedPopover(pop, status) {
     if (!pop) return;
-    pop.innerHTML = '<h3>对话已结束</h3><div style="font-size:12.5px;line-height:1.7;opacity:.9;position:relative" data-end-status></div><div class="row"><button type="button" data-end-new>开始新对话</button></div>';
+    pop.innerHTML = '<h3>对话已结束</h3><div style="line-height:1.7;position:relative" data-end-status></div><div class="row"><button type="button" data-end-new>开始新对话</button></div>';
     const statusEl = pop.querySelector('[data-end-status]');
     if (statusEl) statusEl.textContent = status || '';
     const next = pop.querySelector('[data-end-new]');
@@ -1973,6 +2079,9 @@ function startLive() {
     connected = false; everConnected = false; speechOn = false;
     setDialogueCapability({ connected: false, status: window.__psycheReadiness, source: 'ended' });
     if (brand) brand.textContent = '会话已结束';
+    showCue('closing');
+    flowMeta.textContent = CUE_LABELS.closing;
+    flowPerson.textContent = '对话已结束';
     if (brandDot) brandDot.className = 'dot off';
     if (stateText) stateText.textContent = '已结束';
     if (stateDot) stateDot.className = 'dot';
@@ -2039,12 +2148,13 @@ function startLive() {
     if (micBox) micBox.checked = false;
     if (camBox) camBox.checked = false;
     cameraState = 'off'; cameraMessage = '';
+    lkPanel?.reset();
     appliedCameraSetting = false; cameraSettingInitialized = true;
     try { window.__psycheSetCameraState?.(false); } catch (e) {}
     if (input) {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      if (setter) setter.call(input, ''); else input.value = '';
+      input.value = '';
       input.disabled = false; input.hidden = false;
+      composer.sync();
       input.placeholder = '正在连接，可以先打字…';
       delete input.dataset.unsent;
       editorRevision += 1;
@@ -2069,7 +2179,11 @@ function startLive() {
   }
 
   // --- mount real session ---
-  const startCapture = async (options) => { const audio = await import('/web/audio/index.js'); return audio.startCapture(options); };
+  let micActiveUntil = 0;
+  const startCapture = async (options) => {
+    const audio = await import('/web/audio/index.js');
+    return audio.startCapture({ ...options, onVoiceActivity() { micActiveUntil = performance.now() + 160; } });
+  };
   // 本地视觉适配：只允许同源本地资源清单，HEAD 预检 + 真实加载期 GET 失败都会
   // 变成可展示的缺件清单；不再尝试任何 CDN 回退。devices.mjs 只在提供 startVision
   // 时显示摄像头入口。
@@ -2082,8 +2196,15 @@ function startLive() {
     let lastVisionError = '';
     const settings = {
       now: clockNow,
+      emotionTemporal: true,
+      speaking: () => performance.now() < micActiveUntil,
+      onLiveLK(diag) {
+        if (!isCurrent() || !lkPanel) return;
+        lkPanel.update(diag, video.videoWidth / video.videoHeight || 1);
+      },
       onError(message) {
         if (!isCurrent()) return;
+        lkPanel?.reset('unavailable');
         lastVisionError = String(message || '');
         telemetry.setVision({ lastError: lastVisionError, cameraState: 'error' });
         telemetry.log('vision', 'error', { message: lastVisionError });
@@ -2169,8 +2290,11 @@ function startLive() {
       appliedCameraSetting = false; cameraSettingInitialized = true;
       try { window.__psycheSetCameraState?.(false); } catch (e) {}
       cameraState = 'off'; cameraMessage = '';
+      lkPanel?.reset();
       telemetry.clear();
       playbackTracker.reset();
+      lastCaption = null;
+      showCue('idle');
       bootstrap = data;
       resetRoleSnapshots();
       onBootstrap(data);
@@ -2183,7 +2307,7 @@ function startLive() {
         streaming: true,
         onTiming(mark) { telemetry.log('playback', (mark && mark.kind) || 'timing', mark || {}); },
         sceneContext: () => sceneContextNow(),
-        onView(next) { if (generation !== mountGeneration || ended) return; onView(next); },
+        onView(next, change) { if (generation !== mountGeneration || ended) return; onView(next, change); },
         onEvent(event, result) { if (generation !== mountGeneration || ended) return; onEvent(event, result); },
       });
       window.__psycheOnSceneContext = () => {
@@ -2207,6 +2331,9 @@ function startLive() {
         resetAudioEpoch: () => conn?.resetAudioEpoch?.(),
         onCameraState(state, message) {
           cameraState = state || 'off';
+          if (!['ready', 'on'].includes(cameraState)) {
+            lkPanel?.reset(cameraState === 'requesting' ? 'requesting' : cameraState === 'off' || cameraState === 'stopping' ? 'off' : 'unavailable');
+          }
           cameraMessage = message || '';
           const active = cameraState === 'requesting' || cameraState === 'on' || cameraState === 'ready';
           appliedCameraSetting = active;

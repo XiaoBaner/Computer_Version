@@ -31,7 +31,7 @@
 | 方向 | 当前 main 的真实状态 |
 | --- | --- |
 | 视觉运行时/契约/回放 | 已实现并有测试：浏览器内 MediaPipe 478 点 / 52 blendshapes、质量/撤回生命周期、个体校准、动作直算效价/唤醒、Worker 生成物 CI 校验、契约回放与评估工具 |
-| 视觉训练与交付边界 | 当前 8 类 `blendshape-au-v1` 是规则占位；真实 ONNX 权重、12 类训练数据、视线准确率、光流法运行时采集、12 s 聚合进对话均**未交付/未接线**（光流法已有算法章节、离线 DTW/评估工具与 `extras.lk`/`fuseClipLK` 接口，但无运行时生产者） |
+| 视觉训练与交付边界 | 浏览器内稀疏 LK 与头动补偿可提供局部动作证据。8 类表情仍是规则输出。真实 ONNX 表情权重、12 类训练数据、视线准确率、12 秒聚合进对话及真人对照评测尚未交付。 |
 | 对话安全与长对话 | 已实现并有测试：16 条确定性路由、固定安全文本、风险语言解析、生成/审核分离、硬出口门禁、brief/extended、轮次聚合、同意记忆、七字段摘要、弱线索 pacing |
 | 心理技术库与完整档案 | **设计已定，未合入 main**：证据分级技术库、选择器、忠实度审核、`techniques_reviewed`、完整心理情绪档案/机构导出；危机话术团队核准仍为占位（`crisis_text_approved=false`） |
 | 部署 | Windows / macOS / Linux 共用启动入口与 `devpack/`；Windows 已实测，macOS 仅脚本/文档检查未实机；TTS 首包约 1.6–2.3 s，不宣称 P95 ≤ 1.0 s |
@@ -50,7 +50,7 @@
 - **动作直算效价/唤醒与冲突感知（已实现 + 规则占位边界）**：`blendshape-au-v2` 从 FACS 启发的动作单元权重直接算 `valence / arousal / confidence / evidence / conflict`，不从 8 类标签反推，避免循环论证；正负证据冲突时降低置信度。当前 8 类 `blendshape-au-v1` 明确是规则占位，ONNX 异步槽位已备但真实权重未交付。
 - **双速率过程量与有界聚合**：约 12 Hz 过程状态、4 Hz `model_result`（EMA 平滑/仅变化/心跳）、1 Hz 的 2 s / 12 s / 60 s 环形窗口聚合；摘要白名单化、不含原始帧或控制字段。**12 s 聚合目前是客户端能力，未进入 WebSocket 契约或对话层**。
 - **契约—Worker—回放评估闭环（已实现，证据边界明确）**：`contracts/events.v1.json`（`vision_revision=2`）是唯一机读协议；`worker.classic.js` 由源码生成并由 CI `--check` 防漂移；`replay_metrics` 检查起止延迟、翻转、静息归零与 stop 后输出，`replay_vision` 额外检查必需事件、确定性指纹与两次运行一致性；评估显式区分合成/代理/真实口径，不把代理指标写成准确率。短回放夹具四项通过，但合成/真实 10 分钟样例的静息归零仍未达标（4731 ms / 10396 ms，目标 1500 ms）；视线代理在真实样本不可用，24 段双人标注尚未采集。
-- **光流法：LK 稀疏光流 + 头部运动补偿 + RANSAC 局部残差（算法设计 + 离线工具；运行时未交付）**：为区分“整体头动/相机运动”和“嘴角/面颊的真实局部形变”，仓库保留完整算法章节 `vision/docs/lk-optical-flow-chapter.md`：160×120 灰度 → 金字塔 LK（3 层、7×7 窗、每层 10 次迭代、前后向误差 0.6 px 剔除）→ 5 个稳定参考点最小二乘相似变换 + RANSAC（1.5 px、80 次）扣除整体运动 → 左右嘴角/面颊分区竖直残差按眼距归一化、区域中位数 → 可选时序协同 `extras.lk`；DTW（Sakoe–Chiba 带宽）只用于离线曲线对齐。主线已入库离线工具（`vision/tools/lk_extract.py`、`lk_eval.py`、`lk_fuse.mjs`、`lk_replay.mjs`、`dtw.mjs`、`requirements-lk.txt`）与 `fuseClipLK`/时序接口测试；**运行时 `vision/runtime/emotion/lk.js`、`startVision({ lk: true })`、demo 开关与 A0–A3 真机对照未随主线交付**（仅实验分支 `exp/lk-runtime`，未核验、不计入产品能力）。
+- **连续帧视觉实验**。相机画面经 MediaPipe 定位后，浏览器在像素上计算双向金字塔 LK。16 个参考点拟合头动，嘴角和面颊 16 点计算局部残差。答辩页对照原始运动与补偿结果。算法、单图数字人、模型自动取景和复现实验见[视觉演示手册](vision/docs/live-cv-demo.md)。
 
 > 详版含文件/测试路径与证据边界：[docs/innovation.md](docs/innovation.md)、[vision/docs/validation-protocol.md](vision/docs/validation-protocol.md)、[docs/expression-valence-design.md](docs/expression-valence-design.md)。
 
@@ -123,7 +123,7 @@ flowchart LR
 | `conversation/` | 确定性路由、政策/提示词、生成/审核 provider、轮次层、SQLite 记忆、七字段摘要 |
 | `vision/` | 浏览器端视觉运行时（信号/事件/校准/聚合/Worker）、评估与回放工具、训练 v1/v2、测试与文档 |
 | `voice/` | 语音域主模块：ASR、云端/实验室 TTS 客户端、实验室 TTS 服务端接口与联调台（路径已从 `wanghao/` 归并） |
-| `web/` | `/user` 用户对话页与 `/demo` 答辩演示页、3D 捏脸/写实预设/照片形象、数字人播放器、反射/场景/面板；`web/audio/` 为浏览器采集与播放 |
+| `web/` | `/user` 用户对话页与 `/demo` 答辩演示页、3D 捏脸/写实预设/照片与 Live2D 形象、数字人播放器、反射/场景/面板；`web/audio/` 为浏览器采集与播放 |
 | `contracts/` | 唯一机读事件契约 `events.v1.json` 与 5 组回放样例 |
 | `tools/` | 启动逻辑、契约/长对话回放、实验室 SSH 隧道、语音工具与 TTS 服务端（`tools/voice/`、`tools/asr/`）、旧 live/preview 工具、浏览器核验 |
 | `devpack/` | 跨平台安装脚本、自检、忽略 env 文件读取、实验室语音配置模板 |
@@ -256,7 +256,7 @@ CI（[.github/workflows/contract.yml](.github/workflows/contract.yml)）包含�
 
 1. **心理学技术库/档案未合入**：证据分级技术库、选择器、忠实度审核、`techniques_reviewed`、完整心理情绪档案/机构导出、30 轮抽检与 5–7 人研究未实现/未执行；PR #39 已关闭未合并。
 2. **危机话术待核准**：`conversation/policy.yml` 的 `safety.approval` 仍是占位，`service.health()['crisis_text_approved']` 为 `false`；现场启用前必须由团队核准并复核。
-3. **视觉未交付部分**：真实 ONNX 表情权重/12 类训练数据、视线准确率、多脸/旁观者、光流法运行时采集、12 s 聚合进对话未交付/未接线（光流法仅有算法章节、离线 DTW/评估工具与可选接口，实验分支未核验）；真实 10 分钟静息归零 P95 约 10.4 s（目标 1.5 s）为 OPEN；现有真实摄像头证据为部分/单机/单标注者。
+3. **视觉验收边界**。真实 ONNX 表情权重、12 类训练数据、视线准确率、多脸和旁观者策略、12 秒聚合进对话仍待完成。真人 LK 对照结果尚缺。既有 10 分钟静息归零 P95 约 10.4 秒，目标为 1.5 秒。
 4. **语音限制**：IndexTTS-2.5 为整句自回归合成，首包随首句长度增长（工程样本约 1.6–2.3 s，G0 单请求首个完整 PCM 1.705/3.402/3.790 s），**不宣称 P95 ≤ 1.0 s**；首块切分修复未合入；3 s 交付期限会触发整轮字幕降级；云端回退调校不同。
 5. **平台/运行边界**：macOS 未实机；真实摄像头多设备/光照、ASR 真机、TTS 盲测/真人打断验收未完成；单进程/内存会话/匿名 Cookie 仅本地演示；仓库尚未声明 LICENSE/CODEOWNERS。
 6. **未接线钩子**：`active_safety_route`/`safety_answer_open`、`priority_safety_*`、`early_safety_notice`、`archive_enabled`/周存档、`decision_trace_sink`/决策链 UI、`voice_delivery`（语音韵律弱线索）目前只在库/测试或设计文档中存在，Flask 未全部接线。

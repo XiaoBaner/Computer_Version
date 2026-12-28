@@ -60,8 +60,9 @@ export function bindSculpt({ apply, canRestore }) {
     lastKey = undefined;
     apply({
       draw(pose, opening) {
-        const gap = Math.round(opening*12)/12;
-        const key = [pose.expression, pose.mouth, pose.eyelid, gap, zoom].join("/");
+        const gap = Math.round(opening*32)/32;
+        const key = [pose.expression, pose.mouth, pose.eyelid, gap, zoom, pose.eyeOpen,
+          pose.jawLevel, pose.mouthTone, ...Object.values(pose.affect || {})].join("/");
         if (key === lastKey) return;
         lastKey = key;
         current.show(stageContext, { pose, opening:gap, zoom });

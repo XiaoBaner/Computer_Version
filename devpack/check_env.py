@@ -68,7 +68,11 @@ def _cloud_tts_problem(credential_state: dict | None = None) -> str | None:
     if not _module_available("dashscope"):
         return "cloud TTS 需要 dashscope（pip install -r requirements-live.txt）"
     state = credential_state if credential_state is not None else _credential_resolution()
-    if not state.get("dashscope_configured"):
+    from voice.config import resolve_tts_credentials
+    configured, _ = resolve_tts_credentials(state)
+    if not configured:
+        if "PSYCHE_TTS_CREDS" in os.environ:
+            return "PSYCHE_TTS_CREDS 无效，请检查云语音凭据文件。"
         return ("cloud TTS 需要有效的 DashScope 凭据（DASHSCOPE_API_KEY/HOST，"
                 "或启动器实际会采用的凭据 CSV）")
     try:

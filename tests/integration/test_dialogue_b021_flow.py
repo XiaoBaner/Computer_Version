@@ -292,8 +292,8 @@ def test_d114_unavailable_reviewer_publishes_only_approved_fallback(app, media, 
         open_session(ws, sid, role="psyche", audio_output=False, streaming=True)
         target, events, texts = run_caption_turn(ws, sid, f"d114-in-{run}", "说说周末吧。")
         visible = [item["text"] for item in texts]
-        # The request to tell a story or explain a topic has its own approved recovery.
-        expected = ["刚才这段没能讲出来。", "发一句“接着讲”就行，题目不用重打。"]
+        # Only the pre-approved local opener may be emitted while review is unavailable.
+        expected = ["放假最舒服的那一刻，大概是醒来看了眼时间，发现还能再睡一会儿。"]
         assert visible == expected
         dump = json.dumps(events, ensure_ascii=False)
         assert candidate_text not in dump

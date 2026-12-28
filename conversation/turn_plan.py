@@ -12,6 +12,7 @@ GOALS = {
     "space": "用户要求收回亲密语气，平实简短地回应，不再使用亲昵称呼、延续比喻或追问。",
     "connect": "回应对方主动靠近或回来的那份亲近。欢迎时可以说见到对方很开心，再用一句话真诚回应这次相处。不捏造生活见闻、现场动作、离线经历或突然切到无关动物。",
     "comfort": "先哄一哄。能听到具体难处就轻轻接住它，否则直接给点温柔，允许今天不开心。不问起因、不劝振作、不安排任务。",
+    "leisure": "对方邀请你闲聊。直接从一个和休息有关的小乐趣、生活细节或有趣的假设开聊。像朋友一样接话，不分析、不列计划、不编造自己或对方的经历。",
     "explain": "对方想听你讲。第一句就讲所问内容，从一个具体事实或直观例子讲起，若点了多个主题先用第一句说清两者联系，后两句各补一个事实。没有把握的时间、首创、人物和数值宁可略去。不要只答应、反问或改成心理分析。" + _HISTORY_GUIDE,
     "story": "讲一个独立的第三人称短故事。不要用聊天记录里的人、角色本人或近期片段作素材。直接开始讲，有角色、有具体小事、有趣的变化。故事中的想象不冒充现实经历。",
     "continue": "顺着你上一段讲下去，接着讲新的情节或知识点。别重讲开头，别让用户重复题目。" + _HISTORY_GUIDE,
@@ -49,6 +50,13 @@ def review_once(judge, context, candidate):
 
 
 _SWITCH = re.compile(r"换(?:一?个)?(?:(?:轻松|开心|好玩|有趣|有意思|新鲜|愉快|新|别|其他)(?:一?点|些)?的?)?话题|(?:聊|扯|说)点(?:别的|好玩的|开心的|轻松的)|转移.{0,3}注意力")
+# A social invitation is different from asking to explain the history of holidays.
+# Keep the user's own disclosure ("我想说说…") and explicit questions out.
+_LEISURE = re.compile(
+    r"^(?:那|现在|不如|要不|你来|一起|我们|咱们|陪我|然后|还是|就|先){0,5}"
+    r"(?:聊聊?|说说|谈谈)(?:一下|一聊|一说)?(?:周末|假期|休息日|放假|闲暇时光|休闲时光)"
+    r"(?:吧|呀|啊|呗|好不好|好吗)?$"
+)
 _TELL = re.compile(
     r"^(?:那|现在|然后|不如|要不|还是|请|你|可以|能不能|麻烦|先|再|接下来|就|我希望){0,6}"
     r"(?:(?:我?就?想听(?:你)?|你来|给我|向我|帮我|跟我|和我|为我|陪我|再|你){0,4}"
@@ -228,6 +236,8 @@ def explicit_plan(parts):
             return "introduce"
         if _STORY.search(c) and not re.search(r"^(?:让)?我(?:给你|想|来|要)?讲|听我讲|^我说", c):
             return "story"
+        if _LEISURE.fullmatch(c):
+            return "leisure"
         if _TELL.match(c) and not re.search(r"^我(?:想|来|要)讲|听我讲|我说的|说说我刚|我之前|别的|好玩的|轻松的", c):
             return "explain"
         if invites_switch(c):
@@ -292,7 +302,7 @@ def apply(context, parts, split, mode, short):
         style["max_sentences"] = 1
     if plan in {"celebrate", "update", "reschedule"}:
         style["allow_advice"] = False
-    if plan in {"comfort", "connect", "introduce", "celebrate"}:
+    if plan in {"comfort", "connect", "introduce", "celebrate", "leisure"}:
         style["max_sentences"] = min(2, style["max_sentences"])
     if plan not in {"rehearse", "organize"}:
         style["max_questions"] = 0
@@ -312,6 +322,7 @@ def apply(context, parts, split, mode, short):
 def recovery(plan, history):
     # Reviewed local lines for times when no candidate could be released.
     options = {
+        "leisure": ("放假最舒服的那一刻，大概是醒来看了眼时间，发现还能再睡一会儿。", "要是能偷到半天清闲，光是坐着看云变形就挺有意思。", "想象一下，今天的待办清单上只有一件事，给自己放个假。"),
         "reschedule": ("好，就按刚改的时间。", "好，时间改了。"),
         "update": ("噢，原来还有这么一层情况。", "嗯，这样就更清楚了。"),
         "space": ("好，咱们就平常聊。",),

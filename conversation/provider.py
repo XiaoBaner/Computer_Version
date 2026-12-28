@@ -168,7 +168,7 @@ def _generation_focus(context):
             # An invitation to change subject doesn't erase shared, light moments.
             history = ([] if re.search(r"全新|别提|不要提|不要再|不再提|别再|之前的|从头开始|别继续|不想再聊|不聊这|别聊这", context["text"])
                        else turn_plan.light_moment(history))
-        elif plan in {"introduce", "story", "reschedule"}:
+        elif plan in {"introduce", "story", "reschedule", "leisure"}:
             history = []
         elif plan == "update":
             history = [r for r in history if r["role"] == "user"][-1:]

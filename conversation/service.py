@@ -4677,6 +4677,9 @@ def respond(ctx, text: str, cancelled) -> ApprovedReply:
             if plan:
                 ctx["_dialogue_delivery"] = strategy["delivery"]
                 recovery = turn_plan.recovery(plan, history)
+                # A retry cannot revive a missing reviewer. Keep all model text behind the gate.
+                if runtime.review is None and plan in {"explain", "continue"}:
+                    recovery = "这会儿我还没法把这段讲清楚，等恢复了再接着聊吧。"
                 if recovery:
                     lines = split_sentences(recovery)[:style["max_sentences"]]
                     fallback = _reply("listen", strategy["voice_style"], *lines)

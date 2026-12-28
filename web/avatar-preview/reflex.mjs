@@ -208,6 +208,9 @@ export function createReflex({ now = () => performance.now(), onLatency = () => 
     return {
       expression: time < state.expressionUntil ? state.expression : null,
       eyelid,
+      // Preserve the discrete legacy API and expose the physical event clock.
+      blinkAge: time - state.lastBlinkAt,
+      blinkDuration: state.blinkUntil - state.lastBlinkAt,
       gazeX: time < state.aversionUntil ? state.gazeX : 0,
       gazeY: time < state.aversionUntil ? state.gazeY : 0,
       nod: time < state.nodUntil,

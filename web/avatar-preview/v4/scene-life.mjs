@@ -6,7 +6,9 @@ import { sceneTrack } from '../sound-room.mjs';
 import { composeLetter, showLetter } from '../room-moments.mjs';
 import { names as SCENE_LABELS } from '../scenery.mjs';
 import { computeMixTargets } from './audio-mix.mjs';
+import { createSceneSound, glide } from './scene-sound.mjs';
 import { sanitizeEnvironment } from './context-whitelist.mjs';
+import { modeForInstruction, practiceExitInstruction } from './modes.mjs';
 
 const STATE_KEY = 'psyche.life.objects.v1';
 const LAST_LETTER_KEY = 'psyche.life.lastLetter.v1';
@@ -106,6 +108,32 @@ export function reduceLifeState(prev, def, action = {}) {
   return state;
 }
 
+// live.mjs supplies the same final transcripts as the visible history. Never
+// consult stored conversations, drafts, assistant messages or mode commands.
+function isShare(row) {
+  if (row?.role !== 'user' || typeof row.text !== 'string' || row.hidden || row.is_final === false) return false;
+  const value = row.text.trim();
+  return !!value && !modeForInstruction(value) && !practiceExitInstruction(value, 'rehearse');
+}
+
+export function letterChoices(messages = []) {
+  const segmenter = typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('zh-CN', { granularity: 'sentence' }) : null;
+  const choices = new Set();
+  for (const row of messages) {
+    if (!isShare(row)) continue;
+    const parts = segmenter ? segmenter.segment(row.text)
+      : row.text.split(/(?<=[。！？])|[\r\n]+/u).map(segment => ({ segment }));
+    for (const { segment } of parts) {
+      const text = segment.trim();
+      // Omit oversized sentences instead of cropping a quote or its negation.
+      if (text && text.length <= 200 && /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text)
+          && !modeForInstruction(text) && !practiceExitInstruction(text, 'rehearse')) choices.add(text);
+    }
+  }
+  return [...choices].reverse();
+}
+
 export function initSceneLife() {
   const stage = document.getElementById('stage');
   if (!stage) return null;
@@ -147,12 +175,15 @@ export function initSceneLife() {
   let starting = null;
   let ctx = null;
   let master = null, ambientBus = null, musicBus = null, fxBus = null;
-  let windGain = null, musicGain = null, musicFilter = null, musicSource = null;
-  let buffers = {};
-  const ambienceGains = {};
+  let space = null, musicGain = null, musicFilter = null, musicSource = null;
+  const buffers = {};
+  let musicPending = null;
   let engineState = 'idle';
   let engineError = '';
   let lastLetter = null;
+  // Only bridge the 80 ms between finish() and opening the dialog. No raw
+  // utterances in the exported letter, telemetry, flags or local storage.
+  const pendingChoices = new WeakMap();
   let suspendTimer = 0;
 
   function mixSnapshot() {
@@ -195,20 +226,17 @@ export function initSceneLife() {
     const mix = mixSnapshot();
     if (ctx) {
       const now = ctx.currentTime;
-      const tau = immediate ? 0.01 : 0.78;
-      if (master) master.gain.setTargetAtTime(mix.masterGain, now, 0.06);
-      for (const [name, gain] of Object.entries(ambienceGains)) {
-        const target = name === mix.ambience ? 0.34 * clamp((settings.ambientVolume ?? 60) / 100, 0, 1)
-          * (settings.ambientEnabled === false ? 0 : 1) * (ducking ? 0.35 : 1) : 0;
-        gain.gain.setTargetAtTime(target, now, tau);
-      }
-      if (windGain) windGain.gain.setTargetAtTime(mix.windGain, now, tau);
-      if (musicGain) musicGain.gain.setTargetAtTime(mix.musicGain, now, 0.75);
-        if (musicFilter) musicFilter.frequency.setTargetAtTime(mix.filter, now, 0.9);
+      const tau = immediate || mix.musicGain === 0 ? .012 : ducking ? .032 : .27;
+      if (master) glide(master.gain, mix.masterGain, now, mix.masterGain ? .06 : .012);
+      space?.update(mix, immediate);
+      if (musicGain) glide(musicGain.gain, mix.musicGain, now, tau);
+      if (musicFilter) glide(musicFilter.frequency, mix.filter, now, immediate ? .01 : .5);
+      if (fxBus && !ended) glide(fxBus.gain, mix.fxSourceGain ? 1 : 0, now, .012);
     }
+    const { note, ...safeFlags } = lifeState.flags;
     window.__psycheTelemetry?.setScene({
       scene: sceneKey, profile: profileFor(sceneKey), mix, engineState, ducking,
-      objects: Object.keys(lifeState.objects).length, flags: { ...lifeState.flags },
+      objects: Object.keys(lifeState.objects).length, flags: safeFlags,
     });
     return mix;
   }
@@ -224,6 +252,21 @@ export function initSceneLife() {
     });
   }
 
+  // The record player is independent. Its network/decode latency and errors
+  // must never block the room, weather or object effects.
+  function startMusic() {
+    if (!ctx || musicSource || musicPending || settings.musicEnabled === false) return;
+    musicPending = loadBuffer('music', musicUrl).then(buffer => {
+      if (musicSource) return;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(musicFilter);
+      source.start();
+      musicSource = source;
+    }).catch(() => {}).finally(() => { musicPending = null; });
+  }
+
   function ensureStarted() {
     if (ended) return Promise.resolve(false);
     if (starting) return starting;
@@ -237,41 +280,22 @@ export function initSceneLife() {
           ambientBus = ctx.createGain(); ambientBus.gain.value = 1; ambientBus.connect(master);
           musicBus = ctx.createGain(); musicBus.gain.value = 1; musicBus.connect(master);
           fxBus = ctx.createGain(); fxBus.gain.value = 1; fxBus.connect(master);
-          // Wind layer: filtered noise loop, level varies with profile.wind.
-          const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-          const data = noise.getChannelData(0);
-          let last = 0;
-          for (let i = 0; i < data.length; i += 1) {
-            const white = Math.random() * 2 - 1;
-            last = (last + 0.02 * white) / 1.02;
-            data[i] = last * 3.2;
-          }
-          const windSource = ctx.createBufferSource();
-          windSource.buffer = noise; windSource.loop = true;
-          const windFilter = ctx.createBiquadFilter();
-          windFilter.type = 'bandpass'; windFilter.frequency.value = 420; windFilter.Q.value = 0.6;
-          windGain = ctx.createGain(); windGain.gain.value = 0;
-          windSource.connect(windFilter).connect(windGain).connect(ambientBus);
-          windSource.start();
+          // Scene loops are built once after the local WAVs decode.
           musicFilter = ctx.createBiquadFilter();
           musicFilter.type = 'lowpass'; musicFilter.frequency.value = profileFor(sceneKey).filter;
           musicGain = ctx.createGain(); musicGain.gain.value = 0;
           musicFilter.connect(musicGain).connect(musicBus);
         }
         await ctx.resume().catch(() => {});
-        await Promise.all(Object.entries(ambienceUrls).map(([name, url]) => loadBuffer('amb:' + name, url)));
-        await loadBuffer('music', musicUrl);
-        await Promise.all(Object.entries(fxUrls).map(([name, url]) => loadBuffer('fx:' + name, url).catch(() => null)));
-        for (const name of Object.keys(ambienceUrls)) {
-          const source = ctx.createBufferSource();
-          source.buffer = buffers['amb:' + name]; source.loop = true;
-          const gain = ctx.createGain(); gain.gain.value = 0;
-          source.connect(gain).connect(ambientBus); source.start();
-          ambienceGains[name] = gain;
+        startMusic();
+        for (const [name, url] of Object.entries(fxUrls)) {
+          loadBuffer('fx:' + name, url).catch(() => null);
         }
-        musicSource = ctx.createBufferSource();
-        musicSource.buffer = buffers.music; musicSource.loop = true;
-        musicSource.connect(musicFilter); musicSource.start();
+        if (!space) {
+          const tracks = await Promise.all(Object.entries(ambienceUrls).map(async ([name, url]) =>
+            [name, await loadBuffer('amb:' + name, url).catch(() => null)]));
+          space = createSceneSound(ctx, Object.fromEntries(tracks), ambientBus);
+        }
         engineState = 'ready'; engineError = '';
         applyMix(true);
         return true;
@@ -289,13 +313,28 @@ export function initSceneLife() {
 
   function unlock() {
     if (unlocked) {
-      if (ctx && ctx.state === 'suspended' && !ended) ctx.resume().catch(() => {});
+      if (!ended && engineState === 'error') ensureStarted();
+      else if (ctx && ctx.state === 'suspended' && !ended) ctx.resume().catch(() => {});
       return;
     }
     unlocked = true;
     ensureStarted();
   }
 
+  let waterAt = -Infinity;
+  function waterSound() {
+    if (ended || !['lake', 'dian', 'rainy', 'fog', 'rain'].includes(sceneKey)) return;
+    unlock();
+    const at = performance.now();
+    if (at - waterAt < 400) return;
+    waterAt = at;
+    if (!playFx('water') && starting) {
+      const triggerScene = sceneKey;
+      starting.then(() => {
+        if (sceneKey === triggerScene && waterAt === at && !ended && performance.now() - at < 300) playFx('water');
+      });
+    }
+  }
   function playFx(name) {
     if (!ctx || ctx.state !== 'running') return false;
     const buffer = buffers['fx:' + name];
@@ -305,7 +344,8 @@ export function initSceneLife() {
     // fxBus feeds the master node, so the per-click source gain must not
     // include master again; it follows the ambient level/enable switch.
     const targets = computeMixTargets(settings || {});
-    gain.gain.value = targets.fxSourceGain;
+    gain.gain.value = targets.fxSourceGain * (ducking ? .35 : 1);
+    if (name === 'water') source.playbackRate.value = sceneKey === 'lake' ? .92 : sceneKey === 'dian' ? 1.04 : 1.15;
     source.connect(gain).connect(fxBus); source.start();
     return true;
   }
@@ -337,6 +377,8 @@ export function initSceneLife() {
     if (SCENE_PROFILES[key]) {
       const prev = sceneKey;
       if (prev !== key) {
+        clearTimeout(noteTimer);
+        if (noteEl) noteEl.hidden = true;
         // Per-scene isolation: old scene's lamp/tea/object states never leak
         // into the new scene context. Music playback state persists across
         // scenes (U072: stopped stays stopped), and the user's local note stays.
@@ -357,6 +399,7 @@ export function initSceneLife() {
 
   function applySettings(next) {
     settings = { ...(next || {}) };
+    if (!ended && settings.musicEnabled !== false) startMusic();
     return applyMix(false);
   }
 
@@ -378,6 +421,7 @@ export function initSceneLife() {
   function objectClick(def, el) {
     if (!def || !el || ended) return;
     unlock();
+    if (def.click === 'breeze' || def.click === 'breeze-mist') space?.stir();
     const pressed = el.getAttribute('aria-pressed') === 'true'
       || el.classList.contains('on') || el.classList.contains('playing');
     const playing = el.classList.contains('playing');
@@ -394,24 +438,26 @@ export function initSceneLife() {
       case 'room.tea': case 'desk.tea':
         playFx('tea'); message = '茶还温着，慢慢来。'; break;
       case 'room.record': case 'desk.record':
-        userMusicOn = playing; applyMix(false); syncRecordButtons();
+        userMusicOn = playing;
+        if (playing) startMusic();
+        applyMix(false); syncRecordButtons();
         message = playing ? '唱片开始转动 · 窗边琴声' : '唱片停下了'; break;
       case 'room.cat':
-        message = '呼噜呼噜…它翻了个身。'; break;
+        break;
       case 'room.curtain':
-        message = item.state === 'open' ? '窗帘被风吹开了一点。' : '窗帘慢慢合上了。'; break;
-      case 'room.lamp': case 'lake.lamp':
-        playFx('lamp'); message = pressed ? '灯亮了，屋子暖了一点。' : '灯熄了。'; break;
+        break;
+      case 'room.lamp': case 'lake.lamp': case 'dian.boat':
+      case 'city.windows': case 'city.tower': case 'urban.shop': case 'urban.sign':
+        playFx('lamp'); break;
       case 'room.memo': case 'desk.memo':
         playFx('paper'); break;
       case 'desk.envelope':
         playFx('paper'); message = '拆开信封，看看普绪喀写给你的回信。'; break;
       default:
-        if (pressed) playFx('lamp');
-        else if (String(def.id).includes('water') || def.id === 'lake.boat') playFx('water');
+        if (def.id === 'lake.boat' || ['puddle', 'umbrella', 'glass-ripple', 'dew'].includes(def.click)) waterSound();
         else if (String(def.id).includes('memo')) playFx('paper');
     }
-    if (message) lifeNote(message, def);
+    if (message && !def.discoveryKey) lifeNote(message, def);
   }
 
   function resolveLetterSource(source) {
@@ -425,23 +471,16 @@ export function initSceneLife() {
 
   function buildLetter({ turns = 0, messages = [], source = null } = {}) {
     const flags = lifeState.flags || {};
-    const baseLines = composeLetter({
-      turns,
-      tea: !!flags.tea,
-      music: !!(flags.musicPlayed || flags.musicOn),
+    if (messages.length) turns = messages.filter(isShare).length;
+    const lines = composeLetter({
+      turns, place: SCENE_LABELS[sceneKey], cat: !!flags.catPetted, lamp: !!flags.lampLit,
+      tea: !!flags.tea, music: !!(flags.musicPlayed || flags.musicOn),
       note: flags.note || '', include: !!(flags.note && flags.includeNote),
     });
-    const sceneLabel = SCENE_LABELS[sceneKey] || sceneKey;
-    const discovered = (window.__psyche && window.__psyche.discovered) ? window.__psyche.discovered() : [];
-    const extra = ['今天我们在「' + sceneLabel + '」里待了一会儿。'];
-    if (discovered.length) extra.push('你点开过 ' + discovered.length + ' 个场景小物，它们都还记得你。');
-    if (flags.envelopeOpened && !flags.note) extra.push('信封已经被你拆开过一次，回信一直放在桌上。');
-    const userTurns = messages.filter((m) => m.role === 'user').length;
-    const lines = [baseLines[0], extra[0], ...(extra[1] ? [extra[1]] : []), ...(extra[2] ? [extra[2]] : []), ...baseLines.slice(1)];
     // Never retain a copy of the note text in the letter object: only the
     // explicitly included lines (when includeNote is checked) may contain it.
     return {
-      lines, turns: userTurns || turns, scene: sceneKey, source: resolveLetterSource(source),
+      lines, turns, scene: sceneKey, source: resolveLetterSource(source),
       flags: { tea: !!flags.tea, music: !!(flags.musicPlayed || flags.musicOn), noteIncluded: !!(flags.note && flags.includeNote) },
     };
   }
@@ -506,13 +545,21 @@ export function initSceneLife() {
       return true;
     } catch (error) { return false; }
   }
+  function openPreview(built, choices) {
+    showLetter(built.lines, built.turns, built.source, {
+      choices,
+      // Save exactly the preview the user approved, never the other options.
+      onSave: lines => lastLetter === built && saveCurrentLetter({ ...built, lines }),
+      needsOverwriteConfirm: () => !!storedLetter('saved'),
+    });
+  }
   function previewLetter() {
     const messages = (typeof window.__psycheConversation === 'function' && window.__psycheConversation()) || [];
     const turns = messages.filter((m) => m.role === 'user').length;
     const built = buildLetter({ turns, messages });
     lastLetter = built;
     // Preview is memory-only: no localStorage write until explicit save.
-    showLetter(built.lines, built.turns, built.source, { onSave: () => saveCurrentLetter(built), needsOverwriteConfirm: () => !!storedLetter('saved') });
+    openPreview(built, letterChoices(messages));
     lifeState.events.push({ id: 'desk.envelope', type: 'letter-opened', at: Date.now() });
     window.__psycheTelemetry?.log('letter', 'opened', { scene: sceneKey, turns: built.turns, lines: built.lines.length });
     return built;
@@ -548,7 +595,7 @@ export function initSceneLife() {
     if (ctx) {
       const now = ctx.currentTime;
       for (const bus of [ambientBus, musicBus, fxBus]) {
-        if (bus) bus.gain.setTargetAtTime(0, now, 0.09);
+        if (bus) glide(bus.gain, 0, now, .09);
       }
       suspendTimer = setTimeout(() => {
         suspendTimer = 0;
@@ -556,6 +603,7 @@ export function initSceneLife() {
       }, 320);
     }
     lastLetter = buildLetter(context);
+    pendingChoices.set(lastLetter, letterChoices(context.messages));
     // End-session letter is previewed in memory; only the explicit save button writes storage.
     return lastLetter.lines;
   }
@@ -574,7 +622,14 @@ export function initSceneLife() {
     dialogueState = 'ready';
     userMusicOn = null;
     if (ctx) {
+      const now = ctx.currentTime;
+      for (const bus of [ambientBus, musicBus, fxBus]) {
+        if (!bus) continue;
+        bus.gain.cancelAndHoldAtTime?.(now);
+        glide(bus.gain, 1, now, .07);
+      }
       try { ctx.resume().catch(() => {}); } catch (error) {}
+      startMusic();
     }
     applyMix(true);
     window.__psycheTelemetry?.log('session', 'new-conversation', { scene: sceneKey });
@@ -583,7 +638,8 @@ export function initSceneLife() {
 
   function showCurrentLetter() {
     if (!lastLetter) return false;
-    showLetter(lastLetter.lines, lastLetter.turns, lastLetter.source, { onSave: () => saveCurrentLetter(lastLetter), needsOverwriteConfirm: () => !!storedLetter('saved') });
+    openPreview(lastLetter, pendingChoices.get(lastLetter) || []);
+    pendingChoices.delete(lastLetter);
     return true;
   }
 
@@ -654,7 +710,7 @@ export function initSceneLife() {
     setNote,
     previewLetter,
     setScene, applySettings, setDialogueState,
-    objectClick, objectHover,
+    objectClick, objectHover, waterSound,
     unlock,
     finish,
     beginSession,

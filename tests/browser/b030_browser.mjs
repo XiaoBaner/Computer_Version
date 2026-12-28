@@ -613,7 +613,7 @@ async function fillInput(value) {
   return evaluate(`(() => {
     const input = document.getElementById('v4-input');
     input.disabled = false;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(value)}, inputType: 'insertText' }));
     return input.value;

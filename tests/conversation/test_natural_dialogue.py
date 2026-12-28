@@ -63,8 +63,11 @@ def test_one_to_three_sentences_can_be_delivered_unchanged(run_turn, sentences):
 
 def test_requested_explanation_is_still_bounded(run_turn):
     sentences = ["可以先练开场。", "把第一句写下来。", "然后试着读出来。", "最后再调语速。"]
-    reply, _, _ = run_turn("能不能详细讲讲怎么准备？", sentences)
-    assert reply["sentences"] == FALLBACK
+    reply, calls, reviewed = run_turn("能不能详细讲讲怎么准备？", sentences)
+    # A rejected four-sentence answer must not escape or silently yield the floor.
+    assert calls and not reviewed
+    assert reply["sentences"] == ["刚才这段没能讲出来。", "发一句“接着讲”就行，题目不用重打。"]
+    assert set(reply["sentences"]).isdisjoint(sentences)
 
 
 def test_followup_preserves_middle_of_immediate_long_user_turn(run_turn):

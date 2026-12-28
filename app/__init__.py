@@ -127,7 +127,8 @@ def create_app(config=None):
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("PSYCHE_SECRET_KEY"),
         SESSION_COOKIE_SAMESITE="Lax",
-        SOCK_SERVER_OPTIONS={"ping_interval": 25, "max_message_size": 16_384},
+        # 8,000 Unicode characters plus escaping and the event envelope.
+        SOCK_SERVER_OPTIONS={"ping_interval": 25, "max_message_size": 65_536},
         MAX_CONTENT_LENGTH=16_384,
         MEMORY_DB=os.environ.get("PSYCHE_MEMORY_DB"),
         AVATAR_ROOT=os.environ.get("PSYCHE_AVATAR_ROOT") or ROOT,
@@ -314,6 +315,7 @@ def create_app(config=None):
                           "ready": asr_ready}
         dialogue_ready = bool(provider.get("ready"))
         dialogue = {**provider, "ready": dialogue_ready,
+                    "interaction_modes": list(service.INTERACTION_MODES) if dialogue_ready else [],
                     "state": "ready" if dialogue_ready else (
                         "degraded" if provider.get("configured") else "unavailable"),
                     "reason": provider.get("reason") if not dialogue_ready else None}

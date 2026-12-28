@@ -4,6 +4,8 @@
 // portraits.mjs (`draw(c, pose, amount)`, `thumbnail(c)`, `pause`, `dispose`, `framing`).
 import { framingFor } from '../portrait-rig.mjs';
 import { buildRigManifest } from './avatar-contract.mjs';
+import { paintPortraitEyes } from './portrait-eyes.mjs';
+import { paintPortraitLips } from './portrait-lips.mjs';
 
 export const CALIBRATION_POINTS = Object.freeze([
   { key: 'leftEye', label: '左眼（画面左侧）' },
@@ -60,123 +62,74 @@ export function anchorsValid(input) {
 /** Initial guesses: detected landmarks when available, otherwise sensible defaults. */
 export function anchorsFromLandmarks(points, width, height) {
   if (!Array.isArray(points) || points.length < 468 || !(width > 0) || !(height > 0)) return defaultAnchors();
-  const at = (index) => ({ x: clamp01(points[index][0] / width), y: clamp01(points[index][1] / height) });
+  const at = (a, b = a) => ({
+    x: clamp01((points[a][0] + points[b][0]) / (2 * width)),
+    y: clamp01((points[a][1] + points[b][1]) / (2 * height)),
+  });
   return normalizeAnchors({
-    leftEye: at(33), rightEye: at(263),
-    mouth: { x: (points[13][0] + points[14][0]) / (2 * width), y: (points[13][1] + points[14][1]) / (2 * height) },
+    leftEye: at(159, 145), rightEye: at(386, 374),
+    mouth: at(13, 14),
     chin: at(152),
   });
 }
 
-function colorAt(source, x, y) {
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 1;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(source, Math.round(x), Math.round(y), 1, 1, 0, 0, 1, 1);
-    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-    return `rgb(${r},${g},${b})`;
-  } catch (error) {
-    return 'rgb(217,165,136)';
-  }
-}
-
-/**
- * Lightweight calibrated rig: maps the photo so the four anchors land on a
- * canonical face layout, then overlays eyelid/mouth animation. It is the
- * explicit fallback when MediaPipe mesh binding cannot be used.
- */
+// Rotate and scale the source once so both pupils lie on the same baseline.
+// Keep the actual mouth position (it need not be on the eye bisector). All
+// texture samples and warps then use this common, unanimated coordinate space.
 export function createCalibratedPortrait(source, anchorsInput, { width = 1086, height = 1448 } = {}) {
   const anchors = normalizeAnchors(anchorsInput);
-  const sw = Number(source?.width) || Number(source?.naturalWidth) || 1;
-  const sh = Number(source?.height) || Number(source?.naturalHeight) || 1;
-  const dst = {
-    leftEye: { x: width * 0.37, y: height * 0.39 },
-    rightEye: { x: width * 0.63, y: height * 0.39 },
-    mouth: { x: width * 0.50, y: height * 0.565 },
-    chin: { x: width * 0.50, y: height * 0.70 },
-  };
-  const srcLeft = { x: anchors.leftEye.x * sw, y: anchors.leftEye.y * sh };
-  const srcRight = { x: anchors.rightEye.x * sw, y: anchors.rightEye.y * sh };
-  const srcMid = { x: (srcLeft.x + srcRight.x) / 2, y: (srcLeft.y + srcRight.y) / 2 };
-  const srcSpan = Math.max(1, Math.hypot(srcRight.x - srcLeft.x, srcRight.y - srcLeft.y));
-  const dstSpan = dst.rightEye.x - dst.leftEye.x;
-  const scale = dstSpan / srcSpan;
-  const angle = Math.atan2(dst.rightEye.y - dst.leftEye.y, dst.rightEye.x - dst.leftEye.x)
-    - Math.atan2(srcRight.y - srcLeft.y, srcRight.x - srcLeft.x);
+  const sw = Number(source?.naturalWidth || source?.width) || 1;
+  const sh = Number(source?.naturalHeight || source?.height) || 1;
+  const dx = (anchors.rightEye.x - anchors.leftEye.x) * sw;
+  const dy = (anchors.rightEye.y - anchors.leftEye.y) * sh;
+  const midX = (anchors.leftEye.x + anchors.rightEye.x) * sw / 2;
+  const midY = (anchors.leftEye.y + anchors.rightEye.y) * sh / 2;
+  const x = width / 2, y = height * .39, span = width * .26;
+  const scale = span / Math.max(1, Math.hypot(dx, dy));
+  const angle = -Math.atan2(dy, dx);
   const cos = Math.cos(angle), sin = Math.sin(angle);
-  const toDst = (px, py) => {
-    const dx = (px - srcMid.x) * scale, dy = (py - srcMid.y) * scale;
-    return { x: dst.leftEye.x + (dst.rightEye.x - dst.leftEye.x) / 2 + dx * cos - dy * sin,
-      y: (dst.leftEye.y + dst.rightEye.y) / 2 + dx * sin + dy * cos };
+  const project = point => {
+    const u = (point.x * sw - midX) * scale;
+    const v = (point.y * sh - midY) * scale;
+    return { x: x + u * cos - v * sin, y: y + u * sin + v * cos };
   };
-  const mouthDst = toDst(anchors.mouth.x * sw, anchors.mouth.y * sh);
-  const chinDst = toDst(anchors.chin.x * sw, anchors.chin.y * sh);
-  const eyeSpan = dstSpan;
-  const skin = colorAt(source, (srcMid.x + srcLeft.x) / 2, srcMid.y + srcSpan * 0.72);
-  let disposed = false;
+  const mouthDst = project(anchors.mouth);
+  const chinDst = project(anchors.chin);
+  const face = { x, y, span, mouth: mouthDst.y, radius: span * .38, arc: span * .03 };
+  const lips = { ...face, x: mouthDst.x };
+  let texture = null, disposed = false;
 
-  function paint(c, pose = {}, amount = 0) {
-    if (disposed || !c) return;
-    c.save();
-    c.clearRect(0, 0, width, height);
-    c.translate(dst.leftEye.x + dstSpan / 2, (dst.leftEye.y + dst.rightEye.y) / 2);
+  function baseTexture() {
+    if (texture) return texture;
+    const base = document.createElement('canvas');
+    base.width = width;
+    base.height = height;
+    const c = base.getContext('2d');
+    c.translate(x, y);
     c.rotate(angle);
     c.scale(scale, scale);
-    c.translate(-srcMid.x, -srcMid.y);
-    c.imageSmoothingEnabled = true;
+    c.translate(-midX, -midY);
     c.imageSmoothingQuality = 'high';
     c.drawImage(source, 0, 0, sw, sh);
-    c.restore();
+    texture = base;
+    return texture;
+  }
 
-    // Eyelids: open / half / closed with sampled skin-tone cover.
-    const lid = pose.eyelid || 'open';
-    if (lid !== 'open') {
-      const cov = lid === 'closed' ? 1 : 0.5;
-      c.save();
-      for (const eye of [dst.leftEye, dst.rightEye]) {
-        const rx = eyeSpan * 0.14, ry = eyeSpan * 0.085 * cov;
-        c.fillStyle = skin;
-        c.beginPath();
-        c.ellipse(eye.x, eye.y + eyeSpan * 0.012, rx, ry, 0, 0, Math.PI * 2);
-        c.fill();
-        c.strokeStyle = 'rgba(70,42,34,.78)';
-        c.lineWidth = eyeSpan * 0.018;
-        c.lineCap = 'round';
-        c.beginPath();
-        c.moveTo(eye.x - rx, eye.y + eyeSpan * 0.012);
-        c.quadraticCurveTo(eye.x, eye.y + eyeSpan * (lid === 'closed' ? 0.085 : 0.055), eye.x + rx, eye.y + eyeSpan * 0.012);
-        c.stroke();
-      }
+  function paint(c, pose = {}, amount) {
+    if (disposed || !c) return false;
+    const base = baseTexture();
+    const w = c.canvas.width, h = c.canvas.height;
+    c.save();
+    try {
+      c.clearRect(0, 0, w, h);
+      c.scale(w / width, h / height);
+      c.drawImage(base, 0, 0);
+      paintPortraitEyes(c, base, face, pose);
+      paintPortraitLips(c, base, lips, pose, amount ?? pose.mouthLevel);
+    } finally {
       c.restore();
     }
-
-    // Mouth: five shapes map to width/height of a dark opening + lip line.
-    const opening = ['interrupted', 'closing'].includes(pose.state) ? 0 : Math.max(0, Math.min(1, Number(amount) || Number(pose.mouthLevel) || 0));
-    const shape = pose.mouth || 'closed';
-    const baseW = Math.max(eyeSpan * 0.42, Math.abs(mouthDst.x - dst.leftEye.x) * 0.55);
-    const mouthW = shape === 'round' ? baseW * 0.52 : shape === 'wide' ? baseW * 1.08 : baseW;
-    const mouthH = opening * (shape === 'round' ? baseW * 0.62 : baseW * 0.42);
-    const lipH = shape === 'pressed' ? baseW * 0.035 : baseW * 0.075;
-    c.save();
-    if (opening > 0.03 && shape !== 'pressed') {
-      c.fillStyle = 'rgba(74,30,34,.9)';
-      c.beginPath();
-      c.ellipse(mouthDst.x, mouthDst.y + mouthH * 0.32, mouthW * 0.5, mouthH * 0.58, 0, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = 'rgba(196,110,104,.55)';
-      c.beginPath();
-      c.ellipse(mouthDst.x, mouthDst.y + mouthH * 0.56, mouthW * 0.3, mouthH * 0.2, 0, 0, Math.PI * 2);
-      c.fill();
-    }
-    c.strokeStyle = 'rgba(118,58,52,.85)';
-    c.lineWidth = Math.max(2, lipH);
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(mouthDst.x - mouthW * 0.5, mouthDst.y);
-    c.quadraticCurveTo(mouthDst.x, mouthDst.y + (opening > 0.03 ? -mouthH * 0.12 : lipH * 0.9), mouthDst.x + mouthW * 0.5, mouthDst.y);
-    c.stroke();
-    c.restore();
+    return true;
   }
 
   return {
@@ -190,17 +143,20 @@ export function createCalibratedPortrait(source, anchorsInput, { width = 1086, h
       return framingFor({ above, below, size: 260 }, value);
     },
     thumbnail(c) {
-      if (!c) return;
-      const w = c.canvas?.width || 180, h = c.canvas?.height || 180;
-      const size = Math.min(sw, sh) * 0.9;
-      const sx = Math.max(0, Math.min(sw - size, anchors.leftEye.x * sw - size * 0.5));
-      const sy = Math.max(0, Math.min(sh - size, (anchors.leftEye.y * sh + anchors.chin.y * sh) / 2 - size * 0.48));
+      if (disposed || !c) return;
+      const { width: w, height: h } = c.canvas;
+      const size = Math.min(width, height, span * 3.3);
       c.clearRect(0, 0, w, h);
-      c.drawImage(source, sx, sy, size, size, 0, 0, w, h);
+      c.drawImage(baseTexture(), x - size / 2, y - size * .42, size, size, 0, 0, w, h);
     },
-    draw(c, pose = {}, amount = 0) { paint(c, pose, amount); },
+    draw: paint,
+    renderPreview: paint,
     pause() {},
-    dispose() { disposed = true; },
+    dispose() {
+      disposed = true;
+      if (texture) texture.width = texture.height = 1;
+      texture = null;
+    },
   };
 }
 

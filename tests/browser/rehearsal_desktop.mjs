@@ -32,7 +32,8 @@ const chrome = args.chrome || process.env.PSYCHE_BROWSER
 // 开发验证降轮次（2026-12-24 授权）：原 runs 列 U032=5/U033=3/U034=3/U036=3/U041=3/U042=3
 // 保持 cases/ui.tsv 不变；本轮保留关键分支与代表样本。
 const PLAN = { U086: 3, U088: 2, U091: 3, U093: 2, U094: 2, U100: 3 };
-const SHOT_ALLOW = new Set(["rehearsal-run1", "rehearsal-run2"]);
+const capture = [];
+const SHOT_ALLOW = new Set(["speaking","rehearsal-run1", "rehearsal-run2"]);
 const cases = args.case ? args.case.split(",").map((s) => s.trim()) : Object.keys(PLAN);
 const totalPlanned = cases.reduce((sum, name) => sum + PLAN[name], 0);
 
@@ -59,6 +60,11 @@ async function openCdp(endpoint) {
   const pending = new Map();
   ws.addEventListener("message", ({ data }) => {
     const packet = JSON.parse(data);
+    if (packet.method === 'Page.screencastFrame' && args.cloud && args.movie) {
+      const {sessionId, data:jpeg, metadata}=packet.params;
+      ws.send(JSON.stringify({id:++sequence,method:'Page.screencastFrameAck',params:{sessionId}}));
+      if (capture.length < 1500) capture.push({at:metadata.timestamp*1000,data:Buffer.from(jpeg,'base64')});
+    }
     const callback = pending.get(packet.id);
     if (callback) callback(packet);
   });
@@ -450,7 +456,7 @@ async function setViewport(width = 1600, height = 900) {
 
 async function screenshot(label) {
   if (!shotsDir || !SHOT_ALLOW.has(label)) return null;
-  const reply = await cdp.call("Page.captureScreenshot", { format: "jpeg", quality: 72 });
+  const reply = await cdp.call("Page.captureScreenshot", { format: "jpeg", quality: 94 });
   const path = join(shotsDir, label + ".jpg");
   await writeFile(path, Buffer.from(reply.data, "base64"));
   return path;
@@ -623,7 +629,7 @@ async function fillInput(value) {
   return evaluate(`(() => {
     const input = document.getElementById('v4-input');
     input.disabled = false;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(value)}, inputType: 'insertText' }));
     return input.value;
@@ -884,6 +890,49 @@ async function waitCaptionText(text, timeout = 10000) {
   await waitFor(() => evaluate(`(() => ((document.getElementById('flow-current')?.textContent)||'') === ${JSON.stringify(text)})()`), "caption " + text.slice(0, 20), timeout);
   await sleep(180);
 }
+async function verifyRecordingLayout() {
+  const snapshots = [];
+  for (const [width, height] of [[1920,1080], [1920,945], [1366,768], [820,490], [612,890], [390,844]]) {
+    await setDeviceViewport(width, height);
+    const result = await evaluate(`(() => {
+      const rect = id => {
+        const el = document.getElementById(id);
+        const {x,y,width:w,height:h} = el.getBoundingClientRect();
+        return {x,y,w,h, font: parseFloat(getComputedStyle(el).fontSize)*w/el.offsetWidth};
+      };
+      const stage=rect('stage'), dock=rect('dock'), flow=rect('flow'), input=rect('v4-input');
+      const hit = Array.from(document.querySelectorAll('#dock button:not([hidden]),#desk-layer button')).filter(el=>el.offsetWidth).map(el=>{
+        const r=el.getBoundingClientRect();
+        const tap=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return el.contains(tap) ? null : (el.id || el.dataset.desk);
+      }).filter(Boolean);
+      const bounds=Array.from(document.querySelectorAll('.viewport,#stage,#desk-layer,#bg,#dock,.desk-item,#brand-pill,#time-card')).map(el=>{
+        const r=el.getBoundingClientRect();
+        return [el.id||el.dataset.desk||'view', ...[r.x,r.y,r.width,r.height,el.scrollLeft,el.scrollTop].map(Math.round)];
+      });
+      return {stage, dock, flow, input, hit, bounds, hidden:document.querySelector('#mode-bar').hidden,
+        display: getComputedStyle(document.querySelector('#mode-bar')).display};
+    })()`);
+    const label = 'desktop-' + width + 'x' + height;
+    SHOT_ALLOW.add(label);
+    await screenshot(label);
+    const {stage,dock,flow,input,hit,hidden,display}=result;
+    snapshots.push({width,height,...result});
+    if (shotsDir) await writeFile(join(shotsDir,label+'.json'), JSON.stringify(result));
+    console.log(label, JSON.stringify({gap:Math.round(dock.y-flow.y-flow.h), hit, input:Math.round(input.w), font:Math.round(input.font)}));
+  }
+  await setDeviceViewport(1600,900);
+  for(const {width,height,stage,dock,flow,input,hit,hidden,display} of snapshots){
+    assert.ok(Math.abs(stage.w-width)<1 && Math.abs(stage.h-height)<1, 'full bleed '+width);
+    assert.ok(Math.abs(flow.x+flow.w/2-width/2)<1,'centred caption '+width);
+    assert.ok(flow.y+flow.h<=dock.y && dock.y+dock.h<=height+1, 'no overlap '+width);
+    assert.ok(hidden && display==='none', 'mode not occupying stage');
+    assert.ok(input.font>=13.95 && input.w>96,'composer '+width);
+    assert.deepEqual(hit,[], 'controls reachable '+width);
+  }
+  return {step:'desktop-reflow', ok:true, snapshots};
+}
+
 async function rehearsalRun(run, baseDir) {
   const server = await startServer(baseDir);
   try {
@@ -892,6 +941,59 @@ async function rehearsalRun(run, baseDir) {
     await startPage(server);
     await clickSelector("#brand-pill");
     const steps = [];
+    if (run === 1 && args.layout) {
+      await rehearsalChooseBg('hills');
+      steps.push(await verifyRecordingLayout());
+      const scenes = ['room','lake','dian','forest','fog','dawn','sunset','night','city','urban','rain','rainy','snow','hills'];
+      for (const scene of scenes) {
+        await rehearsalChooseBg(scene);
+        const label = 'scene-' + scene;
+        SHOT_ALLOW.add(label);
+        if (scene==='room') {
+          await sleep(420);
+          const bounds=await evaluate(`(() => {
+            const objects=['cat','tea','record'].map(id=>document.querySelector('[data-id="room.'+id+'"]'));
+            const hits=objects.map(el=>{
+              const r=el.getBoundingClientRect();
+              return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            });
+            const active=objects[0].querySelector('.cat-gl.on') || objects[0].querySelector('.cat-img');
+            const cat=active.getBoundingClientRect(), target=objects[0].getBoundingClientRect();
+            return {hits,dy:Math.abs(cat.y-target.y), renderer:active.tagName};
+          })()`);
+          console.log('room',JSON.stringify(bounds));
+          assert.ok(bounds.dy < 6 && bounds.hits.every(Boolean),'cat on chair, room controls reachable');
+          await screenshot(label);
+          await clickSelector('[data-id="room.cat"]');
+          assert.ok(await evaluate("!!document.querySelector('.life-object.is-petted')"),'pet');
+          await clickSelector('[data-id="room.tea"]');
+          assert.ok(await evaluate("!!document.querySelector('.life-object.is-boost')"),'steam');
+          steps.push({step:'room-interaction',ok:true,...bounds});
+        } else {
+          if (scene==='lake') {
+            assert.ok(await evaluate("!document.querySelector('#toast.show,.life-note:not([hidden])')"),'clear previous scene hints');
+          }
+          await screenshot(label);
+          if (scene==='dian' || scene==='urban') {
+            const [id,x,y]=scene==='dian' ? ['dian.boat',1512,540] : ['urban.sign',1206,559];
+            const hit=await clickSelector('[data-id="'+id+'"]');
+            assert.ok(Math.hypot(hit.x-x,hit.y-y)<8,'hotspot on '+id);
+            assert.ok(await evaluate("!!document.querySelector('#object-layer .life-object.on, #stage.lit')"),'light on '+id);
+          }
+        }
+        assert.ok(await evaluate("Array.from(document.querySelectorAll('.art-hotspot ~ .obj-glow,.art-mist ~ .obj-glow')).every(el=>getComputedStyle(el).display==='none')"),'no shadow in sky '+scene);
+      }
+      steps.push({step:'manual-scenes',scenes,ok:true});
+      await fillInput('草稿一');
+      await clickSelector('#menu-mode');
+      await clickSelector('#mode-bar button:not([hidden]):not(:disabled)');
+      assert.ok(await evaluate("!document.getElementById('mode-popover').hidden"),'mode confirmation');
+      await fillInput('草稿二');
+      await pressEscape();
+      assert.equal((await pageState()).inputValue,'草稿二');
+      await fillInput('');
+      steps.push({step:'mode-draft',ok:true});
+    }
     // 1) text chat
     const textMsg = "彩排第" + run + "轮文字消息。";
     const textReply = "彩排第" + run + "轮文字回复正常显示。";
@@ -1034,13 +1136,22 @@ try {
   cdp = await openCdp(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
   await cdp.call("Page.enable"); await cdp.call("Runtime.enable");
   await setViewport(1600, 900);
-  await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: "(" + installObserver + ")()" });
+  // Cloud QA has no simulated WebAudio, device or WebSocket classes.
+  const source=args.cloud ? `if(location.origin==='http://127.0.0.1:8424'){
+    localStorage.setItem('psyche.live.settings.v1',JSON.stringify({ambientEnabled:false,musicEnabled:false}));
+  }` : "(" + installObserver + ")()";
+  await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source });
   evaluate = async (expression, userGesture = false) => {
     const reply = await cdp.call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture });
     if (reply.exceptionDetails) throw new Error("page eval failed: " + (reply.exceptionDetails.exception?.description || reply.exceptionDetails.text));
     return reply.result.value;
   };
-  for (let run = 1; run <= 2; run += 1) {
+  if (args.cloud) {
+    const { rehearseVoice, encodeReview } = await import('./desktop_voice.mjs');
+    const {ok,details,audio} = await rehearseVoice({cdp,evaluate,clickSelector,pressEnter,waitFor,sleep,setDeviceViewport,rehearsalChooseBg,screenshot,record:!!args.movie,room:!!args.room});
+    results.push({ok,details});
+    if(args.movie && ok) await encodeReview({frames:capture,audio,dir:shotsDir,encoder:args.encoder});
+  } else for (let run = 1; run <= 2; run += 1) {
     try {
       const evidence = await rehearsalRun(run, tmpBase);
       results.push(evidence);
@@ -1060,9 +1171,9 @@ finally {
   await rm(profile, { recursive: true, force: true }).catch(() => {});
 }
 const summary = { generatedAt: new Date().toISOString(), total: results.length, passed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, fatal, results };
-if (process.argv.includes("--out")) {
+if (args.out) {
   const outArg = process.argv.find((a) => a.startsWith("--out="));
   if (outArg) await writeFile(outArg.slice(6), JSON.stringify(summary, null, 2), "utf8");
 }
 console.log(JSON.stringify({ total: summary.total, passed: summary.passed, failed: summary.failed, fatal: summary.fatal }));
-if (fatal || summary.failed || summary.total !== 2) process.exit(1);
+if (fatal || summary.failed || summary.total !== (args.cloud ? 1 : 2)) process.exit(1);

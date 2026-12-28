@@ -71,7 +71,7 @@ flowchart LR
 1. **页面初始化**：`preview.mjs` 以 `X-Page-ID` 调用 `GET /api/session/bootstrap`（匿名 Cookie 身份），获取 `session_id`、`ws_path`、`voice_style`、`voice`、`voices`、`features`；断线按指数退避重连。
 2. **建立会话**：连接 `/ws/session`，发送 `session.ready`（`audio_output`，可选 `voice`）；服务端 `SessionRegistry.claim` 占用逻辑会话并发送欢迎回合（开场白不写入记忆）。
 3. **输入**：
-   - 文字：`input.text`（≤2000 字；同 `input_id` 同文幂等重发，异文返回 `CONFLICT`）。
+   - 文字：`input.text`（输入与语音单轮统一上限 8000 个 Unicode 码点，WebSocket 单帧上限 64 KiB，超限草稿保留。Enter 发送，Shift+Enter 换行。同 `input_id` 同文幂等重发，异文返回 `CONFLICT`）。
    - 语音：浏览器采集 16 kHz PCM 分帧为 `input.audio`；服务端 ASR 适配器输出临时/最终转写，`UtteranceBuffer` + `HoldPolicy` 合并为逻辑话轮（≤8000 字转写）。
 4. **回合处理**：`service.respond` 先确定性路由与预审 fallback；仅 listen / practice / clarify 等可进入模型候选。候选依次经过结构检查、硬边界检查、轮次风格检查、独立审核（必须 `allow: true`）与最终门禁，最多一次纠正重写，失败用预审/恢复短句。
 5. **输出**：逐句发送 `reply.text`；若 TTS 可用，按句流式发送 `reply.audio`（`pcm_s16le`，采样率 16000/22050/24000，句内固定），浏览器播放并回执 `reply.playback`（started/ended/shown）；仅实际展示或播完的助手句进入历史。

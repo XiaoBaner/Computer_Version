@@ -361,7 +361,7 @@ async function fillInput(value) {
   return evaluate(`(() => {
     const input = document.getElementById('v4-input');
     input.disabled = false;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(value)}, inputType: 'insertText' }));
     return input.value;
@@ -372,7 +372,7 @@ async function setDraftFingerprint(value, start, end, scroll = 0) {
   return evaluate(`(() => {
     const input = document.getElementById('v4-input');
     input.focus();
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(value)}, inputType: 'insertText' }));
     input.focus();
@@ -543,7 +543,7 @@ async function imeSetup() {
       },
       value(v, composing) {
         const input = this.input();
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
         setter.call(input, v);
         input.dispatchEvent(new InputEvent('input', {
           bubbles: true, cancelable: false, data: v, inputType: 'insertCompositionText', isComposing: !!composing,
@@ -952,7 +952,7 @@ async function caseU011(run, baseDir) {
       // Empty the draft first so restore fills directly.
       await evaluate(`(() => {
         const input = document.getElementById('v4-input');
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
         setter.call(input, ''); input.dispatchEvent(new InputEvent('input', { bubbles: true, data: '', inputType: 'deleteContentBackward' }));
       })()`);
       await unsentClickByText(A, "restore");

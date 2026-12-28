@@ -3,7 +3,7 @@
 from contextvars import ContextVar
 from http.client import HTTPConnection, HTTPSConnection
 import socket
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import sleep
 from urllib.request import HTTPHandler, HTTPSHandler
 
@@ -134,7 +134,81 @@ class WatchedHTTPHandler(HTTPHandler):
 
 
 class WatchedHTTPSHandler(HTTPSHandler):
+    # One unused TLS connection per provider. Only direct DashScope SSE calls
+    # have a known second, independent review request on the same origin.
+    # No HTTP headers/body or token enter this worker. Never recycle a POST.
+    _window = 2.5
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._guard = Lock()
+        self._pending = False
+        self._spare = None
+
+    def _reserve(self, host, options):
+        conn = None
+        used = Event()
+        try:
+            with RequestLease(deadline.monotonic() + 1.5) as lease:
+                conn = _HTTPSConnection(host, timeout=1.5, **options)
+                conn.connect()
+                lease.checkpoint()
+            with self._guard:
+                self._spare = (conn, used, deadline.monotonic() + self._window)
+            used.wait(self._window)
+        except Exception:
+            # A missing spare must not change the original request or budget.
+            pass
+        finally:
+            with self._guard:
+                self._pending = False
+                self._spare = None
+            if conn is not None and not used.is_set():
+                conn.close()
+
+    def _start(self, host, options):
+        with self._guard:
+            if self._pending:
+                return
+            self._pending = True
+        try:
+            Thread(target=self._reserve, args=(host, options), daemon=True,
+                   name='dialogue-review-connect').start()
+        except RuntimeError:
+            with self._guard:
+                self._pending = False
+
+    def _take(self, host, *, timeout, **options):
+        with self._guard:
+            spare = self._spare
+            if spare is not None and deadline.monotonic() < spare[2]:
+                self._spare = None
+                conn, used, _ = spare
+                used.set()
+            else:
+                conn = None
+        if conn is not None:
+            try:
+                conn.sock.settimeout(timeout)
+                conn.timeout = timeout
+                _request.get().track(conn.sock)
+                return conn
+            except OSError:
+                conn.close()
+                _request.get().checkpoint()
+            except BaseException:
+                conn.close()
+                raise
+        return _HTTPSConnection(host, timeout=timeout, **options)
+
     def do_open(self, http_class, req, **kwargs):
-        # Inherit HTTPSHandler.https_open so every TLS argument selected by
-        # this Python version (including check_hostname in 3.11) is forwarded.
-        return super().do_open(_HTTPSConnection, req, **kwargs)
+        # Use urllib unchanged for proxies, tunnelled and other endpoints.
+        factory = _HTTPSConnection
+        if (req.host == "dashscope.aliyuncs.com" and not req.has_proxy()
+                and not req._tunnel_host and req.get_method() == "POST"
+                and req.selector == "/compatible-mode/v1/chat/completions"):
+            if req.get_header("Accept") == "text/event-stream":
+                self._start(req.host, kwargs)
+            elif req.get_header("Accept") == "application/json":
+                factory = self._take
+        return super().do_open(factory, req, **kwargs)

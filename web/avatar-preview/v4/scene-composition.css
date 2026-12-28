@@ -1,0 +1,99 @@
+/* Keep the two photo cutouts on a stationary foreground plane. Their
+   clipping edges are the stage perimeter, never a floating horizontal cut. */
+#stage:not(.mobile) #desk-layer[data-composed]{
+  inset:0;margin:0;width:auto;height:auto;pointer-events:none;transform:none;
+  --desk-light:brightness(.94) saturate(.84);
+}
+#stage:not(.mobile) #desk-layer[data-composed] .desk-art{
+  right:auto;bottom:auto;filter:var(--desk-light) drop-shadow(0 4px 8px rgba(14,12,9,.26));
+}
+#desk-layer[data-flip="true"] .desk-art{transform:scaleX(-1)}
+#desk-layer[data-composed] .desk-contact{display:none}
+#stage:not(.mobile)[data-scene="room"] #desk-layer[data-composed]{--desk-light:brightness(1.03) saturate(.92)}
+#stage:not(.mobile):is([data-scene="dawn"],[data-scene="sunset"]) #desk-layer[data-composed]{--desk-light:brightness(.91) sepia(.12) saturate(1.05)}
+#stage:not(.mobile):is([data-scene="hills"],[data-scene="fog"],[data-scene="snow"]) #desk-layer[data-composed]{--desk-light:brightness(.96) saturate(.66)}
+#stage:not(.mobile):is([data-scene="night"],[data-scene="rainy"],[data-scene="urban"],[data-scene="city"],[data-scene="rain"]) #desk-layer[data-composed]{--desk-light:brightness(.74) saturate(.72)}
+#desk-layer[data-composed] .desk-item{border-radius:10px}
+#desk-layer[data-composed] .desk-item::after{
+  max-width:230px;padding:8px 12px;white-space:normal;width:max-content;color:#fff6e7;
+  font-size:max(14px,calc(14px / var(--ui-scale,1)));line-height:1.45;
+  background:rgba(11,21,18,.94);transform:translateY(4px);
+}
+#desk-layer[data-composed] .desk-item[data-edge="left"]::after{left:0;right:auto}
+#desk-layer[data-composed] .desk-item[data-edge="right"]::after{right:0;left:auto}
+#desk-layer[data-composed] .desk-item:is(:hover,:focus-visible)::after{transform:none}
+#stage:has(.life-note:not([hidden])) #desk-layer .desk-item::after{opacity:0}
+#stage:not(.mobile) .life-note{
+  font-size:max(14px,calc(14px / var(--ui-scale,1)));color:#172920;background:rgba(252,249,236,.94);
+}
+
+/* Keep both renderers on the chair. The transparent source image still
+   takes up a full row after WebGL takes over. */
+#object-layer .art-cat :is(.cat-img,.cat-gl) { position:absolute; inset:0; }
+#object-layer .art-cat .cat-gl { filter:drop-shadow(0 3px 4px rgba(48,28,12,.34)); }
+#object-layer .art-turntable .tt-led { transition:fill .3s; }
+#object-layer .playing .art-turntable .tt-led { fill:#acfede; filter:drop-shadow(0 0 2px #5fffc3); }
+/* The room's kettle, tea and original table share one support. Shift the
+   entire set together so the enlarged subtitle card never covers the cup. */
+#stage:not(.mobile)[data-scene="room"] #object-layer :is([data-id="room.tea"],[data-id="room.kettle"],[data-id="room.side-table"]){
+  translate:-132px 84px;
+}
+/* On ultrawide displays cover crops the lower shore/forest. Keep the
+   foreground vegetation and its own button attached to the visible bank. */
+@media (min-aspect-ratio:16/9){
+  #stage:not(.mobile) #object-layer :is([data-id="lake.reeds"],[data-id="forest.ferns"],[data-id="fog.ferns"],[data-id="sunset.reeds"],[data-id="dawn.grass"]){
+    translate:0 calc((1 / var(--scene-cover,1) - 1) * 338px);
+  }
+}
+
+/* End-of-session stationery. Keep the selection controls off the exported page. */
+dialog.letter-wrap {
+  width:min(94vw, 578px);
+  max-height:92dvh;
+  padding:clamp(12px, 2.5vw, 24px);
+  scrollbar-gutter:stable;
+  color:#213f35;
+  border-color:rgba(255,255,255,.85);
+  background:linear-gradient(150deg, #fcfaf2f7, #e5ede8f5);
+}
+dialog.letter-wrap article {
+  border-radius:14px;
+  background:radial-gradient(100% 80% at 0% 10%, #fffef8, transparent),
+    linear-gradient(158deg, #fffaf0, #f7f0de);
+  box-shadow:0 6px 18px #51452112;
+  overflow-wrap:anywhere;
+}
+dialog.letter-wrap header { flex-wrap:wrap; font-size:15px; }
+dialog.letter-wrap h2 { font-weight:600; letter-spacing:.04em; }
+dialog.letter-wrap article p { font-size:18px; line-height:1.65; }
+dialog.letter-wrap article p.letter-quote {
+  border-inline-start:3px solid #a57435;
+  padding:8px 12px;
+  background:#af813010;
+  color:#65471d;
+}
+dialog.letter-wrap :is(.letter-source,footer,button,a,.letter-picker) { font-size:16px; }
+dialog.letter-wrap .letter-source { line-height:1.5; margin:14px 2px; }
+.letter-picker {
+  margin-block-start:16px; border-radius:14px;
+  background:#fff9; color:#254839;
+}
+.letter-picker summary { padding:12px 16px; cursor:pointer; font-weight:600; }
+.letter-picker fieldset {
+  border:0; min-inline-size:0;
+  max-height:min(27dvh, 245px); overflow:auto;
+  overscroll-behavior:contain; margin:0; padding:0 10px 10px;
+}
+.letter-picker legend { padding:0 8px 6px; font-weight:500; }
+.letter-picker label {
+  display:flex; align-items:baseline; gap:10px;
+  padding:9px; border-radius:9px;
+  cursor:pointer; line-height:1.5; overflow-wrap:anywhere;
+}
+.letter-picker label:has(input:checked) { background:#dbebe2; }
+.letter-picker input { flex:none; margin:0; width:17px; height:17px; accent-color:#296149; }
+dialog.letter-wrap :is(input,summary,button,a):focus-visible { outline:3px solid #265742; outline-offset:2px; }
+dialog.letter-wrap > div { gap:8px; }
+dialog.letter-wrap :is(button, a) { min-height:44px; }
+dialog.letter-wrap button[data-save-letter] { border-color:#7e9587; }
+dialog.letter-wrap button:disabled { opacity:1; cursor:default; color:#265742; background:#deeee4; }

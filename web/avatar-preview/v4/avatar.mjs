@@ -6,7 +6,11 @@
 // (PR67 §15 contract, quality scoring, local save/restore/delete, 2x PNG export).
 import { bindPortraits } from '../portraits.mjs';
 import { composeAvatarPose, createReflex } from '../reflex.mjs';
-import { buildAvatarContract, buildRigManifest, photoRestoreGate, qualitySummary, validateAvatarContract } from './avatar-contract.mjs';
+import { buildAvatarContract, buildRigManifest, live2dRestoreGate, photoRestoreGate, qualitySummary, validateAvatarContract } from './avatar-contract.mjs';
+import { locateIllustrationFace } from './illustration-landmarks.mjs';
+import { calibrationError } from './illustration-geometry.mjs';
+import { LIVE2D_MOTION_MODEL, createLive2DRig, DEFAULT_LIVE2D_ANCHORS, normalizeLive2DAnchors } from './live2d.mjs';
+import { bindLive2DUpload } from './live2d-upload.mjs';
 import {
   saveAvatar, saveAvatarWithStatus, listAvatars, deleteAvatar, getAvatar, getCurrentAvatarId, setCurrentAvatarId,
   getCurrentAvatar, getCurrentAvatarState, getAvatarRaw, listAvatarLibrary, migrateAvatarStore,
@@ -24,6 +28,7 @@ const QUARANTINE_TEXT = Object.freeze({
   unsupported_version: '不支持的版本，无法验证',
   invalid_contract: '结构校验未通过',
   unverifiable_photo: '缺少可验证的抠图或口型证据',
+  unverifiable_live2d: '缺少可验证的 立绘图片资产或锚点',
   invalid_recipe: '旧配方结构不可验证',
   invalid_recipe_key: '旧配方含未知项目',
   invalid_recipe_number: '旧配方数值异常',
@@ -93,6 +98,7 @@ export function initAvatar() {
   let lastCustom = 'custom';
   let wanted = null;
   let blinkTimer = 0;
+  let lastTurnBlink;
   let lastPointer = 0;
   const selectionGate = createSelectionGate();
   const restoreEpoch = { value: 0 };
@@ -100,6 +106,7 @@ export function initAvatar() {
   let lastRenderError = null;
   let lastRestoreFailure = null;
   let currentPhotoId = null;
+  let currentLive2DId = null;
   let restoreRetryCount = 0;
   let handlingRenderFailure = false;
 
@@ -165,7 +172,8 @@ export function initAvatar() {
       text.dataset.fallback = fallback;
     }
     const retry = $('avatar-render-retry');
-    if (retry) retry.hidden = !(currentPhotoId && getCurrentAvatarId() === currentPhotoId);
+    const pointerId = getCurrentAvatarId();
+    if (retry) retry.hidden = !(pointerId && (pointerId === currentPhotoId || pointerId === currentLive2DId));
     if (stage?.dataset) { stage.dataset.renderError = code; stage.dataset.avatarFallback = fallback; }
     setLookStatus('渲染失败（' + code + '）· 已回退内置角色（' + fallback + '）', {
       errorCode: code, fallback, saved: false,
@@ -178,8 +186,16 @@ export function initAvatar() {
     handlingRenderFailure = true;
     try {
       const normalized = normalizeRenderError(error, RENDER_ERROR_CODES.RENDER_FAILED);
+      if (info.source === 'cubism') {
+        lastCustom = 'custom';
+        syncRoleFromLook('psyche');
+        setLookStatus('模型渲染中断，已切回内置角色。', {saved:false});
+        updateQualityNote('psyche');
+        return;
+      }
       const state = renderFailureState(normalized.code, normalized.message, 'psyche', {
-        source: info.source || 'photo', avatarId: currentPhotoId || getCurrentAvatarId() || null,
+        source: info.source || 'photo',
+        avatarId: (info.source === 'live2d' ? currentLive2DId : currentPhotoId) || getCurrentAvatarId() || null,
       });
       if (window.__psycheToast) {
         window.__psycheToast({
@@ -201,7 +217,8 @@ export function initAvatar() {
     const pose = composeAvatarPose(liveView || IDLE_VIEW, local);
     const reduced = stage.classList.contains('reduce-motion');
     try {
-      portraits.draw(ctx, { ...pose, motionLevel: reduced ? 'reduce' : 'full', natural: true });
+      const fresh = portraits.draw(ctx, { ...pose, now, nod:local.nod, blinkAge:local.blinkAge, blinkDuration:local.blinkDuration, motionLevel: reduced ? 'reduce' : 'full', natural: true });
+      if (fresh) window.PsycheLight?.wrap?.(ctx, stage, stage.classList.contains('lit'));
     } catch (error) {
       handleRenderError(error, { source: canvas.dataset.look || 'look' });
     }
@@ -209,9 +226,10 @@ export function initAvatar() {
 
   function syncRoleFromLook(id) {
     if (!id) return;
-    if (id === 'photo' || id === 'custom') {
+    if (['photo','custom','live2d','cubism'].includes(id)) {
       lastCustom = id;
-      if (window.__psycheSetRole) window.__psycheSetRole('custom', { fromAvatar: true, customKind: id === 'photo' ? 'photo' : '3d' });
+      const customKind = id === 'custom' ? '3d' : id;
+      if (window.__psycheSetRole) window.__psycheSetRole('custom', { fromAvatar: true, customKind });
     } else if (window.__psycheSetRole) {
       window.__psycheSetRole(id, { fromAvatar: true });
     }
@@ -235,7 +253,7 @@ export function initAvatar() {
     let want = id;
     if (id === 'custom') {
       const cur = canvas.dataset.look;
-      want = cur === 'photo' || cur === 'custom' ? cur : lastCustom;
+      want = ['photo','custom','live2d','cubism'].includes(cur) ? cur : lastCustom;
     }
     requestLook(want);
     if (want === 'custom') setTimeout(() => { try { portraits?.sculptRefresh?.(); } catch (error) {} }, 60);
@@ -303,6 +321,38 @@ export function initAvatar() {
         detection: meta.detection || null,
       });
     }
+    if (id === 'live2d') {
+      const rig = portraits?.live2dRig?.();
+      const meta = rig && rig.avatarMeta;
+      if (!meta) return null;
+      const width = Number(meta.landmarks?.width) || 690;
+      const height = Number(meta.landmarks?.height) || 1215;
+      const anchors = normalizeLive2DAnchors(meta.anchors || meta.landmarks?.anchors || DEFAULT_LIVE2D_ANCHORS);
+      const landmarks = meta.landmarks || { anchors, width, height };
+      let manifest = meta.rigManifest;
+      if (!manifest || manifest.version !== 2) {
+        manifest = buildRigManifest({
+          source: 'live2d',
+          canvas: { width: 1086, height: 1448 },
+          anchors,
+          landmarks,
+          rig: { type: 'canvas-live2d', width, height, motion: LIVE2D_MOTION_MODEL },
+          textures: [{ role: 'face', width, height, format: 'image/png' }],
+          extra: { qualityApplicable: false },
+        });
+      }
+      return buildAvatarContract({
+        avatarId: meta.avatarId || ('local-live2d-' + Date.now().toString(36)),
+        source: 'live2d',
+        sourceImage: '',
+        previewImage: thumbDataUrl(rig),
+        transparentAsset: meta.transparentAsset || '',
+        landmarks,
+        rigManifest: manifest,
+        quality: meta.quality || {},
+        detection: meta.detection || null,
+      });
+    }
     if (id === 'custom') {
       let recipe = null;
       try { recipe = JSON.parse(localStorage.getItem('psyche-forge-v1') || 'null'); } catch (error) {}
@@ -349,6 +399,10 @@ export function initAvatar() {
       const manual = meta?.detection?.manual ? '四点人工校正（自动检测未通过） · ' : '';
       el.textContent = meta ? manual + '形象质量：' + qualitySummary(meta.quality)
         + ((meta.qualityIssues && meta.qualityIssues.length) ? ' · ' + meta.qualityIssues.join('；') : '') : '';
+    } else if (id === 'live2d') {
+      el.textContent = '动态立绘 · 半身取景 · 原图眼睑与唇形跟随对话变化。';
+    } else if (id === 'cubism') {
+      el.textContent = '本机 Live2D 模型 · 仅本页使用，表情细节取决于模型的参数绑定。';
     } else if (id === 'custom') {
       el.textContent = '3D 角色：本机配方已保存；2× 导出包含当前渲染画面。';
     } else if (PRESETS.includes(id)) {
@@ -361,7 +415,7 @@ export function initAvatar() {
   async function persistSelected(id, token = selectionGate.current(), options = {}) {
     if (restoring) { if (selectionGate.isCurrent(token)) updateQualityNote(id); return { ok: false, mode: 'none', reason: 'restoring' }; }
     const persistRequested = options.persistRequested !== false;
-    if (id !== 'photo' && id !== 'custom') {
+    if (id !== 'photo' && id !== 'custom' && id !== 'live2d') {
       if (!selectionGate.isCurrent(token)) return { ok: false, persistRequested: false };
       if (canvas.dataset.avatarId) delete canvas.dataset.avatarId;
       setCurrentAvatarId(null);
@@ -377,16 +431,16 @@ export function initAvatar() {
     }
     if (!selectionGate.isCurrent(token)) return { ok: false, stale: true };
     canvas.dataset.avatarId = record.avatarId;
-    const kindLabel = id === 'photo' ? '照片' : '3D 角色';
+    const kindLabel = id === 'photo' ? '照片' : id === 'live2d' ? '动态立绘' : '3D 角色';
     let previous = null;
     try { previous = await getAvatar(record.avatarId).catch(() => null); } catch (error) {}
     if (!selectionGate.isCurrent(token)) return { ok: false, stale: true };
-    const sourceLabel = record.source === 'photo' ? '照片动态形象' : '3D 角色';
+    const sourceLabel = record.source === 'photo' ? '照片动态形象' : record.source === 'live2d' ? '动态立绘' : '3D 角色';
     const existingEdit = Number(previous?.editVersion) || Number(previous?.version) || 1;
     const payload = {
       ...record,
       baseId: record.source,
-      label: (record.rigManifest && record.rigManifest.type === 'manual-4pt') ? '人工校正形象' : sourceLabel,
+      label: (record.source === 'photo' && record.rigManifest && record.rigManifest.type === 'manual-4pt') ? '人工校正形象' : sourceLabel,
       createdAt: previous?.createdAt || Date.now(),
       updatedAt: Date.now(),
       version: 1,
@@ -405,6 +459,7 @@ export function initAvatar() {
       return outcome;
     }
     if (id === 'photo') currentPhotoId = record.avatarId;
+    if (id === 'live2d') currentLive2DId = record.avatarId;
     const counts = outcome.counts || null;
     const saved = outcome.recordSaved === true && outcome.verified !== false;
     const defaultOk = outcome.defaultPersisted === true;
@@ -464,13 +519,14 @@ export function initAvatar() {
   async function retrySave() {
     if (!lastStorage || lastStorage.ok || !lastStorage.record) return lastStorage;
     const record = lastStorage.record;
-    const kindLabel = record.source === 'photo' ? '照片' : '3D 角色';
+    const kindLabel = record.source === 'photo' ? '照片' : record.source === 'live2d' ? '动态立绘' : '3D 角色';
     setLookStatus(kindLabel + ' · 正在重试保存…', { saved: false, mode: 'pending' });
     const result = await saveAvatarWithStatus(record);
     const counts = result.counts;
     if (result.ok) {
       setCurrentAvatarId(result.record.avatarId);
       if (record.source === 'photo') currentPhotoId = result.record.avatarId;
+      if (record.source === 'live2d') currentLive2DId = result.record.avatarId;
       const where = result.mode === 'idb' ? '主库' : '回退存储';
       setLookStatus(kindLabel + ' · 本机保存（' + where + '，回读通过）', { saved: true, mode: result.mode });
       showStorageStatus({
@@ -623,28 +679,163 @@ export function initAvatar() {
     };
   }
 
+  async function restoreLive2DRecord(record, options = {}) {
+    const epoch = options.epoch ?? restoreEpoch.value;
+    if (!restoreStillCurrent(record, epoch)) return false;
+    const gate = live2dRestoreGate(record);
+    if (!gate.ok) {
+      lastRestoreFailure = {
+        avatarId: record?.avatarId || null, reason: gate.reason,
+        errorCode: gate.reason, message: '本机档案未通过 Live2D 准入校验（' + gate.reason + '）。', at: Date.now(),
+      };
+      return false;
+    }
+    let sourceCanvas = null;
+    let width = 0, height = 0;
+    try {
+      const image = new Image();
+      image.src = record.transparentAsset;
+      await image.decode();
+      if (!restoreStillCurrent(record, epoch)) return false;
+      width = Number(image.naturalWidth || image.width) || 0;
+      height = Number(image.naturalHeight || image.height) || 0;
+      if (!(width > 0) || !(height > 0)) throw new Error('立绘图片尺寸无效');
+      if (width > 4096 || height > 4096) throw new Error('立绘图片尺寸过大');
+      sourceCanvas = document.createElement('canvas');
+      sourceCanvas.width = width;
+      sourceCanvas.height = height;
+      const c2d = sourceCanvas.getContext('2d', { willReadFrequently: true });
+      if (!c2d) throw new Error('无法创建 Live2D 画布');
+      c2d.drawImage(image, 0, 0, width, height);
+    } catch (error) {
+      const normalized = normalizeRenderError(error, RENDER_ERROR_CODES.ASSET_UNVERIFIED);
+      lastRestoreFailure = {
+        avatarId: record?.avatarId || null, reason: normalized.code,
+        errorCode: normalized.code, message: normalized.message, at: Date.now(),
+      };
+      return false;
+    }
+    let anchors = normalizeLive2DAnchors(record.landmarks?.anchors || record.rigManifest?.anchors || record.anchors);
+    let rig;
+    try {
+      // Old versions placed anchors using only the image aspect ratio.
+      // Re-evaluate those records in memory without editing the original file.
+      if (record.rigManifest?.rig?.motion !== LIVE2D_MOTION_MODEL && Math.max(width,height)<=1600) {
+        const pixels = sourceCanvas.getContext('2d').getImageData(0,0,width,height);
+        const hit = locateIllustrationFace(pixels);
+        if (hit && !calibrationError(hit.anchors,width,height)) anchors = hit.anchors;
+      }
+      const issue = calibrationError(anchors,width,height);
+      if (issue) throw new Error(issue);
+      rig = createLive2DRig({
+        canvas: sourceCanvas,
+        anchors,
+        avatarId: record.avatarId,
+        label: record.label || '动态立绘',
+        transparentAsset: record.transparentAsset,
+        quality: record.quality || null,
+        detection: record.detection || null,
+      });
+    } catch (error) {
+      const normalized = normalizeRenderError(error, RENDER_ERROR_CODES.RENDER_FAILED);
+      lastRestoreFailure = {
+        avatarId: record?.avatarId || null, reason: normalized.code,
+        errorCode: normalized.code, message: normalized.message, at: Date.now(),
+      };
+      return false;
+    }
+    if (!restoreStillCurrent(record, epoch)) {
+      try { rig.dispose?.(); } catch (error) {}
+      return false;
+    }
+    if (typeof rig.setErrorHandler === 'function') {
+      rig.setErrorHandler((error) => {
+        if (portraits?.live2dRig?.() === rig) handleRenderError(error, { source: 'live2d', fallback: 'psyche' });
+      });
+    }
+    restoring = true;
+    try {
+      await Promise.resolve(portraits.restoreLive2D(rig, { persist: false }));
+    } catch (error) {
+      try { rig.dispose?.(); } catch (disposeError) {}
+      const normalized = normalizeRenderError(error, RENDER_ERROR_CODES.RENDER_FAILED);
+      lastRestoreFailure = {
+        avatarId: record?.avatarId || null, reason: normalized.code,
+        errorCode: normalized.code, message: normalized.message, at: Date.now(),
+      };
+      return false;
+    } finally {
+      restoring = false;
+    }
+    lastRestoreFailure = null;
+    currentLive2DId = record.avatarId;
+    if (!options.silent) {
+      setLookStatus('动态立绘 · 本机保存（已从本机恢复）', { saved: true, mode: 'restored' });
+    }
+    return true;
+  }
+
+  async function applyLive2DCandidate(rig, { persist = true } = {}) {
+    try {
+      await Promise.resolve(portraits.restoreLive2D(rig, { persist: false }));
+    } catch (error) {
+      throw normalizeRenderError(error, RENDER_ERROR_CODES.RENDER_FAILED);
+    }
+    if (canvas.dataset.look !== 'live2d') {
+      const renderError = portraits.live2dRig?.()?.getRenderError?.() || null;
+      throw normalizeRenderError(renderError || new Error('动态立绘未能应用'), RENDER_ERROR_CODES.RENDER_FAILED);
+    }
+    const avatarId = rig?.avatarMeta?.avatarId || null;
+    if (avatarId) canvas.dataset.avatarId = avatarId;
+    currentLive2DId = avatarId || currentLive2DId;
+    clearRenderErrorUI();
+    if (!persist) {
+      lastStorage = {
+        ok: true, mode: 'page', saved: false, verified: false,
+        errorCode: null, persistRequested: false, at: Date.now(), avatarId: currentLive2DId,
+      };
+      setLookStatus('动态立绘 · 仅本页（未保存）', { saved: false, mode: 'page' });
+      showStorageStatus({
+        message: '动态立绘仅在本页使用，未写入本机档案。', mode: 'page',
+        saved: false, verified: false, errorCode: null, persistRequested: false,
+      });
+      updateQualityNote('live2d');
+      refreshSavedList();
+      return { applied: true, persistRequested: false, saved: false, mode: 'page', verified: false, errorCode: null };
+    }
+    const result = await persistSelected('live2d', selectionGate.begin(), { persistRequested: true });
+    return {
+      applied: true, persistRequested: true,
+      saved: result?.saved === true, mode: result?.mode || 'none',
+      verified: result?.verified === true, errorCode: result?.errorCode || null,
+      counts: result?.counts,
+    };
+  }
+
   async function retryRender() {
-    const id = (lastRenderError && lastRenderError.avatarId) || currentPhotoId || getCurrentAvatarId();
+    const id = (lastRenderError && lastRenderError.avatarId) || currentPhotoId || currentLive2DId || getCurrentAvatarId();
     restoreRetryCount += 1;
     if (lastRenderError) lastRenderError = { ...lastRenderError, retryCount: restoreRetryCount };
     const record = id ? await getAvatar(id).catch(() => null) : null;
-    if (!record || record.source !== 'photo') {
-      if (window.__psycheToast) window.__psycheToast({ title: '无法重试恢复', body: '未找到可恢复的本机照片档案；请重新生成照片形象或使用内置角色。' });
+    if (!record || (record.source !== 'photo' && record.source !== 'live2d')) {
+      if (window.__psycheToast) window.__psycheToast({ title: '无法重试恢复', body: '未找到可恢复的本机照片或 立绘档案；请重新生成形象或使用内置角色。' });
       return false;
     }
-    const ok = await restorePhotoRecord(record);
+    const source = record.source;
+    const ok = source === 'live2d' ? await restoreLive2DRecord(record) : await restorePhotoRecord(record);
     if (ok) {
       setCurrentAvatarId(record.avatarId);
-      currentPhotoId = record.avatarId;
+      if (source === 'live2d') currentLive2DId = record.avatarId; else currentPhotoId = record.avatarId;
       clearRenderErrorUI();
-      setLookStatus('照片 · 本机保存（已重试恢复）', { saved: true, mode: 'restored' });
+      setLookStatus((source === 'live2d' ? '动态立绘' : '照片') + ' · 本机保存（已重试恢复）', { saved: true, mode: 'restored' });
+      updateQualityNote(source === 'live2d' ? 'live2d' : 'photo');
       refreshSavedList();
       return true;
     }
     const code = lastRestoreFailure?.errorCode || 'restore_failed';
-    renderFailureState(code, lastRestoreFailure?.message || '', 'psyche', { avatarId: record.avatarId });
+    renderFailureState(code, lastRestoreFailure?.message || '', 'psyche', { avatarId: record.avatarId, source });
     if (window.__psycheToast) {
-      window.__psycheToast({ title: '恢复仍未成功（' + code + '）', body: lastRestoreFailure?.message || '照片形象暂时无法恢复，请恢复上下文或硬件加速后重试。' });
+      window.__psycheToast({ title: '恢复仍未成功（' + code + '）', body: lastRestoreFailure?.message || '形象暂时无法恢复，请恢复上下文或硬件加速后重试。' });
     }
     return false;
   }
@@ -691,7 +882,17 @@ export function initAvatar() {
     syncRoleFromLook(id);
     if (restoring || !ready || initializing) { updateQualityNote(id); return; }
     const token = selectionGate.begin();
-    if (id !== 'photo' && id !== 'custom') {
+    if (id === 'cubism') {
+      delete canvas.dataset.avatarId;
+      lastStorage = null;
+      hideStorageStatus();
+      clearRenderErrorUI();
+      setLookStatus('本机 Live2D 模型 · 仅本页', {saved:false, mode:'page'});
+      updateQualityNote(id);
+      refreshSavedList();
+      return;
+    }
+    if (id !== 'photo' && id !== 'custom' && id !== 'live2d') {
       if (canvas.dataset.avatarId) delete canvas.dataset.avatarId;
       lastStorage = null;
       hideStorageStatus();
@@ -702,17 +903,18 @@ export function initAvatar() {
       return;
     }
     if (!persist) {
-      const label = id === 'photo' ? '照片' : '3D 角色';
+      const label = id === 'photo' ? '照片' : id === 'live2d' ? '动态立绘' : '3D 角色';
       setLookStatus(label + ' · 仅本页（未保存）', { saved: false, mode: 'page' });
       showStorageStatus({
-        message: id === 'photo' ? '照片仅在本页使用，未写入本机档案。' : '3D 角色仅在本页使用，未写入本机档案。',
+        message: label + '仅在本页使用，未写入本机档案。',
         mode: 'page', saved: false, verified: false, errorCode: null, persistRequested: false,
       });
       if (id === 'photo') currentPhotoId = portraits.photoRig?.()?.avatarMeta?.avatarId || currentPhotoId;
+      if (id === 'live2d') currentLive2DId = portraits.live2dRig?.()?.avatarMeta?.avatarId || currentLive2DId;
       lastStorage = {
         ok: true, mode: 'page', saved: false, verified: false,
         errorCode: null, persistRequested: false, at: Date.now(),
-        avatarId: id === 'photo' ? currentPhotoId : null,
+        avatarId: id === 'photo' ? currentPhotoId : id === 'live2d' ? currentLive2DId : null,
       };
       updateQualityNote(id);
       refreshSavedList();
@@ -757,6 +959,17 @@ export function initAvatar() {
       }
       return;
     }
+    if (source === 'live2d' || canvas.dataset.look === 'live2d') {
+      if (canvas.dataset.look === 'live2d') {
+        const removeBtn = $('remove-live2d');
+        if (removeBtn && !removeBtn.hidden) removeBtn.click();
+        else if (portraits?.selected?.() === 'live2d') portraits.clearLive2D?.();
+        else syncRoleFromLook('psyche');
+      } else if (canvas.dataset.look !== 'psyche') {
+        syncRoleFromLook('psyche');
+      }
+      return;
+    }
     if (source === 'sculpt') {
       try { portraits?.sculptReset?.(); } catch (error) {}
       try {
@@ -771,8 +984,8 @@ export function initAvatar() {
       }
       return;
     }
-    if (canvas.dataset.look === 'custom' || canvas.dataset.look === 'photo') {
-      if (portraits?.selected?.() === 'custom' || portraits?.selected?.() === 'photo') portraits.select('psyche');
+    if (canvas.dataset.look === 'custom' || canvas.dataset.look === 'photo' || canvas.dataset.look === 'live2d') {
+      if (['custom', 'photo', 'live2d'].includes(portraits?.selected?.())) portraits.select('psyche');
       else syncRoleFromLook('psyche');
     }
   }
@@ -785,7 +998,7 @@ export function initAvatar() {
     const activeId = canvas.dataset.avatarId || null;
     const look = canvas.dataset.look;
     const wasCurrent = currentPointer === record.avatarId || activeId === record.avatarId
-      || ((look === 'photo' || look === 'custom') && !activeId && !currentPointer);
+      || ((look === 'photo' || look === 'custom' || look === 'live2d') && !activeId && !currentPointer);
     let result = null;
     try { result = await deleteAvatar(record.avatarId); } catch (error) { result = { ok: false, reason: 'delete_exception' }; }
     if (!result || !result.ok) {
@@ -845,8 +1058,8 @@ export function initAvatar() {
     meta.className = 'meta';
     const title = document.createElement('b');
     const when = record.createdAt ? new Date(record.createdAt).toLocaleDateString('zh-CN') : '';
-    const base = record.label || (record.rigManifest?.type === 'manual-4pt' ? '人工校正形象'
-      : record.source === 'photo' ? '照片动态形象' : '3D 角色');
+    const base = record.label || (record.source === 'photo' && record.rigManifest?.type === 'manual-4pt' ? '人工校正形象'
+      : record.source === 'photo' ? '照片动态形象' : record.source === 'live2d' ? '动态立绘' : '3D 角色');
     title.textContent = isQuarantined ? '旧记录已隔离 · ' + base : base;
     const sub = document.createElement('small');
     if (isQuarantined) {
@@ -857,6 +1070,8 @@ export function initAvatar() {
       const missing = ['poseScore', 'occlusionScore', 'resolutionScore'].filter((key) => !(key in (record.quality || {})));
       const quality = missing.length ? qualityReviewText(record) : qualitySummary(record.quality);
       sub.textContent = (when ? when + ' · ' : '') + quality;
+    } else if (record.source === 'live2d') {
+      sub.textContent = (when ? when + ' · ' : '') + '动态立绘 · 本机图片';
     } else {
       sub.textContent = (when ? when + ' · ' : '') + '本机 3D 配方';
     }
@@ -902,6 +1117,32 @@ export function initAvatar() {
             refreshSavedList();
           } else if (window.__psycheToast) {
             window.__psycheToast({ title: '恢复失败', body: '缺少人像模型或本机档案不可用。' });
+          }
+          return;
+        }
+        if (record.source === 'live2d') {
+          const ok = await restoreLive2DRecord(record, { epoch });
+          if (!selectionGate.isCurrent(token)) return;
+          if (isAvatarDeleted(record.avatarId) || isAvatarQuarantined(record.avatarId)) {
+            refreshSavedList();
+            return;
+          }
+          if (ok) {
+            canvas.dataset.avatarId = record.avatarId;
+            const setOk = setCurrentAvatarId(record.avatarId);
+            if (setOk !== true) {
+              applySelectionOutcome({
+                kind: 'saved-default-failed', recordSaved: true, recordReadback: true,
+                defaultPersisted: false, recordId: record.avatarId,
+              });
+            } else {
+              clearRenderErrorUI();
+              setLookStatus('动态立绘 · 本机保存（已从本机恢复）', { saved: true, mode: 'restored' });
+            }
+            updateQualityNote('live2d');
+            refreshSavedList();
+          } else if (window.__psycheToast) {
+            window.__psycheToast({ title: '恢复失败', body: '本机 立绘档案不可用或图片资产损坏，请重新选择图片创建。' });
           }
           return;
         }
@@ -1070,6 +1311,24 @@ export function initAvatar() {
     console.warn('照片上传向导初始化失败，保留旧流程', error);
   }
 
+  // Live2D-style 2D upload wizard: local cutout + eye/mouth anchors -> canvas-live2d rig.
+  try {
+    const oldLive2D = $('choose-live2d');
+    if (oldLive2D && portraits) {
+      const fresh = oldLive2D.cloneNode(true);
+      oldLive2D.replaceWith(fresh);
+      bindLive2DUpload({
+        trigger: fresh,
+        apply: (rig, options) => applyLive2DCandidate(rig, options),
+        onNotice: (info) => {
+          if (window.__psycheTelemetry) window.__psycheTelemetry.log('avatar', info?.kind || 'live2d-applied', {});
+        },
+      });
+    }
+  } catch (error) {
+    console.warn('Live2D 上传向导初始化失败', error);
+  }
+
   // --- custom dialog (stays inside v4; never navigates to the legacy page) ---
   dialog?.querySelector('[data-custom-close]')?.addEventListener('click', () => dialog.close());
   dialog?.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
@@ -1089,12 +1348,17 @@ export function initAvatar() {
   $('avatar-save-retry')?.addEventListener('click', () => { retrySave(); });
   $('avatar-render-retry')?.addEventListener('click', () => { retryRender(); });
   window.__psycheOpenCustom = openCustom;
+  window.__psycheSelectCubism = async current => {
+    if (!ready || restoring || initializing || !portraits?.selectCubism) return false;
+    return portraits.selectCubism(current);
+  };
 
   // --- blink + pointer gaze + frame driver ---
   function scheduleBlink() {
     clearTimeout(blinkTimer);
     blinkTimer = setTimeout(() => {
-      if (!document.hidden) reflex.blink(performance.now());
+      const now=performance.now();
+      if (!document.hidden && !reflex.hasRecentBlink(now)) reflex.blink(now,135+Math.random()*26);
       scheduleBlink();
     }, 2600 + Math.random() * 3200);
   }
@@ -1132,7 +1396,7 @@ export function initAvatar() {
       }
       if (hit) {
         const entry = event.tombstones?.[hit] || {};
-        fallbackAfterDeleted({ source: entry.source || (look === 'custom' ? 'sculpt' : look === 'photo' ? 'photo' : null) });
+        fallbackAfterDeleted({ source: entry.source || (look === 'custom' ? 'sculpt' : look === 'photo' ? 'photo' : look === 'live2d' ? 'live2d' : null) });
         if (window.__psycheToast) {
           window.__psycheToast({ title: '形象已在另一标签页删除', body: '已切回内置形象；其他已保存档案未受影响。' });
         }
@@ -1224,6 +1488,43 @@ export function initAvatar() {
         done();
         return;
       }
+      if (saved && saved.source === 'live2d') {
+        const epoch = restoreEpoch.value;
+        restoring = true;
+        let ok = false;
+        try { ok = await restoreLive2DRecord(saved, { epoch }); } finally { restoring = false; }
+        if (!restoreStillCurrent(saved, epoch)) {
+          refreshSavedList();
+          done();
+          return;
+        }
+        if (ok) {
+          canvas.dataset.avatarId = saved.avatarId;
+          syncRoleFromLook('live2d');
+          clearRenderErrorUI();
+          setLookStatus('动态立绘 · 本机保存（已恢复）', { saved: true, mode: 'restored' });
+          updateQualityNote('live2d');
+          refreshSavedList();
+          done();
+          return;
+        }
+        const failure = lastRestoreFailure || { errorCode: 'restore_failed', message: '' };
+        const code = failure.errorCode || failure.reason || 'restore_failed';
+        const fallback = PRESETS.includes(canvas.dataset.look) ? canvas.dataset.look : 'psyche';
+        currentLive2DId = saved.avatarId;
+        if (window.__psycheSetRole) window.__psycheSetRole(fallback, { fromAvatar: true });
+        renderFailureState(code, failure.message || '动态立绘暂时无法恢复。', fallback, { avatarId: saved.avatarId, source: 'live2d' });
+        if (window.__psycheToast) {
+          window.__psycheToast({
+            title: '动态立绘恢复失败（' + code + '）',
+            body: '已回退内置角色（' + fallback + '）；原档案仍保留在自定义面板，修复后可点击“重试恢复形象”。',
+          });
+        }
+        updateQualityNote(fallback);
+        refreshSavedList();
+        done();
+        return;
+      }
       let savedForge = false, pref = null;
       try {
         savedForge = !!localStorage.getItem('psyche-forge-v1');
@@ -1307,7 +1608,18 @@ export function initAvatar() {
   }
 
   return {
-    setView(view) { liveView = view || null; },
+    setView(view) {
+      liveView = view || null;
+      // Hand-off blink shares the same refractory period as a camera blink.
+      // Only the first preparing event of a turn can request it.
+      if (view?.state !== 'preparing' || !view.turn || view.turn === lastTurnBlink) return;
+      lastTurnBlink = view.turn;
+      const now = performance.now();
+      if (!document.hidden && !stage.classList.contains('reduce-motion') && !reflex.hasRecentBlink(now)) {
+        reflex.blink(now, 139);
+        scheduleBlink();
+      }
+    },
     onRole,
     openCustom,
     exportCurrentAvatar,

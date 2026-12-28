@@ -623,7 +623,7 @@ async function fillInput(value) {
   return evaluate(`(() => {
     const input = document.getElementById('v4-input');
     input.disabled = false;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(value)}, inputType: 'insertText' }));
     return input.value;
@@ -1522,7 +1522,7 @@ async function caseU094(run, baseDir) {
       assert.equal((await b034State()).draft.value, base.draft.value, "反复切换菜单后草稿仍在");
       // continue editing
       await evaluate("(() => { const i=document.getElementById('v4-input'); i.focus(); return true; })()");
-      await evaluate("(() => { const i=document.getElementById('v4-input'); const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; setter.call(i, i.value + '继续编辑'); i.dispatchEvent(new InputEvent('input',{bubbles:true,data:'继续编辑',inputType:'insertText'})); return i.value; })()");
+      await evaluate("(() => { const i=document.getElementById('v4-input'); const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i),'value').set; setter.call(i, i.value + '继续编辑'); i.dispatchEvent(new InputEvent('input',{bubbles:true,data:'继续编辑',inputType:'insertText'})); return i.value; })()");
       s = await b034State();
       assert.equal(s.draft.value, base.draft.value + "继续编辑", "关闭弹层后可继续编辑");
       assert.equal(JSON.stringify(s.conversation), convBefore, "未发生非预期提交");
@@ -1562,7 +1562,7 @@ async function caseU094(run, baseDir) {
     // visibility change (background/foreground) keeps editing state
     await evaluate("document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); window.dispatchEvent(new Event('focus')); true");
     await sleep(150);
-    await evaluate("(() => { const i=document.getElementById('v4-input'); const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; setter.call(i, i.value + '前台继续'); i.dispatchEvent(new InputEvent('input',{bubbles:true,data:'前台继续',inputType:'insertText'})); return i.value; })()");
+    await evaluate("(() => { const i=document.getElementById('v4-input'); const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i),'value').set; setter.call(i, i.value + '前台继续'); i.dispatchEvent(new InputEvent('input',{bubbles:true,data:'前台继续',inputType:'insertText'})); return i.value; })()");
     s = await b034State();
     assert.equal(s.draft.value, base.draft.value + "前台继续", "前后台切换后继续编辑");
     assert.equal(JSON.stringify(s.conversation), convBefore, "前后台切换不提交草稿");

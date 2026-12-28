@@ -1,3 +1,25 @@
+import { articulate } from "./v4/articulation.mjs";
+import { expressionCue } from "./v4/face-performance.mjs";
+
+export function figureExpression(pose, opening) {
+  const {gap, jaw, round, shape} = articulate(pose, opening);
+  const blink = pose.eyeOpen == null ? ({half:.55, closed:1}[pose.eyelid] || 0) : 1-pose.eyeOpen;
+  const {smile,brow,asym,knit,accent}=pose.affect || expressionCue(pose.expression);
+  const lift=Math.max(0,brow*.47 + accent*.21);
+  const pressed=shape==="pressed";
+  return {
+    eyeBlinkLeft:blink, eyeBlinkRight:blink,
+    eyeSquintLeft:Math.max(0,smile)*.18, eyeSquintRight:Math.max(0,smile)*.18,
+    browUpLeft:lift, browUpRight:lift+.26*asym,
+    browInnerUpLeft:knit*.41, browInnerUpRight:knit*.41,
+    jawOpen:gap*.39+jaw*.086, mouthPress:pressed ? .45 : 0,
+    mouthClose:pressed ? .52 : gap===0 ? .24 : 0,
+    mouthPucker:round*.33, mouthFunnel:round*gap*.24,
+    mouthSmile:Math.max(0,smile)*.38 + (shape==="wide" ? gap*.105 : 0),
+    mouthFrown:Math.max(0,-smile)*.32,
+  };
+}
+
 import { HumanAvatar, loadHumanPackage, createHumanEditor, DETAIL_SLIDERS, clothingInfo,
   Scene, WebGLRenderer, PerspectiveCamera, DirectionalLight, HemisphereLight, ACESFilmicToneMapping, TextureLoader,
 } from "./forge/runtime.mjs";
@@ -324,15 +346,7 @@ export async function openStudio() {
     }
     function show(c, { full = false, yaw = 0, zoom = 72, pose = {}, opening = 0 } = {}) {
       if (!metrics) return;
-      const blink = { half:.55, closed:1 }[pose.eyelid] || 0;
-      const mood = { concern:"sad", thoughtful:"thoughtful", relief:"smiling" }[pose.expression] || "smiling";
-      avatar.setMood(mood, mood === "smiling" ? .32 : .27, {
-        eyeBlinkLeft:blink, eyeBlinkRight:blink,
-        jawOpen: pose.mouth === "pressed" ? 0 : opening*.46,
-        mouthClose: pose.mouth === "pressed" ? .52 : opening === 0 ? .24 : 0,
-        mouthPucker: pose.mouth === "round" ? .28 : 0,
-        mouthSmile: pose.mouth === "wide" ? .14 : 0,
-      });
+      avatar.setMood("smiling", 0, figureExpression(pose,opening));
       const { width, height } = c.canvas;
       if (renderer.domElement.width !== width || renderer.domElement.height !== height) renderer.setSize(width, height, false);
       camera.aspect = width/height;

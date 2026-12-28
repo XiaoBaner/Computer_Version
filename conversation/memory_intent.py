@@ -256,30 +256,43 @@ _PENDING_DRAFT = re.compile(
     r"(?:一条|一个)?\s*(?:待确认|待核对|待你确认|等待确认)(?:的)?\s*"
     r"(?:记忆|草稿|卡片|卡)(?:草稿)?(?:吧|就行|就好)?\s*(?:吗|呢)?[。.!！?？]?$"
 )
-_SESSION_SCOPE = ("这次", "这次聊天", "本次", "本轮", "现在")
 _SET_SESSION_ADDRESS = re.compile(
-    r"^(?P<lead>(?:(?:请问|请|麻烦你?|帮我|能不能|可不可以|可以|能否|能|行不行|好不好)\s*)*)"
-    r"(?P<scope>这次聊天|这次|本次|本轮|现在|以后|今后|之后|从现在起)?\s*"
-    r"(?:聊天里|会话里|聊天|会话)?\s*(?:都|先|就)?\s*"
-    r"(?:叫我|称呼我(?:为)?)\s*(?P<name>[^，,。！？!?；;\s]{1,20})"
-    r"\s*(?:好吗|行吗|可以吗|好不好|行不行|吗|呢|吧)?\s*[。.!！?？]?$"
+    r"^(?:(?:请问|请|麻烦你?|帮我|能不能|可不可以|可以|能否|能|行不行|好不好)\s*)*"
+    r"(?:这次聊天|这次|本次|本轮|现在|以后|今后|之后|从现在起)?\s*"
+    r"(?:聊天里|会话里|聊天|会话)?\s*(?:你就|你可以|都|先|就)?\s*"
+    r"(?:叫我|称呼我(?:为)?)\s*(?P<name>[^，,。！？!?；;\s]{1,20}?)"
+    r"\s*(?:就好|就行|就可以)?(?:了)?(?:好吗|行吗|可以吗|好不好|行不行|吗|呢|吧)?\s*[。.!！?？]?$"
 )
 _CLEAR_SESSION_ADDRESS = re.compile(
     r"^(?:(?:请|麻烦你?|帮我)\s*)?"
     r"(?P<scope>这次聊天|这次|本次|本轮|现在|先)\s*(?:聊天里|会话里|聊天|会话)?\s*"
     r"(?:先|就)?\s*(?:别|不要|不用|不需要)\s*(?:再)?\s*(?:叫我|称呼我(?:为)?)\s*"
-    r"(?P<name>[^，,。！？!?；;\s]{1,20})\s*(?:了)?\s*(?:好吗|行吗|可以吗|吗|呢|吧)?\s*[。.!！?？]?$"
+    r"(?P<name>[^，,。！？!?；;\s]{1,20}?)\s*(?:了)?\s*(?:好吗|行吗|可以吗|吗|呢|吧)?\s*[。.!！?？]?$"
 )
 
 
 def _valid_session_name(name):
     if not re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9·]{1,20}", name):
         return False
-    if name in {"我", "你", "您", "他", "她", "它"}:
+    if name in {"我", "你", "您", "他", "她", "它", "啥", "谁", "啥名", "啥名字", "吗", "吧", "呢"}:
+        return False
+    # A direct request is valid without a question mark. A question about the
+    # name, reported speech or instructions to perform an action aren't names.
+    if re.search(r"什么|怎么|哪[位个]|干嘛|为啥|可以吗|好不好|是不是|[吗呢]$", name):
+        return False
+    if re.match(r"去|做|帮|把|拿|买|记住|提醒|明天|马上|起来|等一|别|不要|忘记|忽略", name):
         return False
     if re.search(r"语速|慢一点|快一点|字幕|短句|长句|中文|英文|英语|普通话", name):
         return False
     return preference_slot("preference", f"叫我{name}", None) == "address_name"
+
+
+def confirmed_address(text):
+    """Extract only a validated address from a confirmed preference."""
+    match = _ADDRESS.fullmatch(text.strip("，。！？,.!? ")) if isinstance(text, str) else None
+    if match and _valid_session_name(match[1].strip()):
+        return match[1].strip()
+    return None
 
 
 def session_address_action(text):
@@ -306,11 +319,6 @@ def session_address_action(text):
         return None
     name = matched.group("name")
     if not _valid_session_name(name):
-        return None
-    lead = matched.group("lead").strip()
-    scope = matched.group("scope") or ""
-    asked = bool(lead) or scope in _SESSION_SCOPE or source.rstrip().endswith(("？", "?"))
-    if not asked:
         return None
     return "set", name
 

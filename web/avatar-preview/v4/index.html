@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Psyche · 互动背景原型 v4</title>
+<title>普绪喀的回信 · Psyche</title>
 <style>
 *{box-sizing:border-box;-webkit-font-smoothing:antialiased}
 html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"Microsoft YaHei UI","PingFang SC","Segoe UI",sans-serif;color:#1e2a23}
@@ -118,6 +118,10 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
 </style>
 <link rel="stylesheet" href="../portraits.css">
 <link rel="stylesheet" href="./v4.css">
+<link rel="stylesheet" href="./stage-fit.css">
+<link rel="stylesheet" href="./scene-composition.css">
+<link rel="stylesheet" href="./desktop-ui.css">
+<link rel="stylesheet" href="./wallpaper.css">
 </head>
 <body>
 <div class="viewport">
@@ -145,14 +149,19 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
     </div>
 
     <div class="top">
-      <div class="brand-pill glass" id="brand-pill"><span class="word">Psyche</span><span class="dot"></span><span class="st" id="brand-status">本地原型 · 未连接</span></div>
+      <div class="brand-pill glass" id="brand-pill"><svg aria-hidden="true" class="brand-mark" viewBox="0 0 32 32" fill="none">
+          <path fill="currentColor" d="M15.4 15.5C11 14.6 2.4 12.3 2 3.5c6.6-.3 13.3 4.2 13.4 12ZM16.6 15.5C21 14.6 29.6 12.3 30 3.5c-6.6-.3-13.3 4.2-13.4 12Z"/>
+          <path stroke="currentColor" stroke-width="1.7" d="M15 17C5 15 3 23 7 26c5 3 8-4 8-9Zm2 0c10-2 12 6 8 9-5 3-8-4-8-9Z"/>
+        </svg><span class="word">Psyche</span><span class="dot"></span><span class="st" id="brand-status">本地原型 · 未连接</span></div>
       <button type="button" id="menu-toggle" class="mobile-only glass" aria-label="打开菜单" aria-expanded="false">菜单</button>
       <div class="menu-pill glass" id="menu-pill">
+        <button class="it" id="menu-mode" type="button" aria-haspopup="dialog" aria-controls="mode-bar" aria-expanded="false" hidden><svg viewBox="0 0 24 24"><path d="M5 18a8 8 0 0 1-2-6 9 9 0 1 1 9 9c-1.6 0-3.3-.4-4.5-1L3 21Z M8 10h8M8 14h5"/></svg><span>模式</span></button>
         <span class="it" id="menu-voice" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M9 18V5l10-2v13M9 9l10-2M6 18a3 3 0 1 0 3-3v3"/></svg>声音</span>
         <span class="it" id="bg-switch" role="button" tabindex="0" title="选择背景"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-4 3 2 4-5 5 6"/></svg>背景</span>
         <span class="it" id="menu-role" role="button" tabindex="0"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c.8-4 3.4-6 7-6s6.2 2 7 6"/></svg>角色</span>
         <span class="it" id="menu-profile" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>我的档案</span>
         <span class="it" id="menu-settings" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></svg>设置</span>
+        <button type="button" class="it" id="menu-immersive" title="沉浸模式，按 Esc 退出" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4m6 0h4a1 1 0 0 1 1 1v4m0 6v4a1 1 0 0 1-1 1h-4m-6 0H5a1 1 0 0 1-1-1v-4"/></svg>沉浸</button>
         <span class="sep"></span><span class="it end" id="menu-end" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>结束对话</span>
       </div>
     </div>
@@ -172,7 +181,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
       <div class="meta"><span class="wv"><i></i><i></i><i></i><i></i><i></i></span><span id="flow-meta">普绪喀 · 字幕流预览</span></div>
     </div>
 
-    <div id="mode-bar" class="mode-bar glass" role="group" aria-label="对话模式">
+    <div id="mode-bar" class="mode-bar popover glass" hidden tabindex="-1" role="dialog" aria-label="对话模式">
       <span class="mode-label">模式</span>
       <button type="button" data-mode="listen" aria-pressed="false" aria-disabled="true" disabled>先听我说</button>
       <button type="button" data-mode="organize" aria-pressed="false" aria-disabled="true" disabled>梳理思路</button>
@@ -180,10 +189,10 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
       <span id="mode-note" class="mode-note" role="status" hidden>快捷方式不可用，仍可直接输入。</span>
       <span id="mode-status" class="mode-status" role="status" aria-live="polite">普通聊天</span>
     </div>
-    <div id="mode-popover" class="popover glass" hidden role="dialog" aria-modal="false" aria-label="切换对话模式">
+    <div id="mode-popover" class="mode-popover popover glass" hidden role="dialog" aria-modal="false" aria-label="切换对话模式">
       <h3 id="mode-title">切换对话模式</h3>
       <p id="mode-instruction" class="mode-instruction"></p>
-      <p class="mode-hint">确认后会把上面这句完整指令作为一条普通消息发送；输入框里的草稿会原样保留。</p>
+      <p class="mode-hint">确认后发送这句话，保留现有输入草稿。</p>
       <div class="row"><button type="button" data-mode-cancel>取消</button><button type="button" id="mode-confirm" data-mode-confirm>发送这条指令</button></div>
     </div>
     <div id="reply-feedback" class="reply-feedback glass dark" role="status" aria-live="polite" hidden></div>
@@ -191,14 +200,15 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
     <div id="state-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
     <form class="dock glass" id="dock" autocomplete="off">
-      <input class="type" id="v4-input" type="text" maxlength="500" placeholder="说说你此刻的想法…" aria-label="给普绪喀发消息" enterkeyhint="send">
+      <textarea class="type" id="v4-input" rows="1" placeholder="想说点什么？" aria-label="给普绪喀发消息" aria-errormessage="composer-limit" title="Enter 发送，Shift + Enter 换行" enterkeyhint="send"></textarea>
+      <span id="composer-limit" hidden role="alert">每条最多 8000 字，已保留全文</span>
       <button type="submit" class="send" id="v4-send" aria-label="发送"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
       <button type="button" class="circ" id="v4-look" aria-label="看一眼" title="看一眼"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01"/></svg></button>
       <button type="button" class="circ" id="v4-history" aria-label="对话记录" title="对话记录"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 5v4h4"/><path d="M12 8v4l3 2"/></svg></button>
-      <button type="button" class="tp off" id="v4-mic" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M4 4l16 16"/></svg><span id="v4-mic-label">麦克风关</span></button>
-      <button type="button" class="tp off" id="v4-cam" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4M3 3l18 18"/></svg><span id="v4-cam-label">摄像头关</span></button>
-      <button type="button" class="tp off" id="v4-speak" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg><span id="v4-speak-label">语音不可用</span></button>
-      <button type="button" class="tp" id="v4-interrupt" disabled><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg><span>打断</span></button>
+      <button type="button" class="tp off" id="v4-mic" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><path class="slash" d="M4 4l16 16"/></svg><span id="v4-mic-label">麦克风关</span></button>
+      <button type="button" class="tp off" id="v4-cam" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/><path class="slash" d="M3 3l18 18"/></svg><span id="v4-cam-label">摄像头关</span></button>
+      <button type="button" class="tp off" id="v4-speak" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path class="sound-waves" d="M16 9q3 3 0 6M19 6q6 6 0 12"/><path class="slash" d="M3 3l18 18"/></svg><span id="v4-speak-label">语音不可用</span></button>
+      <button type="button" class="tp" id="v4-interrupt" title="打断" disabled><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg><span>打断</span></button>
       <button type="button" class="new-chat" id="v4-new-chat" hidden>开始新对话</button>
     </form>
     <div id="draft-status" class="draft-status glass" hidden role="status" aria-live="polite">未发送</div>
@@ -218,7 +228,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
       <video id="observation-video" muted playsinline></video>
     </div>
     <div id="object-layer" aria-label="场景生活物件"></div>
-    <div id="desk-layer" aria-label="中央桌面与桌面物件" hidden>
+    <div id="desk-layer" aria-label="两侧桌面物件" hidden>
       <img class="desk-art" src="../sound-room/desk.png" alt="" draggable="false">
       <span class="desk-contact" aria-hidden="true"></span>
       <button type="button" class="desk-item" data-desk="memo" aria-label="桌面便签：写一句想记住的话"><span aria-hidden="true"></span></button>
@@ -268,7 +278,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
   <div class="custom-head">
     <div>
       <h2 id="custom-title">自定义数字人</h2>
-      <p class="custom-sub">照片生成动态形象 · 3D 捏脸 · 也可选择内置形象</p>
+      <p class="custom-sub">挑选内置形象，或用照片、立绘与本机模型定制角色。</p>
     </div>
     <button type="button" class="custom-close" data-custom-close aria-label="关闭自定义数字人">×</button>
   </div>
@@ -279,7 +289,7 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
         <div class="look-header">
           <strong id="look-label">数字人形象</strong>
           <span id="look-status" role="status"></span>
-          <button type="button" id="try-look" hidden>预览动作</button>
+          <button type="button" id="try-look" hidden>预览表情与口型</button>
         </div>
         <p class="hint" id="avatar-render-error" role="alert" hidden></p>
         <button type="button" id="avatar-render-retry" hidden>重试恢复形象</button>
@@ -292,20 +302,35 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
             </svg>
             <span>照片生成</span>
           </button>
+          <button type="button" id="choose-live2d" aria-haspopup="dialog" aria-describedby="illustration-hint">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M12 3 9.6 7.2 5 8l3.2 3.4L7.4 16 12 13.8 16.6 16l-.8-4.6L19 8l-4.6-.8L12 3Z"/>
+              <path d="M5 19.5c2.4-1.8 4.8-2.6 7-2.6s4.6.8 7 2.6"/>
+            </svg>
+            <span>动态立绘</span>
+          </button>
           <button type="button" id="choose-sculpt">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
               <path d="M4 6h8m4 0h4M4 12h3m4 0h9M4 18h9m4 0h3"/><circle cx="14" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>
-            </svg>创建角色
+            </svg>创建 3D 角色
+          </button>
+          <button type="button" id="use-cubism" aria-pressed="false" aria-describedby="illustration-hint">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+              <path d="m12 3 10 5-10 5L2 8Z M2 12l10 5 10-5 M2 16l10 5 10-5"/>
+            </svg>
+            <span>本机 Live2D 模型</span>
           </button>
         </div>
+        <p class="hint" id="illustration-hint">单张图片请选择「动态立绘」，自动取景至半身。已有本机 Cubism 模型时可选择「本机 Live2D 模型」。</p>
         <button type="button" id="remove-photo" hidden>移除本页数字人</button>
+        <button type="button" id="remove-live2d" hidden>移除动态立绘</button>
         <label id="framing">镜头距离 <span>远</span><input id="closeness" type="range" min="0" max="100" value="72" aria-label="拉近镜头"><span>近</span></label>
         <details class="more-looks">
           <summary>插画形象</summary>
           <div class="look-list" id="drawn-looks" role="group" aria-label="插画形象"></div>
         </details>
         <p class="hint" id="avatar-appearance"></p>
-        <p class="hint">切换形象不会改变对话记录；自定义形象（照片 / 3D）可使用全部可用音色。</p>
+        <p class="hint">切换形象会保留对话记录。自定义形象可使用全部可用音色。</p>
         <div class="custom-tools">
           <button type="button" id="export-avatar">导出当前形象 2× PNG</button>
           <span class="hint" id="avatar-quality" role="status"></span>
@@ -374,7 +399,15 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
 <script src="./assets/manifest.js"></script>
 <script src="./objects-manifest.js"></script>
 <script src="./scene-manifest.js"></script>
+<script src="./scene-light.js"></script>
+<script src="./scene-dynamics.js"></script>
+<script src="./lake-optics.js"></script>
+<script src="./street-motion.js"></script>
+<script src="./scene-presence.js"></script>
+<script src="./garden-life.js"></script>
+<script src="./wallpaper.js"></script>
 <script src="./app.js"></script>
+<script type="module" src="./scene-composition.mjs"></script>
 <script type="module" src="./live.mjs"></script>
 
 </body>

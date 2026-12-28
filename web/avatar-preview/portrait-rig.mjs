@@ -1,4 +1,5 @@
 import { speechPose } from "./natural-mouth.mjs";
+import { articulate, createLipTransition, playbackStopped } from "./v4/articulation.mjs";
 import { RenderError, RENDER_ERROR_CODES, normalizeRenderError } from "./v4/avatar-errors.mjs";
 
 // Face surface, eyelids, oral cavity, and an outer mantle for hair/neck/shoulders.
@@ -13,20 +14,36 @@ const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 const smooth=x=>clamp(x)**2*(3-2*clamp(x));
 const bell=(x,y,w,h)=>Math.exp(-((x/w)**2+(y/h)**2));
 const midpoint=(a,b)=>a.map((v,i)=>(v+b[i])/2);
+// A cancelled reply remains visible in history during the next listening
+// turn. Stop its mouth immediately, without freezing the listener's face.
+const stopped = pose => playbackStopped(pose) && !["ready","listening","waiting"].includes(pose.state);
+
+// Ease the shape boost out as the normalized mesh approaches its limit.
+// Constant gain + clipping erased the differences between strong syllables.
+const emphasize = (x, boost) => x + boost*x*(1-x);
 
 export function mouthTargets(pose, amount) {
-  if (pose.state==="interrupted" || pose.state==="closing" || !amount)
+  if (playbackStopped(pose)) return {gap:0, width:1, jaw:0};
+  // The player deliberately sends zero aperture for bilabials. Keep the
+  // horizontal press even though there is no jaw travel.
+  if (pose.mouth==="pressed") return {gap:0, width:0.82, jaw:0};
+  if (!(amount>0))
     return {gap:0, width:1, jaw:0};
   // Convert the default character's pixel-based jaw excursion to mesh units.
   const [gap,width,,,,jaw] = speechPose(amount,pose.mouthTone,pose.jawLevel ?? amount);
   const base = {gap:clamp(gap/.79), width, jaw:clamp(jaw/10.6)};
+  // With no phoneme marks, the meter supplies only a spectral hint. Use
+  // the same bounded cue as the built-in portrait and keep strong vowels
+  // distinct from the neutral and bilabial groups.
+  const articulation=articulate(pose,amount);
+  const spread=clamp(((pose.mouthTone??.45)-.45)/.36);
+  const shapeWidth=articulation.width+.046*spread;
   // Five mouth groups map to explicit lip/jaw shapes for viseme/pose driven speech:
   // closed, slightly_open, wide, round, pressed.
   switch (pose.mouth) {
-    case "pressed": return {gap:0, width:0.82, jaw:0};
-    case "round": return {gap:clamp(base.gap*1.05), width:0.62, jaw:clamp(base.jaw*0.55)};
-    case "wide": return {gap:clamp(base.gap*1.12), width:1.1, jaw:clamp(base.jaw*1.08)};
-    case "slightly_open": return {gap:clamp(base.gap*0.55), width:0.94, jaw:clamp(base.jaw*0.6)};
+    case "round": return {gap:emphasize(base.gap,.05), width:0.62, jaw:clamp(base.jaw*0.55)};
+    case "wide": return {gap:emphasize(base.gap,.12), width:shapeWidth+.047, jaw:emphasize(base.jaw,.08)};
+    case "slightly_open": return {gap:clamp(base.gap*0.55), width:shapeWidth-.046, jaw:clamp(base.jaw*0.6)};
     case "closed": return {gap:0, width:1, jaw:0};
     default: return base;
   }
@@ -49,16 +66,94 @@ export function expressionTargets(pose) {
   const attentive=pose.expression==="attentive", thinking=pose.expression==="thoughtful";
   const concern=pose.expression==="concern", clarify=pose.expression==="clarify";
   const eyesNeutral=pose.eyeExpression==="neutral";
-  const interrupted=pose.state==="interrupted" || pose.expression==="interrupted";
+  const interrupted=stopped(pose) || pose.expression==="interrupted";
+  // V4 conveys the sentence's own affect separately from the pointer gaze.
+  // Keep the legacy eye lock when the caller has no expression driver.
+  const affect=pose.affect;
+  const channel=(name,fallback,min=-1)=>Number.isFinite(affect?.[name]) ? clamp(affect[name],min,1) : fallback;
+  const accent=pose.state==="speaking" && pose.motionLevel!=="off" && !interrupted
+    ? channel("accent",0,0) : 0;
+  const brow=eyesNeutral ? 0 : attentive ? .55 : clarify ? .68 : thinking ? -.3 : concern ? .34 : 0;
   return {
-    smile:interrupted?0:concern?-.36:thinking?-.13:pose.expression==="relief"?1:attentive?.45:.22,
-    lift:eyesNeutral ? 0 : attentive ? .55 : clarify ? .68 : thinking ? -.3 : concern ? .34 : 0,
-    knit:eyesNeutral ? 0 : concern ? 1 : thinking ? .42 : 0, asymmetric:!eyesNeutral && clarify ? 1 : 0,
-    round:pose.mouth==="round" && !interrupted?1:0,
-    blink:pose.eyelid==="closed"?1:pose.eyelid==="half"?.52:0,
+    smile:interrupted?0:channel("smile",concern?-.36:thinking?-.13:pose.expression==="relief"?1:attentive?.45:.22),
+    lift:interrupted?0:clamp(channel("brow",brow)+accent*.21,-1,1),
+    knit:interrupted?0:channel("knit",eyesNeutral ? 0 : concern ? 1 : thinking ? .42 : 0,0),
+    asymmetric:interrupted?0:channel("asym",!eyesNeutral && clarify ? 1 : 0),
+    round:interrupted ? 0 : articulate(pose).round,
+    blink:Number.isFinite(pose.eyeOpen)?1-clamp(pose.eyeOpen):pose.eyelid==="closed"?1:pose.eyelid==="half"?.52:0,
     gazeX:clamp(pose.gazeX||0,-1,1),gazeY:clamp(pose.gazeY||0,-1,1),
-    tilt:thinking?.038:concern?-.036:clarify?.029:0,
+    tilt:interrupted?0:thinking?.038:concern?-.036:clarify?.029:0,
   };
+}
+
+// Build a separate three-row aperture so the eyeball can keep its original
+// scale while the lids slide over it. Reusing the surrounding face's UVs
+// would squeeze the entire iris into a dark slit during every blink.
+function addEye(rest, uv, indices, [top,bottom], index) {
+  const first=rest[top[0]], last=rest[top.at(-1)];
+  const dx=last[0]-first[0], dy=last[1]-first[1];
+  const width=Math.hypot(dx,dy);
+  const tx=width ? dx/width : 1, ty=width ? dy/width : 0;
+  const nasal=index===0 ? 1 : -1;
+  const columns=top.map((upper,k)=>{
+    const lower=bottom[k], middle=rest.length+1;
+    const taper=k===0 || k===top.length-1 ? 0 : Math.sin(Math.PI*k/(top.length-1));
+    for (const id of [upper,upper,lower]) {
+      rest.push(rest[id].slice());
+      uv.push(uv[id].slice());
+    }
+    if (k) for (const a of [middle-1,middle]) {
+      indices.push(a-3,a-2,a,a,a-2,a+1);
+    }
+    // Blend the irregular landmark line toward a continuous arc through
+    // the canthi. Limit the correction on strongly tilted source images.
+    const center=midpoint(rest[upper],rest[lower]);
+    const u=clamp(((center[0]-first[0])*tx+(center[1]-first[1])*ty)/(width || 1));
+    const y=first[1]+dy*u+width*.087*4*u*(1-u);
+    const curve=taper ? clamp(y-(rest[upper][1]*.15+rest[lower][1]*.85),-.09*width,.09*width) : 0;
+    return {
+      upper,lower,middle,taper,curve,shift:width*.029*nasal*taper,
+      topUV:uv[upper].slice(),bottomUV:uv[lower].slice(),
+    };
+  });
+  const a=rest[top[4]], b=rest[bottom[4]];
+  const height=Math.abs((b[1]-a[1])*tx-(b[0]-a[0])*ty);
+  return {columns,width,height,tx,ty,mid:midpoint(a,b)};
+}
+
+// Unforced blinks are dominated by upper-lid descent and nasal lower-lid
+// movement (PMID 7369314). Coefficients here are artistic, in eye-local units.
+function moveEye(eye, rest, pos, uv, m, us, vs) {
+  const {columns,width,tx,ty}=eye;
+  const closure=clamp(m.blink+(1-m.blink)*.05*Math.max(0,m.smile));
+  for (const {upper,lower,middle,taper,shift,curve,topUV,bottomUV} of columns) {
+    const a=pos[upper], b=pos[lower];
+    const up=pos[middle-1], mid=pos[middle], down=pos[middle+1];
+    for (let axis=0;axis<3;axis++) {
+      const u=a[axis], v=b[axis];
+      const seam=u+(v-u)*.85+shift*(axis===0 ? tx : axis===1 ? ty : 0)+(axis===1 ? curve*.95 : 0);
+      // Match x, y AND depth. Otherwise a tilted or rotated head shows a gap.
+      up[axis]=a[axis]=u+(seam-u)*closure;
+      down[axis]=b[axis]=v+(seam-v)*closure;
+      mid[axis]=(a[axis]+b[axis])*.5;
+    }
+    const gaze=taper*taper*(1-closure);
+    for (let axis=0;axis<2;axis++) {
+      const scale=axis===0 ? us : vs;
+      const normal=axis===0 ? -ty : tx;
+      const lash=normal*width*.017*taper*closure;
+      // The face unfolds skin just above/below the lashes. The aperture
+      // samples the source at its current boundaries, not the open-eye rim.
+      const u=rest[upper][axis], v=rest[lower][axis];
+      const d=((v-u)*.85+shift*(axis===0 ? tx : ty))*closure;
+      const e=((u-v)*.15+shift*(axis===0 ? tx : ty))*closure;
+      const upperUV=uv[middle-1][axis]=topUV[axis]+d*scale;
+      const lowerUV=uv[middle+1][axis]=bottomUV[axis]+e*scale;
+      uv[upper][axis]=topUV[axis]-lash*scale;
+      uv[lower][axis]=bottomUV[axis]+lash*.5*scale;
+      uv[middle][axis]=(upperUV+lowerUV)*.5-(axis===0 ? m.gazeX*.034 : m.gazeY*.015)*gaze*scale;
+    }
+  }
 }
 
 function mesh(source,points,F) {
@@ -88,17 +183,15 @@ function mesh(source,points,F) {
     prev=ring;
   }
   const surfaceCount=rest.length;
-  // Eye interiors have independent UVs. Lids follow the detected lash lines.
-  const iris=[];
-  for (const [top,bottom] of eyes) {
-    const loop=top.concat(bottom.slice(1,-1).reverse());
-    const middle=midpoint(rest[top[4]],rest[bottom[4]]);
-    const id=rest.push(middle)-1;
-    uv.push(midpoint(uv[top[4]],uv[bottom[4]]));
-    iris.push({id,top,bottom});
-    loop.forEach((v,i)=>indices.push(id,v,loop[(i+1)%loop.length]));
-  }
+  const iris=eyes.map((pair,index)=>addEye(rest,uv,indices,pair,index));
   const innerStart=rest.length;
+  const lipCenter=midpoint(rest[13],rest[14]);
+  const mouthWidth=Math.max(.001,rest[308][0]-rest[78][0]);
+  const innerContour=upper.map((index,i)=>{
+    const [x,y]=midpoint(rest[index],rest[lower[i]]);
+    const u=clamp((x-lipCenter[0])*2/mouthWidth,-1,1);
+    return {u,y};
+  });
   for (let i=0;i<upper.length;i++) {
     for (const edge of [upper,lower]) {
       rest.push(rest[edge[i]]);
@@ -114,50 +207,51 @@ function mesh(source,points,F) {
     const jaw=smooth((dy+.025)/.16)*smooth((1.72-dy)/.88)*bell(dx,0,.94,1);
     const strength=i<468?1:1-smooth((Math.hypot(x,(y-.1)*.92)-.48)/.65);
     // Distribute the fold over the surrounding lid, keeping the lashes thin.
-    const [up,down]=x<0?eyes[0]:eyes[1];
-    const mid=midpoint(rest[up[4]],rest[down[4]]);
-    const offset=y-mid[1];
-    const fold=up.includes(i)||down.includes(i)?0:
-      bell(x-mid[0],Math.abs(offset)-.047,.083,.031)*(offset<0 ? .027 : -.009);
-    return {dx,dy,brow,corners,jaw,strength,fold,lip:bell(dx,dy,.53,.26)};
+    const side=x<0 ? 0 : 1;
+    const {tx,ty,mid,width:w,height:h}=iris[side];
+    const along=(x-mid[0])*tx+(y-mid[1])*ty;
+    const offset=(y-mid[1])*tx-(x-mid[0])*ty;
+    const fold=!w || !h || eyes[side].some(row=>row.includes(i)) ? 0 :
+      bell(along,Math.abs(offset)-h*.68,w*.41,h*.39)*h*(offset<0 ? .35 : -.08);
+    const shoulder = (1-strength)*smooth((y-.55)/.38)*(1-smooth((y-1.24)/1.12));
+    return {dx,dy,brow,corners,jaw,strength,shoulder,foldX:-ty*fold,foldY:tx*fold,lip:bell(dx,dy,.53,.26)};
   });
   const edgeWeight=new Float32Array(rest.length);
-  for (const {top,bottom,id} of iris) {
-    edgeWeight[id]=1;
-    for (const ids of [top,bottom]) ids.forEach((i,k)=>edgeWeight[i]=Math.min(1,Math.sin(k*Math.PI/8)*1.6));
+  for (const {columns} of iris) {
+    for (const {upper,taper} of columns) edgeWeight[upper]=Math.min(1,taper*2.55);
   }
   const verts=new Float32Array(rest.length*7);
   const pos=rest.map(p=>p.slice());
-  function animate(m,opening,yaw,pitch,roll,voice={width:1,jaw:0}) {
+  function animate(m,opening,yaw,pitch,roll,voice={width:1,jaw:0},breath=0) {
     for (let i=0;i<surfaceCount;i++) {
       const [x,y,z]=rest[i], {dx,dy,brow,corners,jaw,lip}=weights[i];
       const side=Math.sign(x);
       const raise=m.lift+m.knit*(.27-Math.abs(x))*7+m.asymmetric*side*.56;
       const v=pos[i];
-      v[0]=x+side*(corners*m.smile*.011-brow*m.knit*.012)
+      v[0]=x+weights[i].foldX*m.blink+side*(corners*m.smile*.011-brow*m.knit*.012)
         +dx*lip*(span*(voice.width-1)-m.round*.075);
-      v[1]=y+weights[i].fold*m.blink-brow*raise*.027-corners*m.smile*.026+
+      v[1]=y+weights[i].foldY*m.blink-brow*raise*.027-corners*m.smile*.026-.01*weights[i].shoulder*breath+
         span*((opening*.16+voice.jaw*.07)*jaw-opening*lip*.047*(dy<0?1:0));
       v[2]=z+lip*m.round*.035-jaw*opening*.016;
     }
-    for (const {top,bottom,id} of iris) {
-      for (let k=1;k<top.length-1;k++) {
-        const a=pos[top[k]],b=pos[bottom[k]],gap=b[1]-a[1];
-        const closure=clamp(m.blink+.08*Math.max(0,m.smile),0,.997);
-        a[1]+=gap*.72*closure;
-        b[1]-=gap*.28*closure;
-      }
-      pos[id]=midpoint(pos[top[4]],pos[bottom[4]]);
-      pos[id][0]+=m.gazeX*.024;
-      pos[id][1]+=m.gazeY*.008*(1-m.blink);
-    }
+    for (const eye of iris) moveEye(eye,rest,pos,uv,m,scale/width,scale/height);
     // Open the lip contour only once. Lower lip, jaw and chin move together.
     for (let i=0;i<upper.length;i++) {
       const a=pos[upper[i]],b=pos[lower[i]];
-      const edge=Math.sin(Math.PI*i/10);
-      const gap=span*(.005+opening*(.195+.045*m.round))*edge;
-      const line=(rest[upper[i]][1]+rest[lower[i]][1])/2-
-        m.smile*.023*(1-edge)-opening*span*.045*edge;
+      // Landmark density is highest by the corners. Using the vertex
+      // index as distance produced a pointed V when the lips were pursed.
+      const {u,y}=innerContour[i];
+      const edge=Math.max(0,1-u*u)**(.72+.62*m.round);
+      const gap=span*(.003+opening*(.192+.046*m.round))*edge;
+      const relax=smooth(opening*2.4)*edge;
+      const lift=.047+.032*m.round-.008*smooth(1-Math.abs(u)*4);
+      const line=y+(lipCenter[1]-y)*relax*.83-
+        m.smile*.023*(1-edge)*(1-.73*m.round)-opening*span*(lift+.043*m.round)*edge;
+      if (i>0 && i<10 && m.round) {
+        const x=lipCenter[0]+u*mouthWidth*(.29+.065*u*u);
+        a[0]+=(x-a[0])*m.round;
+        b[0]+=(x-b[0])*m.round;
+      }
       if (i>0 && i<10) { a[1]=line; b[1]=line+gap; }
       pos[innerStart+i*2]=a;
       pos[innerStart+i*2+1]=b;
@@ -174,22 +268,34 @@ function mesh(source,points,F) {
       verts[n+2]=Z*cx+sx*(y-.27);
       verts[n+3]=uv[i][0];
       verts[n+4]=uv[i][1];
-      verts[n+5]=i>=innerStart?1:0;
-      verts[n+6]=edgeWeight[i]*smooth((m.blink-.45)/.46);
+      // Distinguish lip interior (+1), eyeball (-1) and skin (0).
+      verts[n+5]=i>=innerStart?1:i>=surfaceCount?-1:0;
+      verts[n+6]=edgeWeight[i];
     }
     return verts;
   }
   const pixels=source.getContext("2d").getImageData(0,0,width,height).data;
-  let crown=0;
-  for (;crown<height;crown++) {
+  function visibleRow(row) {
     let count=0;
-    for (let x=0;x<width;x+=3) if (pixels[(crown*width+x)*4+3]>120) count++;
-    if (count>Math.max(2,scale*.024)) break;
+    for (let x=0;x<width;x+=3) if (pixels[(row*width+x)*4+3]>120) count++;
+    return count>Math.max(2,scale*.024);
   }
+  let crown=0, bottom=height;
+  while (crown<height && !visibleRow(crown)) crown++;
+  while (bottom>crown && !visibleRow(bottom-1)) bottom--;
   const above=clamp((center[1]-crown)/scale,.52,1.8);
   const below=(height-center[1])/scale;
   const size=Math.min(301,306/above);
-  return {animate, indices:new Uint16Array(indices), size, above, below};
+  // Share this renderer's actual rest-pose camera with V4. Crown and lip are
+  // fractions of the output texture, not of an uncropped input photograph.
+  const eyeY=68+above*size;
+  const projection=Object.freeze({
+    crown:clamp((eyeY+(crown-center[1])/scale*size)/1448),
+    lip:clamp((eyeY+midpoint(rest[13],rest[14])[1]*size)/1448),
+    bottom:clamp((eyeY+(bottom-center[1])/scale*size)/1448),
+  });
+  const lids=eyes.map(([top])=>[...uv[top[0]],...uv[top.at(-1)]]);
+  return {animate, lids, indices:new Uint16Array(indices), size, above, below,eyeY,projection};
 }
 
 const vs=`#version 300 es
@@ -213,27 +319,81 @@ in float closure;
 flat in float cavity;
 uniform sampler2D image;
 uniform float gap;
+uniform float rounded;
+uniform vec4 eyeL, eyeR;
+uniform float blink;
 out vec4 color;
 void main(){
+  float edge=(1.-closure)/max(.001,fwidth(closure));
   if(cavity>.5) {
     float x=abs(uv.x-.5)*2.;
     float y=uv.y;
-    float light=1.-smoothstep(.18,.96,x);
-    float teeth=(1.-smoothstep(.24,.34,y+.13*x*x))*smoothstep(.05,.38,gap)*light;
-    float tongue=smoothstep(.55,1.,y)*light;
-    vec3 interior=mix(vec3(.13,.047,.053),vec3(.57,.22,.245),tongue);
-    color=vec4(mix(interior,vec3(.85,.785,.714),teeth*(.68+.32*smoothstep(0.,.12,y))),1.);
+    // Mouth space follows the inner contour. The central incisors stay
+    // under the upper lip, while the tongue follows the floor of the jaw.
+    float vault = 1. - smoothstep(.13,.95,x);
+    float side = 1. - smoothstep(.43,.9,x);
+    float relief = .025*exp(-x*x*350.) + .019*exp(-pow(abs(x-.235)*32.,2.));
+    float rim = (.325-.11*x*x-relief)*mix(1.,.76,smoothstep(.5,1.,gap));
+    float yscale = max(.23,gap);
+    float aa = min(.15,max(.028,fwidth(y)*.72));
+    float mask = 1.-smoothstep(rim-aa,rim+aa,y);
+    float exposure = smoothstep(.16,.60,gap)*(1.-.89*rounded)*side;
+    float enamel = (.52+.42*smoothstep(.0,.21,y))*(.74+.26*vault);
+    enamel *= 1.-.125*exp(-pow(abs(x-.238)*43.,2.))-.09*exp(-x*x*1500.);
+    vec3 teeth = vec3(.85,.789,.737)*enamel;
+    float tongue = smoothstep(.46,.85,y+.075*cos(5.*x))*smoothstep(.14,.68,gap);
+    vec3 well = mix(vec3(.132,.041,.057),vec3(.29,.105,.115),vault*(.5+.5*y));
+    vec3 muscle = vec3(.575,.274,.262)*(.87+.13*cos(8.*x))*(.82+.18*vault);
+    vec3 insideColor = mix(well,muscle,tongue);
+    insideColor = mix(insideColor,teeth,mask*exposure);
+    insideColor *= (.70+.30*vault)*(.70+.30*smoothstep(0.,.15,min(y,1.-y)*yscale));
+    color=vec4(insideColor,1.);
   } else {
     if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))discard;
     color=texture(image,uv);
-    color.rgb=mix(color.rgb,vec3(.21,.12,.09),.88*smoothstep(.68,.985,closure));
+    // A single open-eye texture would stretch every lash into a vertical
+    // streak. Sample this subject's upper lid in eye-local coordinates,
+    // excluding the eyeball and preserving both corners and the crease.
+    if(blink>.01 && cavity>-.5) {
+      vec4 eye=uv.x<(eyeL.x+eyeR.z)*.5 ? eyeL : eyeR;
+      vec2 size=vec2(textureSize(image,0));
+      vec2 axis=(eye.zw-eye.xy)*size;
+      float span=max(length(axis),1.);
+      vec2 t=axis/span, n=vec2(-t.y,t.x), p=(uv-eye.xy)*size/span;
+      float x=dot(p,t), y=dot(p,n);
+      float bow=clamp(x*(1.-x)*4.,0.,1.);
+      // Take skin from just above this eye's own lid, not the brow.
+      // Flatten the UV stretch near the closing edge and blend across the
+      // canthi. The natural fold fades as it opens out over the eyeball.
+      float band=smoothstep(-.50,-.30,y)*(1.-smoothstep(-.07*bow,.14-.07*bow,y));
+      float blend=smoothstep(.0,.27,bow)*band*smoothstep(.0,.65,blink);
+      if(blend>.0){
+        float row = -.215-.196*bow+.13*min(.0,y+.10*bow);
+        vec2 sampleUV=eye.xy+(x*t+row*n)*span/size;
+        vec2 offset=(.057*t-.014*n)*span/size;
+        vec3 skin=(texture(image,sampleUV).rgb*.34+
+          (texture(image,sampleUV+offset).rgb+texture(image,sampleUV-offset).rgb)*.22+
+          (texture(image,sampleUV+offset*2.).rgb+texture(image,sampleUV-offset*2.).rgb)*.11);
+        float fullness=.88+.14*smoothstep(.0,.22,-y);
+        float fold=1.-.052*exp(-pow(abs(y+.30*bow+.025)*11.,2.))*bow;
+        color.rgb=mix(color.rgb,skin*fullness*fold,blend);
+      }
+    }
+    // A soft occlusion just above a tapering lash root. Keep some lid
+    // shadow in the half-open pose while the iris is still visible.
+    float root=1.-smoothstep(.12,2.45,edge);
+    float soft=1.-smoothstep(.25,5.9,edge);
+    float shadow=smoothstep(.0,.7,blink)*smoothstep(.43,.96,closure);
+    color.rgb*=1.-vec3(.56,.628,.637)*shadow*(.76*root+.24*soft);
     color.a*=smoothstep(0.,.032,min(uv.x,1.-uv.x))*smoothstep(0.,.016,uv.y);
   }
 }`;
 
 function renderer(source,geometry,onContextEvent) {
   const surface=document.createElement("canvas");
-  surface.width=864; surface.height=1152;
+  // Match the destination grid; drawing a smaller buffer back to the
+  // portrait canvas blurred lashes and the upper lip on desktop.
+  surface.width=1086; surface.height=1448;
   const gl=surface.getContext("webgl2",{alpha:true,premultipliedAlpha:false,antialias:true});
   if (!gl) throw new RenderError(RENDER_ERROR_CODES.WEBGL2_UNAVAILABLE);
   let lost=false;
@@ -274,13 +434,19 @@ function renderer(source,geometry,onContextEvent) {
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
   const frame=gl.getUniformLocation(program,"frame"),gap=gl.getUniformLocation(program,"gap");
-  const eyeY=68+geometry.above*geometry.size;
+  const blink=gl.getUniformLocation(program,"blink");
+  const rounded=gl.getUniformLocation(program,"rounded");
+  const eyeY=geometry.eyeY;
+  gl.uniform4f(gl.getUniformLocation(program,"eyeL"),...geometry.lids[0]);
+  gl.uniform4f(gl.getUniformLocation(program,"eyeR"),...geometry.lids[1]);
   return {
-    paint(c,vertices,opening,thumb=false) {
+    paint(c,vertices,opening,thumb=false,closure=0,round=0) {
       if (lost || gl.isContextLost()) throw new RenderError(RENDER_ERROR_CODES.CONTEXT_LOST);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
       gl.uniform3f(frame,geometry.size,eyeY,0);
+      gl.uniform1f(blink,closure);
+      gl.uniform1f(rounded,round);
       gl.uniform1f(gap,opening);
       gl.drawElements(gl.TRIANGLES,geometry.indices.length,gl.UNSIGNED_SHORT,0);
       const k=surface.width/1086;
@@ -311,7 +477,8 @@ export function createPortrait(source,points,F) {
   let frame,context,pose={},opening=0,targetGap=0,last=0;
   let errorHandler=null,renderError=null;
   const start=performance.now(),m=expressionTargets({});
-  let respondAt=start-2000, lastBlink=-Infinity;
+  const transition=createLipTransition();
+  let respondAt=start-2000;
   function reportError(error) {
     renderError=renderError || normalizeRenderError(error,RENDER_ERROR_CODES.RENDER_FAILED);
     try { errorHandler?.(renderError); } catch (handlerError) {}
@@ -328,22 +495,24 @@ export function createPortrait(source,points,F) {
       reportError(error);
     }
   });
-  function tick(now,force=false) {
+  function tick(now,force=false,external=false) {
     if (!context) return;
     if (renderError) { pause(); return; }
-    frame=requestAnimationFrame(tick);
-    if (document.hidden || (!force && now-last<32)) return;
-    const dt=force ? 16 : Math.min(100,now-last);
+    if (!external) frame=requestAnimationFrame(tick);
+    const continuousLid=Number.isFinite(pose.eyeOpen);
+    const lidChanged=continuousLid && Math.abs(1-clamp(pose.eyeOpen)-m.blink)>.0001;
+    if (document.hidden || (!force && !lidChanged && now-last<32)) return;
+    const dt=last && (external || !force) ? clamp(now-last,0,100) : 16;
     last=now;
     const t=(now-start)/1000;
     const level=pose.motionLevel || "full";
-    const full=level==="full" && pose.natural!==false;
+    const full=level==="full" && pose.natural!==false && !stopped(pose);
     const amp=full ? 1 : level==="reduce" && pose.natural!==false ? .22 : 0;
     const target=expressionTargets(pose);
-    const welcome=full && t<1.7?Math.sin(Math.PI*t/1.7):0;
+    const welcome=full && !external && t<1.7 && !stopped(pose) && pose.state!=="speaking"
+      && (!pose.expression || pose.expression==="neutral") ? Math.sin(Math.PI*t/1.7) : 0;
     const beat=clamp((now-respondAt)/1000,0,1.2);
-    const response=full && beat>=0 && beat<1.2?Math.sin(Math.PI*beat/1.2):0;
-    if (full && t>.55 && t<.69 && now-lastBlink>500) target.blink=1;
+    const response=full && !external && beat>=0 && beat<1.2?Math.sin(Math.PI*beat/1.2):0;
     target.smile+=welcome*.49;
     target.lift+=.26*welcome+.17*response;
     if (level==="off") {
@@ -351,20 +520,40 @@ export function createPortrait(source,points,F) {
       target.smile=target.lift=target.knit=target.asymmetric=target.tilt=0;
       Object.assign(m,target);
     }
-    if (full && !target.gazeX && pose.state!=="speaking") target.gazeX=.12*Math.sin(1.43*t)+.09*Math.sin(t*2.32);
+    if (full && !pose.posture && !target.gazeX && pose.state!=="speaking") target.gazeX=.12*Math.sin(1.43*t)+.09*Math.sin(t*2.32);
+    if (stopped(pose) || (external && pose.affect)) Object.assign(m,target);
     for (const key of Object.keys(m)) {
-      const tau=key==="blink"?(target.blink?19:39):key==="round"?54:155;
+      if (key==="blink" && continuousLid) {
+        m.blink=target.blink;
+        continue;
+      }
+      // V4 has already eased the phrase-level controls. Retain only a short
+      // mesh response there, instead of adding a second long expression delay.
+      const tau=key==="blink"?(target.blink?19:39):key==="round"?54:pose.affect?48:155;
       m[key]+=(target[key]-m[key])*(1-Math.exp(-dt/tau));
     }
-    const voice=mouthTargets(pose,targetGap);
-    opening+=(voice.gap-opening)*(1-Math.exp(-dt/33));
+    let voice=mouthTargets(pose,targetGap);
+    if (external) {
+      // The playback meter already handles attack and release. Easing the
+      // aperture again hides short vowels. Blend only adjacent lip shapes.
+      voice=transition({...voice,round:target.round},now);
+      m.round=voice.round;
+      opening=voice.gap;
+    } else {
+      opening=voice.gap ? opening+(voice.gap-opening)*(1-Math.exp(-dt/33)) : 0;
+    }
     const nod=welcome*Math.sin(t*4.6)*.064+response*Math.sin(beat*5.2)*.055;
-    const vertices=geometry.animate(m,opening,
-      amp*(.039*Math.sin(.92*t)+.018*Math.sin(1.7*t)+.078*m.gazeX),
-      amp*(nod+.015*Math.sin(t*1.44)+.019*opening+.05*m.gazeY),
-      amp*(m.tilt+.013*Math.sin(.87*t)),voice);
+    // The mesh projects +pitch upward. V4's pose uses screen coordinates and
+    // already includes the neck lag, so don't apply another periodic head sway.
+    const body=pose.posture;
+    const vertices=body ? geometry.animate(m,opening,
+      amp*body.yaw,-amp*body.pitch,amp*body.roll,voice,amp*body.breath)
+      : geometry.animate(m,opening,
+        amp*(.039*Math.sin(.92*t)+.018*Math.sin(1.7*t)+.078*m.gazeX),
+        amp*(nod+.015*Math.sin(t*1.44)+.019*opening+.05*m.gazeY),
+        amp*(m.tilt+.013*Math.sin(.87*t)),voice);
     try {
-      gpu.paint(context,vertices,opening);
+      gpu.paint(context,vertices,opening,false,m.blink,m.round);
     } catch (error) {
       pause();
       reportError(error);
@@ -377,8 +566,9 @@ export function createPortrait(source,points,F) {
   function snapshotVertices(next,amount) {
     const target=expressionTargets(next);
     const voice=mouthTargets(next,amount);
-    const staticPose={state:next.state || "ready",mouth:next.mouth,expression:next.expression,eyelid:next.eyelid,mouthTone:next.mouthTone,jawLevel:next.jawLevel,gazeX:0,gazeY:0,motionLevel:"off",natural:false};
-    return {vertices:geometry.animate(target,clamp(amount),0,0,0,voice),opening:clamp(amount),pose:staticPose};
+    const body=next.posture;
+    return {vertices:geometry.animate(target,voice.gap,body?.yaw||0,-(body?.pitch||0),body?.roll||0,voice,body?.breath||0),
+      opening:voice.gap,blink:target.blink,round:target.round};
   }
   return {
     thumbnail(c) {
@@ -389,31 +579,36 @@ export function createPortrait(source,points,F) {
     renderPreview(c,previewPose={},amount=0) {
       if (renderError) throw renderError;
       const next={eyelid:"open",mouth:"closed",expression:"neutral",state:"ready",motionLevel:"off",natural:false,...previewPose};
-      const {vertices,opening:open}=snapshotVertices(next,amount);
-      try { gpu.paint(c,vertices,open,false); }
+      const {vertices,opening:open,blink,round}=snapshotVertices(next,amount);
+      try { gpu.paint(c,vertices,open,false,blink,round); }
       catch (error) { pause(); throw reportError(error); }
       return true;
     },
     draw(c,next,amount) {
       if (renderError) throw renderError;
-      if (next.eyelid==="closed") lastBlink=performance.now();
       if (next.state!==pose.state && ["listening","thinking","preparing","speaking"].includes(next.state))
         respondAt=performance.now();
       context=c; pose=next; targetGap=amount;
-      if (pose.state==="interrupted" || !amount) opening=0;
-      if (next.state==="interrupted" || next.state==="closing") {
+      if (!amount || pose.mouth==="pressed" || pose.mouth==="closed") opening=0;
+      if (stopped(next)) {
         opening=targetGap=0;
         m.round=0;
         cancelAnimationFrame(frame);
         frame=undefined;
       }
-      if (frame===undefined) tick(performance.now(),true);
+      // V4 provides the real animation clock and owns the RAF. Running
+      // another loop delayed the lips and replayed a stale pose on stop.
+      if (next.posture && Number.isFinite(next.now)) {
+        if (frame!==undefined) {cancelAnimationFrame(frame); frame=undefined;}
+        tick(next.now,true,true);
+      } else if (frame===undefined) tick(performance.now(),true);
     },
     setErrorHandler(handler) {
       errorHandler=typeof handler==="function"?handler:null;
       if (renderError && errorHandler) { try { errorHandler(renderError); } catch (error) {} }
     },
     getRenderError() { return renderError; },
+    get projection() { return geometry.projection; },
     framing(value) {
       return framingFor(geometry,value);
     },

@@ -288,7 +288,7 @@ async function trustedClick(selector) {
 async function submitText(text) {
   await evaluate(`(() => {
     const input = document.getElementById('v4-input');
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
     setter.call(input, ${JSON.stringify(text)});
     input.dispatchEvent(new Event('input', { bubbles: true }));
     document.getElementById('dock').requestSubmit();
@@ -794,7 +794,7 @@ async function runT052End(run) {
     await control(origin, "/__test/drop").catch(() => {});
     await evaluate(`(() => {
       const input = document.getElementById('v4-input');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
       setter.call(input, '结束后不应发送。');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       document.getElementById('dock').requestSubmit();

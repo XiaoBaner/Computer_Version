@@ -11,11 +11,14 @@
 产出的是**裸 PCM**（s16le、单声道）和它的采样率，不含 WAV 头——协议里的
 reply.audio.data 要的就是这个，由陈尧武适配 base64 与分片编号。
 
-凭据：与云端页面同一套，读控制台导出的 CSV；不写进仓库、不打印。
+凭据默认复用通用配置。PSYCHE_TTS_CREDS 可单独指定语音 CSV，始终优先。
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 import os
 import queue
 import threading
@@ -50,9 +53,9 @@ def _effective_rate(rate: float) -> float:
 # 本机 SDK 实测可过，但不要再往里堆长句。
 STYLE_PROMPT = {
     # 用户试听后选的方向：保留清楚吐字，同时给足语气起伏（不要播报腔）。
-    "neutral": "自然口语，像真人聊天，语调有起伏，重点词往上带，不要播报腔",
-    "gentle": "情感 6/10：温和、耐心，带一点心疼；语调有起伏，重点词往上带；吐字清楚，不要气声",
-    "practice": "情感 5/10：耐心、鼓励，带一点期待；语调有起伏，重点词往上带；吐字清楚",
+    "neutral": "像和身边的朋友聊天，轻重自然，词组连贯，吐字清楚，不要播报腔",
+    "gentle": "情感 6/10：温和耐心，轻声接话，语气柔和，吐字清楚，不要气声或叹气",
+    "practice": "情感 5/10：自然从容，像在当面示范，词组连贯，重点清楚，别念稿",
     "check_in": "情感 8/10：先心疼、担心，再稳下来；语调有起伏，重点词往上带；吐字清楚，不要气声",
     "light": "语气轻快自然，带一点笑意，吐字清楚；有轻重起伏，不要播报腔",
     "steady": "声音稳、自然，不急不拖，吐字清楚；语气有起伏，不要播报腔",
@@ -112,6 +115,49 @@ def delivery_at(index: int, total: int) -> Delivery:
     return Delivery(extra, 0 if index == 0 else 120)
 
 
+# Extra cues are constants, never user-controlled text. Keep the selected
+# voice and numeric speed for an entire turn, varying pauses and phrasing.
+_SPOKEN = {
+    "chat": ("轻松接话，别拖音", "接着聊，尾音轻收", 95),
+    "celebrate": ("笑着接话，轻快不喊", "延续笑意，放松收尾", 85),
+    "explain": ("先说重点，连贯自然", "承接上句，突出新信息", 110),
+    "soothe": ("放柔，轻轻接住", "语尾轻收，留点余地", 165),
+    "encourage": ("自然开场，有信心", "重音清晰", 135),
+    "invite": ("轻声等回应", "问句轻扬", 145),
+}
+
+
+def cloud_pause_limit(cue, rate):
+    """Maximum exact-zero gap within chat PCM, in milliseconds."""
+    normal_ms = {"chat": 220, "celebrate": 200, "explain": 235, "soothe": 305,
+                 "encourage": 290, "invite": 280}.get(cue, 0)
+    return round(normal_ms / min(1.0, max(0.5, rate)))
+
+
+def spoken_delivery(text, style, cue, index, total):
+    """Only approved text's punctuation and length affect the timing."""
+    if cue not in _SPOKEN:
+        return delivery_at(index, total)
+    opener, follow, pause = _SPOKEN[cue]
+    extra = opener if index == 0 else follow
+    line = text.rstrip("”’」』）) ")
+    if line.endswith(("？", "?")):
+        extra = "句尾微扬，留余地"
+        pause = max(pause, 145)
+    elif style != "check_in" and len(line) <= 7 and cue in ("soothe", "chat"):
+        extra = "轻声短应，一气连读" if cue == "soothe" else "轻快接话，不拉长"
+        if index and cue == "chat":
+            pause = 85
+    elif index and len(line) <= 6 and cue not in ("soothe", "invite"):
+        pause = min(pause, 85)
+    elif index and index == total - 1 and cue == "explain":
+        extra = "重音清楚，收尾稳"
+    # The four styles have different instruction budgets.
+    if _counted(STYLE_PROMPT.get(style, "") + "；" + extra) > 100:
+        extra = "语尾轻收"
+    return Delivery(extra, pause if index else 0)
+
+
 def delivery_plan(texts: Sequence[str]) -> tuple[Delivery, ...]:
     """按句子位置给出逐句参数。
 
@@ -130,9 +176,12 @@ def delivery_plan(texts: Sequence[str]) -> tuple[Delivery, ...]:
 
 def load_creds(csv_path: str | Path | None = None) -> tuple[str, str]:
     """返回 (api_key, api_host)。不打印、不落盘。"""
-    import os
-    from .config import read_credential_fields
+    from .config import read_credential_fields, tts_override
 
+    override = tts_override()
+    if override is not None:
+        _, key, host = override
+        return key, host
     if csv_path:
         # utf-8-sig 兼容 Excel 另存为 CSV 时写在文件头的 BOM；共享解析器与启动器自检一致。
         try:
@@ -166,9 +215,16 @@ def voice_id(key: str = "B") -> str:
     raise KeyError(f"voices.json 里没有 {key}；现有 {list(state)}")
 
 
-# 界面上可选的人设：id → (展示名, voices.json 里的键)。三个都是 v3.5-plus 复刻，
-# 与 assets/voice/final 里的成品同一批音色。live_server 也读这张表。
-VOICES = {"B": ("小红", "p35B"), "01": ("小卡", "p351"), "13": ("小优", "v35p13")}
+# 界面上可选的人设：id → (展示名, voices.json 里的键)。五个都是 v3.5-plus 复刻；
+# B/01/13 与 assets/voice/final 里的成品同一批音色，ao/lin 是小奥/小林。
+# live_server 也读这张表。
+VOICES = {
+    "B": ("小红", "p35B"),
+    "01": ("小卡", "p351"),
+    "13": ("小优", "v35p13"),
+    "ao": ("小奥", "ao"),
+    "lin": ("小林", "lin"),
+}
 
 
 def voices() -> tuple[dict[str, str], ...]:
@@ -220,6 +276,245 @@ def _instruction(voice_style: str, extra: str = "", scene: str | None = None) ->
     return ""
 
 
+_WARM_LOCK = threading.Lock()
+_WARM_CHANGED = threading.Condition(_WARM_LOCK)
+# A connection is authenticated at handshake, not at run-task. Keep an
+# ephemeral identity per credential without storing raw credentials as keys.
+_WARM_SALT = os.urandom(16)
+_WARM_GRACE_S = 0.060
+_WARM_POOL: dict[tuple, tuple[float, object]] = {}
+_WARM_TTL_S = 25.0
+_WARM_MAX_KEYS = 8
+
+
+class _WarmCallback:
+    """占位回调：预连接阶段还没有音频消费者。"""
+
+    def on_open(self):
+        pass
+
+    def on_data(self, data):
+        pass
+
+    def on_complete(self):
+        pass
+
+    def on_error(self, message):
+        pass
+
+    def on_event(self, message):
+        pass
+
+    def on_close(self):
+        pass
+
+
+def _warm_key(model, voice, host):
+    # 指令与语速是在流式任务开始时随文本下发的，不占连接握手；预连接只按
+    # 模型/音色/网关缓存，取用时再把本次的 instruction/speech_rate 写进请求。
+    return (model, str(voice), host)
+
+
+def _pool_key(model, voice, host, build):
+    endpoint = _warm_key(model, voice, host)
+    scope = getattr(build, "credential_scope", None)
+    # Injected offline synthesizers have no authenticated connection.
+    return endpoint if scope is None else (*endpoint, scope)
+
+
+_WARM_PENDING = set()
+_SDK_LOCK = threading.Lock()
+
+
+def _safe_close(synth):
+    if synth is not None:
+        try:
+            synth.close()
+        except Exception:
+            pass
+
+
+def _connected(synth):
+    try:
+        return bool(synth._SpeechSynthesizer__is_connected())
+    except Exception:
+        return False
+
+
+def _prewarm_synth(key, build):
+    """Reserve a single unused socket. Never start a task or send any text."""
+    synth = None
+    stale = []
+    try:
+        synth = build(_WarmCallback(), None, 1.0)
+        connect = getattr(synth, "_SpeechSynthesizer__connect", None)
+        if not callable(connect):
+            return
+        connect()
+        if not _connected(synth):
+            return
+        with _WARM_LOCK:
+            old = _WARM_POOL.pop(key, None)
+            if old is not None:
+                stale.append(old[1])
+            if len(_WARM_POOL) >= _WARM_MAX_KEYS:
+                oldest = min(_WARM_POOL, key=lambda k: _WARM_POOL[k][0])
+                stale.append(_WARM_POOL.pop(oldest)[1])
+            _WARM_POOL[key] = (monotonic(), synth)
+            synth = None
+    except (Exception, SystemExit):
+        # Socket preflight is optional. The regular request may still succeed.
+        pass
+    finally:
+        with _WARM_CHANGED:
+            _WARM_PENDING.discard(key)
+            _WARM_CHANGED.notify_all()
+        # SDK close can block. Never hold the pool lock during a network call.
+        for unused in [*stale, synth]:
+            _safe_close(unused)
+
+
+def _schedule_warm(key, build):
+    with _WARM_LOCK:
+        if key in _WARM_PENDING or len(_WARM_PENDING) >= _WARM_MAX_KEYS:
+            return
+        item = _WARM_POOL.get(key)
+        if item and monotonic() - item[0] < _WARM_TTL_S - 4 and _connected(item[1]):
+            return
+        _WARM_PENDING.add(key)
+    try:
+        threading.Thread(target=_prewarm_synth, args=(key, build), daemon=True).start()
+    except RuntimeError:
+        with _WARM_CHANGED:
+            _WARM_PENDING.discard(key)
+            _WARM_CHANGED.notify_all()
+
+
+class CloudBillingRestricted(RuntimeError):
+    """Provider refused this account. Do not retain the provider payload."""
+
+
+class CloudVoiceUnavailable(RuntimeError):
+    """The requested voice cannot be used by this model or account."""
+
+
+def _cloud_failure(message) -> RuntimeError:
+    # The SDK can wake streaming_call with RequestFailure before on_error fires.
+    # Only return known categories. Never retain provider responses in the error.
+    detail = None
+    if isinstance(message, Exception):
+        detail = getattr(message, "message", None)
+        code = getattr(message, "name", None) or getattr(message, "code", None)
+    else:
+        if isinstance(message, str):
+            try:
+                message = json.loads(message)
+            except (ValueError, RecursionError):
+                message = message.strip()
+        if isinstance(message, dict):
+            header = message.get("header")
+            fields = header if isinstance(header, dict) else message
+            code = fields.get("error_code") or fields.get("code")
+            detail = fields.get("error_message") or fields.get("message")
+        else:
+            code = message
+    if code == "Arrearage":
+        return CloudBillingRestricted("CosyVoice 云语音账户计费受限。")
+    if code == "InvalidParameter" and isinstance(detail, str):
+        if any(marker in detail.casefold() for marker in ("invalid voice", "setvoice failed")):
+            return CloudVoiceUnavailable("CosyVoice 当前音色不可用。")
+    return RuntimeError("CosyVoice 合成失败。")
+
+
+def _safe_speech_log(record):
+    # DashScope logs the entire task response *before* notifying the callback.
+    return not (record.filename == "speech_synthesizer.py"
+                and str(record.msg).startswith(("TaskFailed:", "<<<recv ", ">>>send ", "websocket error:")))
+
+
+def _cloud_builder(api_key, host, model, voice_name):
+    import dashscope
+    from dashscope.audio.tts_v2 import AudioFormat, SpeechSynthesizer
+
+    def build(callback, instruct, rate):
+        kw = dict(format=AudioFormat.PCM_24000HZ_MONO_16BIT, callback=callback)
+        if instruct:
+            kw["instruction"] = instruct
+        if abs(rate - 1.0) > 1e-3:
+            kw["speech_rate"] = rate
+        # This version of the SDK copies a module setting into Request on
+        # construction. Serialize just that operation, never the network.
+        with _SDK_LOCK:
+            logging.getLogger("dashscope").addFilter(_safe_speech_log)
+            previous = getattr(dashscope, "api_key", None)
+            dashscope.api_key = api_key
+            try:
+                return SpeechSynthesizer(model=model, voice=voice_name,
+                                         url=f"wss://{host}/api-ws/v1/inference", **kw)
+            finally:
+                dashscope.api_key = previous
+
+    build.credential_scope = hashlib.blake2s(
+        api_key.encode("utf-8"), key=_WARM_SALT, digest_size=16
+    ).digest()
+    return build, callable(getattr(SpeechSynthesizer, "_SpeechSynthesizer__connect", None))
+
+
+def prepare_connection(voice, *, model=None, creds=None):
+    """Called when generation begins. No synthesizer task until review passes."""
+    if not voice:
+        return
+    try:
+        api_key, host = load_creds(creds)
+        model = model or "cosyvoice-v3.5-plus"
+        build, supported = _cloud_builder(api_key, host, model, voice)
+        if supported:
+            _schedule_warm(_pool_key(model, voice, host, build), build)
+    except (Exception, SystemExit):
+        pass
+
+
+def _take_warm(key, *, model, voice, instruction, rate, callback,
+               grace_s=0.0, cancelled=None):
+    # A response can clear review just before preconnection finishes. Give the
+    # matching handshake a bounded head start, never wait on a different key
+    # and never reuse a socket which has already been handed to another task.
+    until = monotonic() + grace_s
+    while True:
+        if cancelled and cancelled():
+            return None
+        with _WARM_CHANGED:
+            item = _WARM_POOL.pop(key, None)
+            left = until - monotonic()
+            if item is not None or key not in _WARM_PENDING or left <= 0:
+                break
+            _WARM_CHANGED.wait(timeout=min(left, 0.010))
+    if item is None:
+        return None
+    created, synth = item
+    if _connected(synth) and monotonic() - created <= _WARM_TTL_S:
+        try:
+            req = synth.request
+            req.task_id = req.gen_uid()
+            synth.last_request_id = req.task_id
+            req.model = model
+            req.voice = voice
+            req.instruction = instruction
+            req.speech_rate = rate
+            synth.model = model
+            synth.voice = voice
+            synth.callback = callback
+            return synth
+        except Exception:
+            pass
+    # Stale sockets must never delay the fallback cold request.
+    try:
+        threading.Thread(target=_safe_close, args=(synth,), daemon=True).start()
+    except RuntimeError:
+        _safe_close(synth)
+    return None
+
+
 def synthesize(
     text: str,
     voice_style: str = "neutral",
@@ -234,6 +529,7 @@ def synthesize(
     timeout_s: float = 20.0,
     # 首包预算按实测留足：3 s 会把正常长句误判成不可用；外层另有交付期限。
     first_packet_timeout_s: float = 8.0,
+    on_cloud_failure: Callable[[str, type[RuntimeError]], None] | None = None,
 ) -> Iterator[tuple[bytes, int]]:
     """把一句台词流式合成出来。
 
@@ -243,11 +539,7 @@ def synthesize(
     首包超过 ``first_packet_timeout_s`` 抛 TimeoutError，交给集成层按
     ``TTS_UNAVAILABLE`` 转文字（协议第 4 节）。
     """
-    import dashscope
-    from dashscope.audio.tts_v2 import AudioFormat, SpeechSynthesizer
-
-    key, host = load_creds(creds)
-    dashscope.api_key = key
+    api_key, host = load_creds(creds)
 
     chunks: queue.Queue[bytes | Exception | None] = queue.Queue()
 
@@ -262,7 +554,7 @@ def synthesize(
             chunks.put(None)
 
         def on_error(self, message) -> None:  # noqa: ANN001
-            chunks.put(RuntimeError("CosyVoice 合成失败。"))
+            chunks.put(_cloud_failure(message))
 
         def on_event(self, message) -> None:  # noqa: ANN001
             pass
@@ -270,33 +562,42 @@ def synthesize(
         def on_close(self) -> None:
             pass
 
-    kw = dict(format=AudioFormat.PCM_24000HZ_MONO_16BIT, callback=_Cb())
+    callback = _Cb()
     prompt = _instruction(voice_style, extra, scene)
     # CosyVoice v2 built-in voices reject the `instruction` field (engine 428);
     # keep the v3.5 prompter behaviour for the repo's cloned voices.
-    if prompt and not model.startswith("cosyvoice-v2"):
-        kw["instruction"] = prompt
+    instruction = prompt if (prompt and not model.startswith("cosyvoice-v2")) else None
     effective_rate = _effective_rate(speech_rate)
-    if abs(effective_rate - 1.0) > 1e-3:
-        # 0.5–2.0 是 CosyVoice 的合法区间；变速在服务端做，音高不变，
-        # 比在浏览器里改 playbackRate 好（后者会把音色一起拖低）。
-        kw["speech_rate"] = effective_rate
-    synth = SpeechSynthesizer(model=model, voice=voice or voice_id(),
-                              url=f"wss://{host}/api-ws/v1/inference", **kw)
+    voice_name = voice or voice_id()
+    _build, can_warm = _cloud_builder(api_key, host, model, voice_name)
+    key = _pool_key(model, voice_name, host, _build)
+
+    # 复用预先建好 WebSocket 的连接，省掉每次 ~0.3–0.4 s 的握手；用掉后马上在
+    # 后台补一个同类连接（同模型/音色），下一次调用直接拿现成的。
+    deadline = monotonic() + first_packet_timeout_s
+    synth = _take_warm(key, model=model, voice=voice_name,
+                       instruction=instruction, rate=effective_rate,
+                       callback=callback, cancelled=cancelled,
+                       grace_s=min(_WARM_GRACE_S, first_packet_timeout_s * .05))
+    if synth is None:
+        synth = _build(callback, instruction, effective_rate)
+    if can_warm and not (cancelled and cancelled()):
+        _schedule_warm(key, _build)
 
     def write():
         try:
+            if cancelled and cancelled():
+                return
             synth.streaming_call(text)
             synth.streaming_complete(int((first_packet_timeout_s + timeout_s + 20) * 1000))
         except Exception as exc:
-            chunks.put(exc)
+            chunks.put(_cloud_failure(exc))
 
     writer = threading.Thread(target=write, daemon=True)
     writer.start()
 
     got_first = False
     completed = False
-    deadline = monotonic() + first_packet_timeout_s
     try:
         while not (cancelled and cancelled()):
             remaining = deadline - monotonic()
@@ -310,6 +611,8 @@ def synthesize(
                 completed = True
                 return
             if isinstance(data, Exception):
+                if on_cloud_failure and isinstance(data, (CloudBillingRestricted, CloudVoiceUnavailable)):
+                    on_cloud_failure(voice_name, type(data))
                 raise data
             if cancelled and cancelled():
                 return

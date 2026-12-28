@@ -289,7 +289,10 @@ export function mount(bootstrap, send, {
     let next = "closed";
     if (smoothedLevel >= wideThreshold) next = "wide";
     else if (smoothedLevel >= openThreshold) next = "slightly_open";
-    const normalized = Math.min(1, (smoothedLevel - MOUTH_SILENT_LEVEL) / (MOUTH_FULL_OPEN_LEVEL - MOUTH_SILENT_LEVEL));
+    // Without phoneme timing a loud block does not imply a fully open vowel.
+    // Preserve the low-level slope but keep headroom for stronger syllables.
+    const energy = Math.max(0, smoothedLevel - MOUTH_SILENT_LEVEL);
+    const normalized = energy / (MOUTH_FULL_OPEN_LEVEL - MOUTH_SILENT_LEVEL + 0.5 * energy);
     const opening = next === "closed" ? 0 : Math.max(1, Math.round(normalized * MOUTH_STEPS)) / MOUTH_STEPS;
     const previousTone = mouthTone;
     const previousJaw = jawLevel;
@@ -757,6 +760,20 @@ export function mount(bootstrap, send, {
     syncSceneContext() {
       if (disposed || !connected) return false;
       return emit("session.ready", readyFields());
+    },
+    refreshTts(data) {
+      if (disposed || data?.session_id !== bootstrap.session_id || typeof data.features?.tts !== "boolean") return;
+      // A refresh does not remount this session. Invalidate an in-flight
+      // player.enable() if the voice disappears while permission is pending.
+      bootstrap = { ...bootstrap, features: { ...bootstrap.features, tts: data.features.tts } };
+      if (!data.features.tts || (voiceId && !data.voices?.some(v => v.id === voiceId))) {
+        ++voiceRequest;
+        voiceId = null;
+        const wasPlaying = audioOutput;
+        audioOutput = false;
+        if (wasPlaying) emit("session.ready", readyFields());
+        publish();
+      }
     },
     async setVoice(value) {
       if (value && !bootstrap.features.tts) return false;

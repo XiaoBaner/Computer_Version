@@ -69,7 +69,7 @@ export function buildDeviceMatrix(facts = {}) {
   let speakLabel;
   let speakReason = '';
   if (!ttsOn) speakLabel = '语音不可用';
-  else if (roleVoicesCount === 0) speakLabel = roleName + '暂时只能用文字回复';
+  else if (roleVoicesCount === 0) speakLabel = roleName + '的音色暂不可用';
   else speakLabel = speechOn ? '播报开' : '播报关';
   if (!speakAvailable) {
     if (ended) speakReason = '会话已结束，请开始新对话。';

@@ -450,3 +450,25 @@
 @media (prefers-reduced-motion:no-preference) {
   #stage[data-ui=user]:not(.reduce-motion) #mode-bar button { transition:background-color .18s,border-color .18s; }
 }
+
+#stage[data-ui=defense] .design-note { display:none; }
+#stage[data-ui=defense] #perf-hud { left:auto; right:26px; top:100px; bottom:auto; font-size:14px; }
+/* The defense readout stays in the existing scrollable side panel. */
+#stage[data-ui=defense] .defense-panel {
+  font-size:14px; font-variant-numeric:tabular-nums; background:linear-gradient(150deg,#0c2324ef,#0d1d21e3);
+}
+#defense-panel :is(.defense-head,.defense-head span,h4,.def-muted,.def-turn,.def-log,time) {
+  font-size:14px; opacity:1; color:#edfaf5;
+}
+#defense-panel #lk-panel { padding:8px 0; margin:0 0 8px; border-block:1px solid #c6f9ec40; }
+#lk-panel .lk-row { display:flex; align-items:baseline; justify-content:space-between; gap:4px; line-height:1.7; }
+#lk-panel strong { font-size:16px; color:#ffffff; }
+#defense-panel #lk-raw { color:#ffc278; }
+#defense-panel #lk-residual,#lk-panel[data-status=tracking] #lk-status { color:#69f5cd; }
+#lk-panel #lk-plot {
+  display:block; width:100%; height:auto; margin:6px 0; border-radius:8px;
+  background-color:#061518;
+  background-image:linear-gradient(#89b4b71a 1px,transparent 1px),linear-gradient(90deg,#89b4b71a 1px,transparent 1px);
+  background-size:20px 20px;
+}
+#lk-panel[data-status=off] #lk-plot { display:none; }

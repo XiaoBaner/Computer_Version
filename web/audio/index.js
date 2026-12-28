@@ -38,10 +38,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {Function} opts.onInterrupt   确认插话时调一次，参数是 turnId
  * @param {Function} opts.getActiveTurn 返回当前准备/播报的 turnId，没有则 null
  * @param {Function} [opts.shouldBuffer] 当前允许自动监听（自动监听且正在播报）时返回 true
+ * @param {Function} [opts.onVoiceActivity]  连续高能量时的本地脉冲，不传 PCM 或振幅
  * @param {object}   [opts.vad]         {threshold, holdMs, cooldownMs}
  * @returns {Promise<Function>}         stopCapture()：关麦、停节点、释放 AudioContext
  */
-export async function startCapture({ onAudio, onInterrupt, getActiveTurn, shouldBuffer, onEnded, vad } = {}) {
+export async function startCapture({ onAudio, onInterrupt, getActiveTurn, shouldBuffer, onEnded, onVoiceActivity, vad } = {}) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     throw new Error("这个浏览器不支持麦克风采集（需要 https 或 localhost）");
   }
@@ -70,6 +71,7 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, should
   let closed = false;
   let resampler;
   let framer;
+  let aboveMs = 0;
 
   function handleBlock(block) {
     if (closed) return;
@@ -79,6 +81,13 @@ export async function startCapture({ onAudio, onInterrupt, getActiveTurn, should
       // 每帧只处理一次：先标媒体时间与幅值，再由插话门决定缓冲、触发或直通。
       const t = nowMs();
       const level = rmsOf(frame);
+      // Local activity hint only. No audio samples leave through this callback.
+      if (typeof onVoiceActivity === "function") {
+        aboveMs = level >= threshold ? aboveMs + 1000 * frame.length / SAMPLE_RATE_IN : 0;
+        if (aboveMs >= holdMs && level >= threshold) {
+          try { onVoiceActivity(); } catch { /* visual feedback cannot interrupt capture */ }
+        }
+      }
       const i16 = float32ToInt16(frame);
       const payload = {
         t_ms: t,

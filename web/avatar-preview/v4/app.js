@@ -1190,9 +1190,9 @@
     const s = perfSnapshot();
     $('perf-hud').textContent = 'FPS ' + s.fps + '  P95 ' + s.p95FrameMs + 'ms\n首帧 ' + s.firstFrameMs + 'ms  堆 ' + (s.heapMB == null ? 'n/a' : s.heapMB + 'MB') + '\n画布 ' + s.canvas.w + '×' + s.canvas.h + '  DPR ' + s.canvas.dpr + (s.lowPower ? '  低功耗' : '');
   }
-  let hudOverride = null;
-  // 答辩界面默认显示性能 HUD；用户界面始终隐藏技术参数。
-  function hudShown() { return uiMode === 'user' ? false : (hudOverride === null ? true : hudOverride); }
+  let hudOverride = settings.hud === true;
+  // 性能数据已在技术面板内，独立悬浮层仅在按 P 或手动开启时显示。
+  function hudShown() { return uiMode === 'defense' && hudOverride; }
   function refreshHud() {
     const el = $('perf-hud'); if (!el) return;
     const show = hudShown(); el.hidden = !show; if (show) updatePerfHud();
@@ -2671,9 +2671,9 @@
       const desk = stage.sceneComposition || (spatial && spatial.deskSurface);
       const rows = [];
       rows.push('<section><h4>视觉算法</h4>'
-        + '<div>MediaPipe FaceLandmarker 468 点 · 本机表情/行为规则</div>'
+        + '<div>MediaPipe 人脸关键点 · 本地动作分析</div>'
         + '<div>摄像头 <b>' + escapeHtml(fmt(v.cameraState)) + '</b> · 质量 ' + escapeHtml(fmt(vState.quality || vDebug.quality)) + ' · 事件 ' + escapeHtml(fmt(vState.event || vObs.event)) + '</div>'
-        + '<div>置信度 ' + escapeHtml(fmt(vState.confidence ?? vObs.confidence)) + ' · 帧率 ' + escapeHtml(fmt(v.fps)) + ' FPS · ' + escapeHtml(fmt(v.delegate)) + (v.useWorker ? ' · Worker' : v.useWorker === false ? ' · 主线程' : '') + '</div>'
+        + '<div>置信度 ' + escapeHtml(Number.isFinite(vState.confidence ?? vObs.confidence) ? ((vState.confidence ?? vObs.confidence) * 100).toFixed(1) + '%' : '—') + ' · 帧率 ' + escapeHtml(fmt(v.fps)) + ' FPS · ' + escapeHtml(fmt(v.delegate)) + (v.useWorker ? ' · Worker' : v.useWorker === false ? ' · 主线程' : '') + '</div>'
         + '<div>校准 ' + (v.calibrated ? '已完成' : '—') + ' · 人脸 ' + escapeHtml(fmt(vDebug.face)) + ' · 亮度 ' + escapeHtml(fmt(vDebug.brightness)) + ' · 偏转 ' + escapeHtml(fmt(vDebug.yaw)) + '</div>'
         + (v.lastError ? '<div class="def-warn">视觉提示：' + escapeHtml(v.lastError) + '</div>' : '')
         + '</section>');

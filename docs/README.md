@@ -50,7 +50,7 @@
 
 ## 4. 模块内文档
 
-- 视觉：`vision/README.md`（目录与接口说明，部分测试数/未实现清单为旧快照）、`vision/docs/integration.md`、`vision/docs/validation-protocol.md`、`vision/docs/vision-state-12s.md`、`vision/docs/replay-events.md`、`vision/docs/acceptance.md`、`vision/docs/lk-optical-flow-chapter.md`（光流法算法章节/运行时未交付边界）、`vision/docs/open-issues/`
+- 视觉：`vision/README.md`（目录与接口说明，部分测试数/未实现清单为旧快照）、`vision/docs/integration.md`、`vision/docs/validation-protocol.md`、`vision/docs/vision-state-12s.md`、`vision/docs/replay-events.md`、`vision/docs/acceptance.md`、`vision/docs/lk-optical-flow-chapter.md`（早期设计）、[实时视觉演示与验证](../vision/docs/live-cv-demo.md)、`vision/docs/open-issues/`
 - 对话：`conversation/README.md`（记忆/摘要/接口细节，部分描述与实际接线有差异，以 `conversation/` 代码与 `docs/architecture.md` 为准）
 - 语音：`voice/README.md`、`voice/asr/README.md`、`docs/voice/`、`docs/lab-tts-final-guide.md`
 - 视觉个人材料：`members/wangjie/README.md`、`members/wangjie/vision-worklog.md`、`members/wangjie/docs/`

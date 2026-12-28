@@ -53,10 +53,11 @@ function frameOf(rms, salt = 0) {
   return f;
 }
 
-async function openCapture({ activeTurn = () => "T1", auto = () => true } = {}) {
+async function openCapture({ activeTurn = () => "T1", auto = () => true, onVoiceActivity } = {}) {
   const state = installCapture();
   const stop = await startCapture({
     shouldBuffer: auto,
+    onVoiceActivity,
     getActiveTurn: activeTurn,
     onInterrupt(turn) { state.interrupts.push(turn); state.log.push(["interrupt", turn]); },
     onAudio(payload, meta) { state.frames.push(payload); state.log.push(["audio", meta || {}]); },
@@ -67,6 +68,23 @@ async function openCapture({ activeTurn = () => "T1", auto = () => true } = {}) 
   };
   return { state, stop, push };
 }
+
+test("visual voice mask uses continuous local input, no audio payload or playback state", async () => {
+  const pulses = [];
+  const { state, stop, push } = await openCapture({ activeTurn: () => null,
+    onVoiceActivity(...args) { pulses.push(args); throw Error("optional display offline"); }
+  });
+  try {
+    for (const value of [.04, .04, 0, .04, .04]) push(value);
+    assert.equal(pulses.length, 0);
+    push(.04);
+    assert.deepEqual(pulses, [[]]);
+    push(0);
+    assert.equal(pulses.length, 1);
+    assert.equal(state.frames.length, 7);
+    assert.equal(state.interrupts.length, 0);
+  } finally { await stop(); }
+});
 
 function decodeFirst(base64) {
   const bytes = Buffer.from(base64, "base64");

@@ -156,7 +156,7 @@ CI（`.github/workflows/contract.yml`）：`contract` job 在 Ubuntu 24.04 + Pyt
 
 为避免把设计当现状，集中记录：
 
-- **视觉**：默认 8 类 `blendshape-au-v1` 是规则占位，真实 ONNX 权重未交付；12 s 聚合 `onVisionState` 未接 WebSocket/对话（契约通道已关闭）；视线代理在真实样本不可用；光流法（LK + 头部运动补偿）仅有算法章节 `vision/docs/lk-optical-flow-chapter.md`、离线工具（`lk_extract.py`/`lk_eval.py`/`lk_fuse.mjs`/`lk_replay.mjs`/`dtw.mjs`）与 `extras.lk`/`fuseClipLK` 可选接口，运行时 `lk.js`/`startVision({lk:true})` 未交付；多脸/旁观者未实现。
+- **视觉**：默认 8 类 `blendshape-au-v1` 是规则占位，真实 ONNX 权重未交付；12 s 聚合 `onVisionState` 未接 WebSocket/对话（契约通道已关闭）；视线代理在真实样本不可用；浏览器 LK 使用连续帧像素做头动补偿，当前帧的有效残差进入时序融合，可视化数据只在本地回调消费。DTW 与片段评估仍为离线工具；多脸/旁观者未实现。
 - **心理学**：`techniques.yml`、`select_technique()`、`technique_id`、忠实度技术审核、`techniques_reviewed`、完整心理情绪档案/机构导出、30 轮抽检/5–7 人研究未合入/未完成（PR #39 已关闭）。
 - **安全/记忆钩子**：`app/transport.py` 尚未提供 `active_safety_route` / `safety_answer_open`（生产 WS 的多轮安全澄清/撤回更依赖旧历史路径）；`priority_safety_*`、`early_safety_notice`、`archive_enabled`（周存档）、`decision_trace_sink`（持久决策链）、`voice_delivery`（语音韵律弱线索）目前只在库/测试中存在或未由 Flask 设置。
 - **危机话术核准**：`conversation/policy.yml` 的 `safety.approval` 为占位，`service.health()['crisis_text_approved']` 为 `false`；现场启用前必须完成团队核准。

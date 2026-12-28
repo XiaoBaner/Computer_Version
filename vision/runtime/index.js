@@ -19,6 +19,7 @@ import { createPipeline, isFrameAdmitted } from "./pipeline.js";
 import { eyeGaze, faceBox, headPose } from "./signals.js";
 import { createBudgetGovernor, createFrameScheduler } from "./scheduler.js";
 import { createEmotionTracker } from "./emotion.js";
+import { createLiveLKBridge, reportLiveLK } from "./live-lk-adapter.js";
 import { createSessionWindow } from "./aggregate.js";
 import { createVisionStateReporter } from "./aggregate-sample.js";
 import {
@@ -107,6 +108,8 @@ export const DEFAULT_OPTIONS = {
   emotionMinScore: 0.4,
   /** 时序证据（郭子毅）：布尔 true 开启；默认 false，不改变默认行为。主线程与 Worker 都支持 */
   emotionTemporal: false,
+  /** 本地光流诊断；传入回调才启用，断流时传 null。不会写入 observation。 */
+  onLiveLK: null,
   /** 可注入的表情分类器（见 emotion-model.js）。null = 规则版。
    *  真实模型依赖 ESM 运行时，只能跑主线程（useWorker:false）。 */
   emotionClassifier: null,
@@ -215,6 +218,8 @@ export function resolveConfig(options = {}) {
   const config = { ...DEFAULT_OPTIONS, ...options };
   const mode = resolveMode(config, options);
   config.useWorker = mode.useWorker;
+  config.liveLK = typeof config.onLiveLK === "function" && !!config.emotion && !config.emotionClassifier;
+  if (config.liveLK) config.emotionTemporal = true;
   if (mode.notice) {
     // 不留静默分支：接了 onNotice 就回调，没接就打到控制台
     if (typeof config.onNotice === "function") config.onNotice(mode.notice);
@@ -350,6 +355,7 @@ export function workerInitConfig(config) {
     emotionStateIntervalMs: config.emotionStateIntervalMs,
     emotionMinScore: config.emotionMinScore,
     emotionTemporal: config.emotionTemporal === true,
+    liveLK: config.liveLK === true,
     emotionSpeechPolicy: config.emotionSpeechPolicy,
     visionState: Boolean(config.onVisionState),
     visionStateIntervalMs: config.visionStateIntervalMs,
@@ -426,6 +432,7 @@ async function startOnMainThread(videoElement, onObservation, config, clock, sig
   // MediaPipe 的 blendshape 已经在 result 里，不再额外加载分类器；
   // 规则版只输出 model_result，不改变嘴部/转头事件。
   const emotion = createEmotionFromConfig(config);
+  const flow = createLiveLKBridge(config, config.onLiveLK);
   // 会话级聚合：只累计计数与时间戳，不保存原始帧/关键点；
   // 每 visionStateIntervalMs 输出一次摘要（12 s 口径见 docs/vision-state-12s.md）。
   const sessionReporter = config.onVisionState
@@ -466,7 +473,10 @@ async function startOnMainThread(videoElement, onObservation, config, clock, sig
     rafId = requestAnimationFrame(tick);
     const now = clock();
     if (now - lastInferMs < frameInterval) return;
-    if (videoElement.readyState < 2 || !videoElement.videoWidth) return;
+    if (videoElement.readyState < 2 || !videoElement.videoWidth) {
+      flow?.reset();
+      return;
+    }
     try {
       const inferStart = config.now();
       const result = landmarker.detectForVideo(videoElement, now);
@@ -495,6 +505,7 @@ async function startOnMainThread(videoElement, onObservation, config, clock, sig
             frameSeq: snapshot.frameSeq, cameraEpoch: snapshot.cameraEpoch }
         : { qualityReasons: snapshot.reasons ?? [],
             frameSeq: snapshot.frameSeq, cameraEpoch: snapshot.cameraEpoch };
+      if (flow) extras.lk = flow.update(videoElement, frame, snapshot, admitted, extras.speaking === true);
       let model = null;
       if (emotion) {
         if (admitted) {
@@ -533,6 +544,7 @@ async function startOnMainThread(videoElement, onObservation, config, clock, sig
         });
       }
     } catch (error) {
+      flow?.reset();
       // 单帧失败不终止循环：切后台/切设备时 MediaPipe 会短暂抛错
       stats.countError();
       if (config.onFrame) config.onFrame({ error }, null);
@@ -632,6 +644,7 @@ async function startOnMainThread(videoElement, onObservation, config, clock, sig
     stopped = true;
     if (initTimer) { clearTimeout(initTimer); initTimer = null; }
     cancelAnimationFrame(rafId);
+    flow?.reset();
     pipeline.finishCalibration();
     pipeline.reset();
     stats.dispose();
@@ -715,6 +728,7 @@ async function startWithWorker(videoElement, onObservation, config, clock, signa
     }
     cleanupDone = true;
     stopped = true;
+    if (config.liveLK) reportLiveLK(config.onLiveLK, null);
     if (rafId) {
       try { cancelAnimationFrame(rafId); } catch { /* ignore */ }
       rafId = 0;
@@ -823,6 +837,10 @@ async function startWithWorker(videoElement, onObservation, config, clock, signa
     }
     if (message.type === "observation") {
       onObservation(message.observation);
+    } else if (message.type === "liveLK") {
+      if (config.liveLK && (!message.diag || message.diag.cameraEpoch === config.cameraEpoch)) {
+        reportLiveLK(config.onLiveLK, message.diag);
+      }
     } else if (message.type === "debug") {
       config.onDebug?.(message.debug, null);
     } else if (message.type === "calibration") {
@@ -880,13 +898,23 @@ async function startWithWorker(videoElement, onObservation, config, clock, signa
   }
 
   /** 取帧并转移所有权；同一时刻只允许一帧在途，防止 Worker 队列堆积。 */
+  let streamPresent = false;
+  function loseFrame() {
+    if (!streamPresent || !config.liveLK) return;
+    streamPresent = false;
+    try { worker.postMessage({ type: "resetLK" }); } catch { /* Worker 已退出 */ }
+  }
   async function pump() {
     if (stopped || signal?.aborted) return;
     rafId = requestAnimationFrame(pump);
     if (inFlight) return;
     const now = clock();
     if (now - lastInferMs < frameInterval) return;
-    if (videoElement.readyState < 2 || !videoElement.videoWidth) return;
+    if (videoElement.readyState < 2 || !videoElement.videoWidth) {
+      loseFrame();
+      return;
+    }
+    streamPresent = true;
     lastInferMs = now;
     inFlight = true;
     try {
@@ -903,6 +931,7 @@ async function startWithWorker(videoElement, onObservation, config, clock, signa
         worker.postMessage({ type: "frame", t_ms: now, bitmap, speaking: readSpeaking(config) }, [bitmap]);
       }
     } catch {
+      loseFrame();
       inFlight = false; // 取帧失败（切后台等），下一帧再试
     }
   }

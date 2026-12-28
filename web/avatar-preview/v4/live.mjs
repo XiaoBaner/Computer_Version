@@ -30,9 +30,11 @@ import {
 } from "./modes.mjs";
 
 import { bindComposer } from './composer.mjs';
+import { bindLKPanel } from './live-lk-panel.mjs';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
+const lkPanel = bindLKPanel(document);
 const params = new URLSearchParams(location.search);
 const telemetry = createTelemetry();
 window.__psycheTelemetry = telemetry;
@@ -1605,6 +1607,7 @@ function startLive() {
       startCapabilityPoll();
     } else if (state === 'offline') {
       connected = false;
+      lkPanel?.reset();
       showCue('offline');
       flowPerson.textContent = '正在重新连接';
       stopCapabilityPoll();
@@ -2145,6 +2148,7 @@ function startLive() {
     if (micBox) micBox.checked = false;
     if (camBox) camBox.checked = false;
     cameraState = 'off'; cameraMessage = '';
+    lkPanel?.reset();
     appliedCameraSetting = false; cameraSettingInitialized = true;
     try { window.__psycheSetCameraState?.(false); } catch (e) {}
     if (input) {
@@ -2175,7 +2179,11 @@ function startLive() {
   }
 
   // --- mount real session ---
-  const startCapture = async (options) => { const audio = await import('/web/audio/index.js'); return audio.startCapture(options); };
+  let micActiveUntil = 0;
+  const startCapture = async (options) => {
+    const audio = await import('/web/audio/index.js');
+    return audio.startCapture({ ...options, onVoiceActivity() { micActiveUntil = performance.now() + 160; } });
+  };
   // 本地视觉适配：只允许同源本地资源清单，HEAD 预检 + 真实加载期 GET 失败都会
   // 变成可展示的缺件清单；不再尝试任何 CDN 回退。devices.mjs 只在提供 startVision
   // 时显示摄像头入口。
@@ -2188,8 +2196,15 @@ function startLive() {
     let lastVisionError = '';
     const settings = {
       now: clockNow,
+      emotionTemporal: true,
+      speaking: () => performance.now() < micActiveUntil,
+      onLiveLK(diag) {
+        if (!isCurrent() || !lkPanel) return;
+        lkPanel.update(diag, video.videoWidth / video.videoHeight || 1);
+      },
       onError(message) {
         if (!isCurrent()) return;
+        lkPanel?.reset('unavailable');
         lastVisionError = String(message || '');
         telemetry.setVision({ lastError: lastVisionError, cameraState: 'error' });
         telemetry.log('vision', 'error', { message: lastVisionError });
@@ -2275,6 +2290,7 @@ function startLive() {
       appliedCameraSetting = false; cameraSettingInitialized = true;
       try { window.__psycheSetCameraState?.(false); } catch (e) {}
       cameraState = 'off'; cameraMessage = '';
+      lkPanel?.reset();
       telemetry.clear();
       playbackTracker.reset();
       lastCaption = null;
@@ -2315,6 +2331,9 @@ function startLive() {
         resetAudioEpoch: () => conn?.resetAudioEpoch?.(),
         onCameraState(state, message) {
           cameraState = state || 'off';
+          if (!['ready', 'on'].includes(cameraState)) {
+            lkPanel?.reset(cameraState === 'requesting' ? 'requesting' : cameraState === 'off' || cameraState === 'stopping' ? 'off' : 'unavailable');
+          }
           cameraMessage = message || '';
           const active = cameraState === 'requesting' || cameraState === 'on' || cameraState === 'ready';
           appliedCameraSetting = active;

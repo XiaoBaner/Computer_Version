@@ -14,6 +14,7 @@
 var visionLandmarker = null;
 var visionPipeline = null;
 var visionEmotion = null;
+var visionFlow = null;
 // 会话级聚合（P0-1）：只累计计数，不保存原始帧；与主线程共用同一个 reporter 封装
 var visionReporter = null;
 var visionScheduler = null;
@@ -78,6 +79,8 @@ function visionLoadUmd(config, t0) {
 }
 
 async function visionInit(config) {
+  if (visionFlow) visionFlow.reset();
+  visionFlow = null;
   visionConfig = config;
   var t0 = performance.now();
 
@@ -135,6 +138,9 @@ async function visionInit(config) {
     onClassifierError: function (error) {
       self.postMessage({ type: "classifierError", message: String((error && error.message) || error) });
     },
+  });
+  visionFlow = createLiveLKBridge(config, function (diag) {
+    self.postMessage({ type: "liveLK", diag: diag });
   });
   // 若校准在表情模块创建之前就已产出（极短窗口），补一次
   if (visionEmotion && visionPipeline.baseline) visionEmotion.setBaseline(visionPipeline.baseline);
@@ -224,7 +230,14 @@ self.onmessage = async function (event) {
     return;
   }
 
+  if (message.type === "resetLK") {
+    if (visionFlow) visionFlow.reset();
+    return;
+  }
+
   if (message.type === "close") {
+    if (visionFlow) visionFlow.reset();
+    visionFlow = null;
     try {
       if (visionLandmarker && visionLandmarker.close) visionLandmarker.close();
     } catch (e) {
@@ -275,6 +288,7 @@ self.onmessage = async function (event) {
         frameSeq: snapshot.frameSeq,
         cameraEpoch: snapshot.cameraEpoch,
       };
+      if (visionFlow) extras.lk = visionFlow.update(bitmap, frame, snapshot, admitted, extras.speaking);
       var model = null;
       if (visionEmotion) {
         if (admitted) {
@@ -332,6 +346,7 @@ self.onmessage = async function (event) {
         self.postMessage({ type: "debug", debug: visionPipeline.debug() });
       }
     } catch (error2) {
+      if (visionFlow) visionFlow.reset();
       self.postMessage({
         type: "error",
         message: String(error2 && error2.message ? error2.message : error2),

@@ -64,22 +64,11 @@
 - `vision/training/v2/label_policy.*` 提供 JS/Python 镜像实现：12 类标签映射到 4 个工程 family + unknown，unknown 以 0.5 降权保留；重复类取最高分；载荷严格白名单、`volatile=true`、`ttl_ms=1500`，并拒绝写入五个敏感 sink 名。
 - **边界**：family 是工程分组不是心理分类学；该策略尚未接入线上实时分类器；真实 12 类训练数据为 0；视线代理当前在真实样本中不可用。参见 `vision/training/v2/`、`vision/docs/open-issues/`。
 
-### 1.7 光流法：LK 稀疏光流 + 头部运动补偿 + RANSAC 局部残差 + DTW（设计 + 离线研究，运行时未交付）
+### 1.7 从相邻画面分离头动和嘴颊局部运动
 
-**问题**：同样一次“嘴角上扬”可能来自整张脸平移/转头、相机/全局运动，或嘴角相对面部的真实局部形变；只对相邻帧做光流会把前两者误当成表情动作。该方法用传统几何视觉在**不依赖训练数据**的前提下，尝试扣除整体运动、保留局部形变并做时序对齐。
+用户转头时整张脸都在移动。仅凭嘴角的屏幕坐标变化，很容易把整体位移计入局部动作。我们用人脸关键点选择图像区域，在连续灰度画面上做双向金字塔 LK，估算平移、面内旋转和缩放，再从嘴角与面颊运动中扣除相似变换预测值。以外眼角间距归一化，供同帧的时序证据使用。表情标签仍由规则生成，不能根据光流推断内心状态。
 
-**方法路线（`vision/docs/lk-optical-flow-chapter.md`，2026-12-18 算法章节）**：
-
-- **金字塔 LK 稀疏光流**：160×120 灰度输入；3 层金字塔（2× 下采样）逐层求解；7×7 窗口、每层最多 10 次迭代、位移增量限幅 2 px；前后向误差（FB）阈值 0.6 px，跟丢点拒判而不是硬猜。
-- **整体运动估计（头部/相机补偿）**：5 个稳定参考点（168、6、197、33、263）先最小二乘拟合 4 参数相似变换（平移+旋转+缩放；仿射预留为可选）；再用 RANSAC（最小样本 2 点、内点重投影阈值 1.5 px、80 次迭代，内点不足 4 个退回全点拟合）排除镜框反光、眼睑、鼻翼等跑偏参考点。
-- **局部残差**：左右嘴角（61、291、13、14）与面颊（50、280、205、425）分区计算 `r = q − T(p)`，取竖直分量（图像 y 轴向下取负）、除以眼间距归一化、区域取中位数；参考点不包含嘴/眼睑等活动区域，避免整体变换吃掉局部动作。
-- **质量门控与失败模式**：参考点不足 4 个、眼间距 < 1 px、FB 超阈值、大幅三维转头/遮挡/光照突变时返回 `valid=false` + 原因；滚动快门、低分辨率、镜片反光等失败模式在章节第 7 节列出。
-- **时序与 DTW**：时序接口接受 `extras.lk = { t_ms, mouth, cheek, mode: "flow"|"fusion" }`；`fuseClipLK` 在 clip 缺失、过期或 coverage < 0.6 时回退原分数（`vision/tests/lk.test.mjs`、`temporal-lk.test.mjs`）。DTW（含 Sakoe–Chiba 带宽与路径长度归一化）只用于离线动作曲线对齐，不进入实时决策（`vision/tools/dtw.mjs`、`vision/tests/dtw.test.mjs`）。
-
-**主线交付状态（重要）**：
-
-- **已入库**：算法章节 `vision/docs/lk-optical-flow-chapter.md`（公式、参数表、A0–A3 实验设计、失败模式、参考文献）；离线工具 `vision/tools/lk_extract.py`（OpenCV/MediaPipe 离线抽取）、`lk_eval.py`（离线评估/对照头）、`lk_fuse.mjs`、`lk_replay.mjs`、`dtw.mjs`、`requirements-lk.txt`；运行时侧只有 `extras.lk` 与 `fuseClipLK` 可选接口/测试，**没有生产者**。
-- **未交付/未验证**：`vision/runtime/emotion/lk.js`、`startVision({ lk: true })`、demo 勾选框、真机 A0–A3 对照结果未随主线交付；实验分支 `exp/lk-runtime` 未入库、未核验，`members/wangjie/evidence/2026-12-18-lk-runtime.md` 明确不计入 PR 证据。因此只能表述为**算法设计与离线研究能力**，不能写成“已接入浏览器实时光流”或“已验证头动误报下降”。参见 [`lk-optical-flow-chapter.md`](../vision/docs/lk-optical-flow-chapter.md) 与 [`integration.md`](../vision/docs/integration.md) 的 LK 边界。
+[现场复现实验](../vision/docs/live-cv-demo.md)覆盖 Worker 和主线程、受控平移、局部形变和跟踪失败。算法的应用贡献在于浏览器端的同步、补偿、回退与可视化。原来的 [实验设计](../vision/docs/lk-optical-flow-chapter.md) 仍可用于规划真人 A0–A3 对照。DTW、OpenCV 批处理、片段融合及评估工具留在离线实验中。
 
 ---
 
@@ -176,7 +165,7 @@
 
 | 方向 | 已实现（有代码/测试） | 设计/部分/未验证 |
 | --- | --- | --- |
-| 视觉方法 | 浏览器内 MediaPipe 478/52；质量/不可用/撤回生命周期；1.5 s 校准与 20 s 静息参考；动作直算 `blendshape-au-v2`；12 Hz/4 Hz 输出；2/12/60 s 客户端聚合；Worker 生成 + CI 校验；契约/回放/评估工具；光流法算法章节 + 离线 LK/DTW 工具 + `extras.lk`/`fuseClipLK` 接口 | 真实 ONNX 权重、12 类训练数据、视线准确率、多脸/旁观者策略、光流法运行时采集（`lk.js`/`startVision({lk:true})`/A0–A3 对照）、12 s 聚合进对话均未交付/未接线；真实摄像头静息归零 OPEN（10.4 s）；24 段双人标注未采集 |
+| 视觉方法 | 浏览器内 MediaPipe 478/52；质量/不可用/撤回生命周期；1.5 s 校准与 20 s 静息参考；动作直算 `blendshape-au-v2`；12 Hz/4 Hz 输出；2/12/60 s 客户端聚合；Worker 生成 + CI 校验；契约/回放/评估工具；实时 LK、头动补偿与离线 DTW | 真实 ONNX 权重、12 类训练数据、视线准确率、多脸/旁观者策略、真人 A0–A3 对照、12 s 聚合进对话均未交付/未接线；真实摄像头静息归零 OPEN（10.4 s）；24 段双人标注未采集 |
 | 心理学结合 | 16 条确定性安全路由；固定危机文本与启动校验；风险语言解析（转述/引用/撤回/无标点 ASR）；生成/审核分离 + fail-closed；输出硬门禁；brief/extended 与问句/建议约束；HoldPolicy/UtteranceBuffer；同意记忆与七字段摘要；弱线索 pacing；逐句语音情绪掩码 | `techniques.yml`/选择器/忠实度审核/`techniques_reviewed`/完整心理情绪档案/周存档/决策链 UI 未合入 main；危机话术团队核准占位（`crisis_text_approved=false`）；语音韵律弱线索/多轮安全澄清/存档回访/决策 trace 生产者未接入 Flask；无真实用户/临床/30 轮抽检结果 |
 | 工程与策略 | 契约 v1 + 5 组回放；pytest / Node / Worker 校验 CI；跨平台 devpack；lab/cloud/auto/offline 降级；隐私边界与 PR 证据规范；安全/隐私/架构/创新文档 | macOS 实机、真实摄像头多设备、ASR 真机、TTS 听测与 P95 ≤ 1.0 s、多用户并发/压力、长期留存均未验证；无 LICENSE 文件（第三方素材/模型许可见各模块与提交规范） |
 

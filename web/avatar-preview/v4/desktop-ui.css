@@ -455,6 +455,7 @@
 #stage[data-ui=defense] #perf-hud { left:auto; right:26px; top:100px; bottom:auto; font-size:14px; }
 /* The defense readout stays in the existing scrollable side panel. */
 #stage[data-ui=defense] .defense-panel {
+  max-height:calc(100% - 262px - max(142px, var(--caption-y) + var(--body)));
   font-size:14px; font-variant-numeric:tabular-nums; background:linear-gradient(150deg,#0c2324ef,#0d1d21e3);
 }
 #defense-panel :is(.defense-head,.defense-head span,h4,.def-muted,.def-turn,.def-log,time) {
@@ -472,3 +473,51 @@
   background-size:20px 20px;
 }
 #lk-panel[data-status=off] #lk-plot { display:none; }
+
+/* The presenter sees the source frame to the right of the avatar, outside
+   the scrolling telemetry column. Keep the same orientation as the LK plot. */
+#defense-camera {
+  position:absolute; z-index:42; right:26px; top:262px; width:min(calc(23% - 38px),460px);
+  padding:10px; border-radius:20px; color:#f5fff9; font-size:var(--body);
+  border:1px solid #c6f9ec54; background:linear-gradient(150deg,#0c2324ef,#0d1d21e3);
+  box-shadow:0 16px 38px #0005; backdrop-filter:blur(20px);
+}
+#defense-camera[hidden], #stage:not([data-ui=defense]) #defense-camera,
+#stage.immersive #defense-camera { display:none; }
+#defense-camera .camera-bar, #defense-camera strong {
+  display:flex; align-items:center; gap:calc(7px * var(--u)); white-space:nowrap;
+}
+#defense-camera strong { margin:0 auto 0 5px; font-weight:600; }
+#defense-camera strong::before {
+  content:""; width:.56em; height:.56em; border-radius:50%;
+  background:#83f4c5; box-shadow:0 0 0 4px #7df2be22;
+}
+#defense-camera button {
+  font:inherit; color:inherit; border-radius:2em; cursor:pointer;
+  padding:.42em .76em; background:#f0fff513; border:1px solid #e3fff640;
+}
+#defense-camera button[aria-pressed=true] { color:#11382e; background:var(--mint); }
+#defense-camera button:is(:hover,:focus-visible) { outline:2px solid #edfff9; outline-offset:1px; }
+#camera-viewport { position:relative; margin-top:9px; border-radius:12px; overflow:hidden; background:#051010; }
+#camera-viewport video { display:block; width:100%; max-height:calc(var(--stage-h) * .36); object-fit:contain; }
+#camera-points { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; }
+#defense-camera.collapsed { width:max-content; border-radius:40px; }
+#defense-camera.collapsed #camera-viewport { position:absolute; visibility:hidden; width:1px; height:1px; }
+#defense-camera.collapsed #camera-points-toggle { display:none; }
+@media(max-width:1160px),(max-height:600px) {
+  #defense-camera strong { display:none; }
+  #defense-camera .camera-bar { justify-content:space-evenly; }
+  #defense-camera button { padding:.42em .5em; }
+}
+@media(max-width:970px),(max-height:555px) {
+  /* In compact defense windows keep both side panels clear of long subtitles. */
+  #stage[data-ui=defense]:not(.mobile):has(#defense-camera:not([hidden])) #flow { width:54%; }
+}
+#stage.mobile #defense-camera { top:60px; right:10px; padding:6px; width:clamp(138px,38%,200px); }
+#stage.mobile #defense-camera.collapsed { width:max-content; }
+#stage.mobile #camera-viewport video { max-height:clamp(54px,calc(26dvh - 118px),142px); }
+@media(max-height:435px) {
+  #stage.mobile:has(#defense-camera:not([hidden])) #flow {
+    max-height:calc(100dvh - var(--dock-h) - 198px);
+  }
+}

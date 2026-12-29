@@ -8,7 +8,7 @@ const vectors = [
 ];
 const sample = {status:'tracking', vectors, raw:.0265, residual:.0041, tracked:27, total:32, cost_ms:2.84};
 
-function fixture(ui = 'defense') {
+function fixture(ui = 'defense', setup) {
   const events = {}, nodes = {}, calls = [];
   const ctx = new Proxy({}, {get:(_,k)=>(...args)=>calls.push([k,...args])});
   const doc = {
@@ -20,6 +20,7 @@ function fixture(ui = 'defense') {
     setTimeout(cb,ms) { expiry = {cb,ms}; return 1; },
     clearTimeout() { expiry = undefined; },
   };
+  setup?.(doc.getElementById);
   const panel = bindLKPanel(doc,timers);
   return {doc,events,nodes,calls,panel,expiry:()=>expiry};
 }
@@ -29,6 +30,43 @@ test('LK is not rendered on the user page', () => {
   assert.equal(f.panel,null);
   assert.equal(f.nodes['lk-plot'],undefined);
   assert.deepEqual(f.events,{});
+});
+
+test('defense reuses the capture video and plots only the current, unscaled LK endpoints', () => {
+  const videoEvents = {};
+  const {panel,nodes,calls,expiry} = fixture('defense', get => {
+    get('camera-viewport').prepend = node => assert.equal(node,get('observation-video'));
+    get('camera-viewport').setAttribute = () => {};
+    get('defense-camera').classList = {contains:()=>false, toggle() {}};
+    get('camera-preview-toggle').setAttribute = () => {};
+    for (const id of ['camera-points-toggle','camera-preview-toggle']) get(id).addEventListener = () => {};
+    Object.assign(get('observation-video'), {
+      setAttribute() {}, addEventListener:(type,fn)=>{ videoEvents[type]=fn; },
+      videoWidth:640, videoHeight:480, readyState:2, paused:false, srcObject:{},
+    });
+  });
+  const visible = () => !nodes['defense-camera'].hidden;
+  const state = state => videoEvents['camera-state']({detail:{state}});
+  const cleared = () => calls.some(c => c[0]==='clearRect' && c[3]===800 && c[4]===600);
+  state('on');
+  assert.ok(visible());
+  panel.update(sample,4/3);
+  const p = vectors[0];
+  assert.ok(calls.some(c => c[0]==='arc' && c[1]===(p.x+p.dx)*800 && c[2]===(p.y+p.dy)*600));
+  calls.length = 0;
+  expiry().cb();
+  assert.ok(cleared() && visible());
+  for (const reason of ['no_face','speaking','quality']) {
+    calls.length = 0;
+    panel.update({...sample,status:reason});
+    assert.ok(cleared() && visible());
+  }
+  for (const reason of ['off','denied','stopping','error','disconnected']) {
+    state('on');
+    state(reason);
+    videoEvents.playing();
+    assert.equal(visible(),false);
+  }
 });
 
 test('raw and stabilized vectors use the same viewport and account for video aspect', () => {

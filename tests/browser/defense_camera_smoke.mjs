@@ -79,6 +79,10 @@ try {
     }, null, {polling:200});
   }
   await checkPoints();
+  const input = page.locator('#v4-input');
+  await input.fill('现场演示时输入多行草稿。'.repeat(30));
+  await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('#stage'))
+    .getPropertyValue('--draft-growth')) > 0);
   for (const [width,height] of [[1366,768], [854,480], [641,500], [390,844], [1600,900]]) {
     await page.setViewportSize({width,height});
     await page.waitForFunction(() => {
@@ -88,6 +92,7 @@ try {
         && ['flow','dock'].every(id => p.bottom <= box(id).top || p.left >= box(id).right);
     }, null, {timeout:3000});
   }
+  await input.fill('');
   await points.click();
   assert.equal(await points.getAttribute('aria-pressed'), 'false');
   assert.equal(await page.locator('#camera-points').isVisible(), false);

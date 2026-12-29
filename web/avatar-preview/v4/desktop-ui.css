@@ -455,7 +455,7 @@
 #stage[data-ui=defense] #perf-hud { left:auto; right:26px; top:100px; bottom:auto; font-size:14px; }
 /* The defense readout stays in the existing scrollable side panel. */
 #stage[data-ui=defense] .defense-panel {
-  max-height:calc(100% - 262px - max(142px, var(--caption-y) + var(--body)));
+  max-height:calc(100% - 262px - max(142px, var(--caption-y) + var(--body)) - var(--draft-space, 0px));
   font-size:14px; font-variant-numeric:tabular-nums; background:linear-gradient(150deg,#0c2324ef,#0d1d21e3);
 }
 #defense-panel :is(.defense-head,.defense-head span,h4,.def-muted,.def-turn,.def-log,time) {

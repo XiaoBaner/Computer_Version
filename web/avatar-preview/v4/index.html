@@ -245,6 +245,16 @@ html,body{margin:0;height:100%;background:#050b09;overflow:hidden;font-family:"M
     <div id="settings-window" class="float-win glass" hidden role="dialog" aria-label="设置"></div>
     <div id="profile-window" class="float-win glass" hidden role="dialog" aria-label="我的档案"></div>
     <button type="button" id="immersive-exit" class="immersive-exit glass" hidden aria-label="退出沉浸模式">退出沉浸</button>
+    <aside id="defense-camera" hidden aria-label="摄像头实时预览">
+      <div class="camera-bar">
+        <strong>摄像头画面</strong>
+        <button id="camera-points-toggle" type="button" aria-label="跟踪点叠加" aria-controls="camera-points" aria-pressed="true">跟踪点</button>
+        <button id="camera-preview-toggle" type="button" aria-controls="camera-viewport" aria-expanded="true">收起</button>
+      </div>
+      <div id="camera-viewport">
+        <canvas id="camera-points" aria-hidden="true"></canvas>
+      </div>
+    </aside>
     <aside id="defense-panel" class="defense-panel glass dark" hidden aria-label="答辩技术面板">
       <div class="defense-head"><b>答辩技术面板</b><span>实时观测</span></div>
       <section id="lk-panel" aria-label="LK 光流与头动补偿" data-status="off">

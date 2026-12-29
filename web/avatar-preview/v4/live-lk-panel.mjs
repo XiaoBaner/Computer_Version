@@ -54,9 +54,81 @@ function plot(ctx, points) {
   }
 }
 
+// Reuse the one video owned by devices.mjs. Mount before it gets a stream:
+// moving a playing video can interrupt playback and the vision pipeline.
+function bindCameraPreview(doc) {
+  const byId = id => doc.getElementById(id);
+  const preview = byId('defense-camera');
+  const video = byId('observation-video');
+  const viewport = byId('camera-viewport');
+  if (!preview || !video || !viewport?.prepend) return null;
+  const canvas = byId('camera-points');
+  const points = byId('camera-points-toggle');
+  const toggle = byId('camera-preview-toggle');
+  const ctx = canvas.getContext('2d');
+  viewport.prepend(video);
+  video.setAttribute('aria-label', '摄像头实时画面');
+  const clear = () => ctx?.clearRect(0, 0, canvas.width, canvas.height);
+  function collapse(value) {
+    preview.classList.toggle('collapsed', value);
+    viewport.setAttribute('aria-hidden', String(value));
+    toggle.setAttribute('aria-expanded', String(!value));
+    toggle.textContent = value ? '展开' : '收起';
+    toggle.setAttribute('aria-label', toggle.textContent + '摄像头画面');
+    if (value) clear();
+  }
+  toggle.addEventListener('click', () => collapse(!preview.classList.contains('collapsed')));
+  points.addEventListener('click', () => {
+    canvas.hidden = !canvas.hidden;
+    points.setAttribute('aria-pressed', String(!canvas.hidden));
+    clear();
+  });
+  // This event is also sent during dispose(), when settings callbacks are muted.
+  let active = false;
+  function sync() {
+    preview.hidden = !(active && video.srcObject && video.readyState >= 2 && !video.paused);
+    if (preview.hidden) clear();
+    if (!active) collapse(false);
+  }
+  video.addEventListener('camera-state', ({detail}) => {
+    active = ['requesting', 'ready', 'on'].includes(detail.state);
+    sync();
+  });
+  for (const event of ['playing', 'emptied', 'pause']) video.addEventListener(event, sync);
+  video.addEventListener('resize', clear);
+  function draw(vectors) {
+    if (!ctx || preview.hidden || canvas.hidden || preview.classList.contains('collapsed')) return;
+    const {videoWidth:w, videoHeight:h} = video;
+    if (!w || !h) return clear();
+    // Same aspect and object-fit as the source, including portrait cameras.
+    const scale = 800 / Math.max(w, h);
+    const width = Math.round(w * scale), height = Math.round(h * scale);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    clear();
+    ctx.fillStyle = '#80ffda';
+    ctx.strokeStyle = '#06332a';
+    ctx.lineWidth = 2;
+    for (const p of vectors) {
+      if (!validPoint(p)) continue;
+      // LK stores the previous sample and the unamplified displacement to this frame.
+      const x = p.x + p.dx, y = p.y + p.dy;
+      if (x < 0 || x > 1 || y < 0 || y > 1) continue;
+      ctx.beginPath();
+      ctx.arc(x * width, y * height, 4, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  return {clear, draw};
+}
+
 export function bindLKPanel(doc, timers = globalThis) {
   const panel = doc.getElementById('lk-panel');
   if (!panel || doc.getElementById('stage')?.dataset.ui !== 'defense') return null;
+  const preview = bindCameraPreview(doc);
   const el = name => doc.getElementById('lk-' + name);
   const ctx = el('plot').getContext('2d');
   let expiry;
@@ -69,7 +141,16 @@ export function bindLKPanel(doc, timers = globalThis) {
     panel.dataset.status = Object.hasOwn(labels,reason) && reason !== 'tracking' ? reason : 'unavailable';
     set('status',labels[panel.dataset.status]);
     set('raw','—'); set('residual','—'); set('count','—'); set('cost','—');
+    preview?.clear();
     plot(ctx,[]);
+  }
+  // Before the first valid pair there may be no LK callback at all. Use the
+  // detector for presence only, never infer motion from a missing sample.
+  function onVisionFrame(frame) {
+    const status = panel.dataset.status;
+    if (doc.hidden || status === 'off') return;
+    if (frame.face === false && status !== 'no_face') reset('no_face');
+    if (frame.face === true && (status === 'no_face' || status === 'requesting')) reset('warmup');
   }
   function update(d,aspect) {
     if (doc.hidden) return reset('paused');
@@ -84,6 +165,7 @@ export function bindLKPanel(doc, timers = globalThis) {
       set('status', labels.tracking);
       set('raw',(d.raw*100).toFixed(2)+'%');
       set('residual',(d.residual*100).toFixed(2)+'%');
+      preview?.draw(d.vectors);
       plot(ctx,points);
     }
     if (d.total > 0 && Number.isInteger(d.tracked)) set('count',d.tracked+' / '+d.total);
@@ -94,5 +176,5 @@ export function bindLKPanel(doc, timers = globalThis) {
     if (doc.hidden && panel.dataset.status !== 'off') reset('paused');
   });
   reset();
-  return {update,reset};
+  return {update,reset,onVisionFrame};
 }

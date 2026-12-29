@@ -144,6 +144,14 @@ export function bindLKPanel(doc, timers = globalThis) {
     preview?.clear();
     plot(ctx,[]);
   }
+  // Before the first valid pair there may be no LK callback at all. Use the
+  // detector for presence only, never infer motion from a missing sample.
+  function onVisionFrame(frame) {
+    const status = panel.dataset.status;
+    if (doc.hidden || status === 'off') return;
+    if (frame.face === false && status !== 'no_face') reset('no_face');
+    if (frame.face === true && (status === 'no_face' || status === 'requesting')) reset('warmup');
+  }
   function update(d,aspect) {
     if (doc.hidden) return reset('paused');
     if (!d) return reset('unavailable');
@@ -168,5 +176,5 @@ export function bindLKPanel(doc, timers = globalThis) {
     if (doc.hidden && panel.dataset.status !== 'off') reset('paused');
   });
   reset();
-  return {update,reset};
+  return {update,reset,onVisionFrame};
 }

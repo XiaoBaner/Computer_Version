@@ -81,6 +81,25 @@ test('raw and stabilized vectors use the same viewport and account for video asp
   }
 });
 
+test('a camera starting without a face exits requesting even before its first LK callback', () => {
+  const {panel,nodes} = fixture();
+  const status = () => nodes['lk-panel'].dataset.status;
+  panel.reset('requesting');
+  panel.onVisionFrame({face:false});
+  assert.equal(status(),'no_face');
+  panel.onVisionFrame({face:true});
+  assert.equal(status(),'warmup');
+  assert.equal(nodes['lk-count'].textContent,'—');
+  panel.update(sample);
+  panel.onVisionFrame({face:true});
+  assert.equal(status(),'tracking');
+  panel.onVisionFrame({face:false});
+  assert.equal(nodes['lk-count'].textContent,'—');
+  panel.reset();
+  panel.onVisionFrame({face:false});
+  assert.equal(status(),'off');
+});
+
 test('LK displays measured values, clears missing data, stale frames, hidden pages and camera stop', () => {
   const {doc,events,nodes,calls,panel,expiry}=fixture();
   const status=()=>nodes['lk-panel'].dataset.status;

@@ -15,6 +15,7 @@ try {
     ? route.continue() : route.abort());
   await page.addInitScript(() => {
     window.cameraCalls = 0;
+    window.emptyFrame = true;
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {value: async opts => {
       if (!opts.video || opts.audio) throw Error('Only synthetic video is permitted');
       window.cameraCalls++;
@@ -30,7 +31,7 @@ try {
         if (track.readyState !== 'live') return;
         ctx.fillStyle = '#b7b4b4';
         ctx.fillRect(0,0,640,480);
-        ctx.drawImage(image,40+14*Math.cos(ms*.002),-10+9*Math.sin(ms*.002),560,746);
+        if (!window.emptyFrame) ctx.drawImage(image,40+14*Math.cos(ms*.002),-10+9*Math.sin(ms*.002),560,746);
         requestAnimationFrame(paint);
       }
       paint(0);
@@ -64,6 +65,9 @@ try {
   const fold = page.locator('#camera-preview-toggle');
   await preview.waitFor();
   await video.waitFor();
+  await page.locator('#lk-panel[data-status="no_face"]').waitFor();
+  assert.equal(await page.locator('#lk-count').textContent(), '—');
+  await page.evaluate(() => { window.emptyFrame = false; });
   await page.locator('#lk-panel[data-status="tracking"]').waitFor();
   async function checkPoints() {
     assert.equal(await points.getAttribute('aria-pressed'), 'true');

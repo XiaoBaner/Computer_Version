@@ -2212,6 +2212,7 @@ function startLive() {
       },
       onDebug(snapshot) {
         if (!isCurrent() || !snapshot) return;
+        lkPanel?.onVisionFrame(snapshot);
         telemetry.setVision({ debug: {
           face: snapshot.face, quality: snapshot.quality, brightness: snapshot.brightness,
           faceRatio: snapshot.faceRatio, yaw: snapshot.yaw, mouthActive: snapshot.mouthActive,
